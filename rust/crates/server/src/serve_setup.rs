@@ -3,11 +3,14 @@
 //! Port of `zig/src/server/serve.zig`'s pure helpers: the file-limit
 //! targets/raise (`fillTargets`, `raiseOpenFileLimit`), `--name-priority`'s
 //! resolved background ids (`namedBackgrounds`), the seconds environment
-//! parser (`seconds`), the `--slide` take-out check (`takeOutCheck`) and the
+//! parser (`seconds`), the `--slide` take-out check (`takeOutCheck`), the
+//! serving line's sampling/instruct summaries, the stop-signal name and the
 //! close-idle gate. The process's socket/serve loop remains the CLI and
 //! axum's.
 
 use crate::cli_args::Args;
+use crate::pyrepr::float_repr;
+use serde_json::Value;
 
 /// The hard limit macOS reads as unlimited.
 ///
@@ -189,9 +192,85 @@ pub fn close_idle(
     true
 }
 
+/// The stop signal's name for the shutdown line.
+///
+/// Upstream: `serve.zig:33  fn signalName`: SIGTERM and SIGINT by name, any
+/// other signal `"a stop signal"`.
+#[must_use]
+pub fn signal_name(sig: i32) -> &'static str {
+    #[cfg(unix)]
+    {
+        if sig == libc::SIGTERM {
+            return "SIGTERM";
+        }
+        if sig == libc::SIGINT {
+            return "SIGINT";
+        }
+    }
+    let _ = sig;
+    "a stop signal"
+}
+
+/// The serving line's sampling: `greedy`, or each default as `name value`.
+///
+/// Upstream: `serve.zig:460  fn shownSampling`. Floats use Python's
+/// `repr(float)` (`crate::pyrepr::float_repr`, upstream `json.floatRepr`);
+/// non-scalar values print `?`, and allocation failure upstream falls back
+/// to `greedy` (infallible here).
+#[must_use]
+pub fn shown_sampling(sampling: Option<&Value>) -> String {
+    let Some(Value::Object(map)) = sampling else {
+        return "greedy".to_string();
+    };
+    let Some(temp) = map.get("temperature") else {
+        return "greedy".to_string();
+    };
+    let temp: f64 = match temp {
+        Value::Number(n) => n.as_f64().unwrap_or(0.0),
+        _ => 0.0,
+    };
+    if temp <= 0.0 {
+        return "greedy".to_string();
+    }
+    let parts: Vec<String> = map
+        .iter()
+        .map(|(k, x)| {
+            let text = match x {
+                Value::Number(n) => {
+                    if let Some(i) = n.as_i64() {
+                        i.to_string()
+                    } else if let Some(u) = n.as_u64() {
+                        u.to_string()
+                    } else {
+                        n.as_f64().map_or_else(|| "?".to_string(), float_repr)
+                    }
+                }
+                Value::Bool(_) | Value::Null | Value::String(_) | Value::Array(_) | Value::Object(_) => {
+                    "?".to_string()
+                }
+            };
+            format!("{k} {text}")
+        })
+        .collect();
+    parts.join(", ")
+}
+
+/// The serving line's thinking-off defaults when they differ from the
+/// sampling defaults: `; thinking off: ...`.
+///
+/// Upstream: `serve.zig:454  fn shownInstruct`.
+#[must_use]
+pub fn shown_instruct(instruct: Option<&Value>) -> String {
+    let Some(v) = instruct else {
+        return String::new();
+    };
+    format!("; thinking off: {}", shown_sampling(Some(v)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// Upstream: `serve.zig:490  test "the targets are the hard limit, or the fallbacks under an unlimited one"`.
     #[test]
@@ -302,5 +381,57 @@ mod tests {
         assert_eq!(count, 0);
         assert!(close_idle(0, 0, || count += 1));
         assert_eq!(count, 1);
+    }
+
+    /// Port-added: the stop signal's name, as `serve.zig:33  signalName`.
+    #[test]
+    fn signal_name_names_sigterm_and_sigint_and_falls_back() {
+        assert_eq!(signal_name(15), "SIGTERM");
+        assert_eq!(signal_name(2), "SIGINT");
+        assert_eq!(signal_name(1), "a stop signal");
+        assert_eq!(signal_name(0), "a stop signal");
+    }
+
+    /// Port-added: `serve.zig:460  shownSampling` — greedy when absent, not
+    /// an object, without a temperature, or with a non-positive one; else
+    /// `name value` pairs with Python float reprs and `?` for non-scalars.
+    #[test]
+    fn shown_sampling_prints_greedy_or_each_default_with_float_repr() {
+        assert_eq!(shown_sampling(None), "greedy");
+        assert_eq!(shown_sampling(Some(&json!([1, 2]))), "greedy");
+        assert_eq!(shown_sampling(Some(&json!({"top_p": 0.9}))), "greedy");
+        assert_eq!(
+            shown_sampling(Some(&json!({"temperature": 0.0, "top_p": 0.9}))),
+            "greedy"
+        );
+        assert_eq!(
+            shown_sampling(Some(&json!({"temperature": -1, "top_p": 0.9}))),
+            "greedy"
+        );
+        assert_eq!(
+            shown_sampling(Some(&json!({
+                "temperature": 0.6,
+                "top_p": 0.95,
+                "top_k": 40,
+                "repetition_penalty": 1.0,
+                "seed": null
+            }))),
+            "temperature 0.6, top_p 0.95, top_k 40, repetition_penalty 1.0, seed ?"
+        );
+    }
+
+    /// Port-added: `serve.zig:454  shownInstruct` — empty without an
+    /// instruct set, else `; thinking off: ` plus its sampling summary.
+    #[test]
+    fn shown_instruct_prefixes_the_sampling_summary_only_when_set() {
+        assert_eq!(shown_instruct(None), "");
+        assert_eq!(
+            shown_instruct(Some(&json!({"temperature": 0.2, "top_p": 0.8}))),
+            "; thinking off: temperature 0.2, top_p 0.8"
+        );
+        assert_eq!(
+            shown_instruct(Some(&json!({"temperature": 0}))),
+            "; thinking off: greedy"
+        );
     }
 }

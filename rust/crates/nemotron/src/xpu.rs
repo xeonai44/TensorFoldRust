@@ -15,8 +15,10 @@ pub use crate::xpu_config as cfg;
 /// `xpu_host::check_format`, split-K constants and scratch sizing).
 pub mod model {
     pub use crate::xpu_host::{
-        attention_row_block, attn_chunks, check_format, max_chunks, ARGMAX_PARTS, ATTN_CHUNK,
-        MAX_CTX, MIN_CHUNKS, TOP_K,
+        admit_capacity, attention_row_block, attn_chunks, check_format, dec_shape,
+        embedding_shapes_ok, kv_cache_bytes, kv_snapshot_bytes, layer_counts, mamba_scratch_bytes,
+        mamba_state_bytes, max_chunks, CapacityError, LayerCounts, MambaScratchBytes,
+        ARGMAX_PARTS, ATTN_CHUNK, MAX_CTX, MIN_CHUNKS, TOP_K,
     };
 }
 
@@ -24,22 +26,28 @@ pub mod model {
 /// groups and expert groups).
 pub mod win {
     pub use crate::xpu_host::{
-        attention_row_block, attn_chunks, check_tokens, check_window, expert_groups, prompt_groups,
-        row_bucket, window_top_k, WindowError, DEFAULT_ROWS, MAX_ROWS, P_ROWS,
+        attention_row_block, attn_chunks, check_tokens, check_window, expert_groups,
+        norm_rows_offset, pdense_groups, plan_commit, prompt_groups, row_bucket, window_top_k,
+        CommitAction, CommitPlan, WindowError, DEFAULT_ROWS, MAX_ROWS, P_ROWS,
     };
 }
 
 /// Host planning from `xpu_mtp.zig` (stats, EOS rule and draft budget).
 pub mod mtp {
-    pub use crate::xpu_host::{draft_count, draft_room, is_eos, MtpStats};
+    pub use crate::xpu_host::{
+        accepted_prefix, draft_count, draft_room, drafts_after_first, initial_drafts, is_eos,
+        mtp_prefill_chain, mtp_prefill_stage, mtp_prefill_windows, round_wants_more, MtpStats,
+        PrefillWindow,
+    };
 }
 
 /// Host planning from `xpu_engine.zig` (options, median, snapshot bytes and
 /// sequence window defaults).
 pub mod engine {
     pub use crate::xpu_host::{
-        absorb_rows, absorb_step_count, chain_rows, is_eos, median, snap_bytes, Options,
-        SEQ_WIN_DEFAULT,
+        absorb_rows, absorb_step_count, chain_rows, decode_win_record, encode_win_record,
+        is_eos, median, prefill_head_windows, prefill_span_windows, snap_bytes, train_ssd_steps,
+        train_take_gather, Options, SpanWindow, WinRecord, SEQ_WIN_DEFAULT,
     };
 }
 

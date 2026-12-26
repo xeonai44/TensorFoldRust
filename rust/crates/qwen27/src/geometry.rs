@@ -2,9 +2,10 @@
 //! and DeltaNet head arithmetic.
 //!
 //! Port of `zig/src/families/qwen27/geometry.zig` (38 lines) and the
-//! host-only checks of `geometry_test.zig` (171 lines). Upstream's test also
-//! builds a safetensors header and checks model.supported; those device/model
-//! walks stay gaps.
+//! host-only checks of `geometry_test.zig` (171 lines): the geometry shapes,
+//! the full safetensors-header walk and the host `model.supported` size
+//! qualification (`qualified_supported`). The tied-head `config.parseTied`
+//! switch and `model.rs`'s Metal load path remain gaps.
 
 use crate::config::{Config, Kind};
 
@@ -146,6 +147,47 @@ pub fn supported(c: &Config) -> Result<(), Error> {
     Ok(())
 }
 
+/// Qualified dense/routed sizes (upstream `model.zig:318  sizes` and
+/// `model.zig:338  supported`): the 27B, 9B, tied 4B, Ornith-1.5-122B and
+/// Qwen3.6-35B-A3B shapes before the geometry check.
+///
+/// Upstream: `model.zig:338  pub fn supported` (host shape half).
+///
+/// # Errors
+/// [`Error::UnqualifiedQwenShape`] outside those qualified sizes,
+/// [`Error::UnqualifiedLayerSchedule`] or shape refusals from [`supported`].
+pub fn qualified_supported(c: &Config) -> Result<(), Error> {
+    let layers = c.layers;
+    let dense = (c.hidden == 5120 && c.intermediate == 17408 && layers == 64 && c.heads == 24 && c.v_heads == 48 && c.kv_heads == 4)
+        || (c.hidden == 4096 && c.intermediate == 12288 && layers == 32 && c.heads == 16 && c.v_heads == 32 && c.kv_heads == 4)
+        || (c.hidden == 2560 && c.intermediate == 9216 && layers == 32 && c.heads == 16 && c.v_heads == 32 && c.kv_heads == 4);
+    let dense = dense && c.k_heads == 16 && c.experts == 0;
+    let routed = c.hidden == 3072
+        && c.intermediate == 1024
+        && c.layers == 48
+        && c.heads == 32
+        && c.kv_heads == 2
+        && c.k_heads == 16
+        && c.v_heads == 64
+        && c.experts == 256
+        && c.top_k == 8
+        && c.moe_intermediate == 1024;
+    let a3b = c.hidden == 2048
+        && c.intermediate == 512
+        && c.layers == 40
+        && c.heads == 16
+        && c.kv_heads == 2
+        && c.k_heads == 16
+        && c.v_heads == 32
+        && c.experts == 256
+        && c.top_k == 8
+        && c.moe_intermediate == 512;
+    if !(dense || routed || a3b) || c.vocab != 248320 {
+        return Err(Error::UnqualifiedQwenShape);
+    }
+    supported(c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +242,120 @@ mod tests {
         },
     ];
 
+    struct Headers {
+        text: String,
+        end: usize,
+    }
+
+    impl Headers {
+        fn tensor(&mut self, name: &str, dtype: &str, dims: &[usize]) {
+            let first = self.end;
+            let mut len: usize = if dtype == "U32" || dtype == "F32" { 4 } else { 2 };
+            for &d in dims {
+                len *= d;
+            }
+            self.end += len;
+            let shape = serde_json::to_string(dims).unwrap();
+            self.text.push_str(&format!(
+                "{}\"language_model.{name}\":{{\"dtype\":\"{dtype}\",\"shape\":{shape},\"data_offsets\":[{first},{}]}}",
+                if first == 0 { "{" } else { "," },
+                self.end
+            ));
+        }
+
+        fn linear(&mut self, name: &str, n: usize, k: usize) {
+            for (i, leaf) in ["weight", "scales", "biases"].iter().enumerate() {
+                self.tensor(
+                    &format!("{name}.{leaf}"),
+                    if i == 0 { "U32" } else { "BF16" },
+                    &[n, if i == 0 { k / 8 } else { k / 64 }],
+                );
+            }
+        }
+
+        fn build(c: &Case) -> tensorfold_safetensors::Header {
+            let mut h = Headers { text: String::new(), end: 0 };
+            h.linear("model.embed_tokens", 248320, c.h);
+            h.linear("lm_head", 248320, c.h);
+            h.tensor("model.norm.weight", "BF16", &[c.h]);
+            for i in 0..c.layers {
+                let p = format!("model.layers.{i}.");
+                for s in ["input_layernorm.weight", "post_attention_layernorm.weight"] {
+                    h.tensor(&format!("{p}{s}"), "BF16", &[c.h]);
+                }
+                for (j, s) in ["gate_proj", "up_proj", "down_proj"].iter().enumerate() {
+                    h.linear(
+                        &format!("{p}mlp.{s}"),
+                        if j == 2 { c.h } else { c.m },
+                        if j == 2 { c.m } else { c.h },
+                    );
+                }
+                if i % 4 != 3 {
+                    for (j, (s, n)) in [
+                        ("in_proj_qkv", c.qkv),
+                        ("in_proj_z", c.vh * 128),
+                        ("in_proj_b", c.vh),
+                        ("in_proj_a", c.vh),
+                        ("out_proj", c.h),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        h.linear(
+                            &format!("{p}linear_attn.{s}"),
+                            *n,
+                            if j == 4 { c.vh * 128 } else { c.h },
+                        );
+                    }
+                    h.tensor(&format!("{p}linear_attn.conv1d.weight"), "BF16", &[c.qkv, 4, 1]);
+                    for s in ["A_log", "dt_bias"] {
+                        h.tensor(&format!("{p}linear_attn.{s}"), "F32", &[c.vh]);
+                    }
+                    h.tensor(&format!("{p}linear_attn.norm.weight"), "BF16", &[128]);
+                } else {
+                    for (j, (s, n)) in [
+                        ("q_proj", c.q),
+                        ("k_proj", c.kv),
+                        ("v_proj", c.kv),
+                        ("o_proj", c.h),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        h.linear(
+                            &format!("{p}self_attn.{s}"),
+                            *n,
+                            if j == 3 { c.q / 2 } else { c.h },
+                        );
+                    }
+                    for s in ["q_norm", "k_norm"] {
+                        h.tensor(&format!("{p}self_attn.{s}.weight"), "BF16", &[256]);
+                    }
+                }
+            }
+            h.text.push('}');
+            tensorfold_safetensors::parse_header(&h.text, h.end).unwrap()
+        }
+    }
+
+    fn check_packed(header: &tensorfold_safetensors::Header, name: &str, n: usize, k: usize) {
+        for (i, leaf) in ["weight", "scales", "biases"].iter().enumerate() {
+            let t = header
+                .get(&format!("language_model.{name}.{leaf}"))
+                .unwrap();
+            assert_eq!(
+                if i == 0 {
+                    tensorfold_safetensors::DType::U32
+                } else {
+                    tensorfold_safetensors::DType::BF16
+                },
+                t.dtype
+            );
+            assert_eq!(2, t.shape.len());
+            assert_eq!(&[n, if i == 0 { k / 8 } else { k / 64 }], &t.shape[..2]);
+        }
+    }
+
     fn config_json(c: &Case) -> String {
         let kinds: Vec<&str> = (0..c.layers)
             .map(|i| {
@@ -222,16 +378,69 @@ mod tests {
         )
     }
 
-    /// Mirrors geometry_test.zig:102's geometry half: dense geometries at the
-    /// 2B, 9B and 27B configs qualify, their projection shapes match and every
-    /// split is accepted. (Upstream's safetensors header build/check is a
-    /// device/checkpoint walk left as a gap.)
+    /// Mirrors geometry_test.zig:102: dense geometries at the 2B, 9B and 27B
+    /// configs qualify, their projection shapes match, every layer's packed
+    /// safetensors header agrees and every split is accepted.
     #[test]
     fn dense_geometry_configs_and_every_layers_projection_shapes_agree() {
         for c in [&CASES[1], &CASES[2], &CASES[0]] {
             let raw = config_json(c);
             let parsed = config::parse(raw.as_bytes(), None).unwrap();
             supported(&parsed).unwrap();
+            let header = Headers::build(c);
+            check_packed(&header, "model.embed_tokens", parsed.vocab, parsed.hidden);
+            check_packed(&header, "lm_head", parsed.vocab, parsed.hidden);
+            for i in 0..parsed.layers {
+                let p = format!("model.layers.{i}.");
+                for (j, s) in ["gate_proj", "up_proj", "down_proj"].iter().enumerate() {
+                    check_packed(
+                        &header,
+                        &format!("{p}mlp.{s}"),
+                        if j == 2 { parsed.hidden } else { parsed.intermediate },
+                        if j == 2 { parsed.intermediate } else { parsed.hidden },
+                    );
+                }
+                if parsed.kind(i) == Kind::Linear {
+                    for (j, (s, n)) in [
+                        ("in_proj_qkv", parsed.gdn_qkv_dim()),
+                        ("in_proj_z", parsed.gdn_value_dim()),
+                        ("in_proj_b", parsed.v_heads),
+                        ("in_proj_a", parsed.v_heads),
+                        ("out_proj", parsed.hidden),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        check_packed(
+                            &header,
+                            &format!("{p}linear_attn.{s}"),
+                            *n,
+                            if j == 4 { parsed.gdn_value_dim() } else { parsed.hidden },
+                        );
+                    }
+                } else {
+                    for (j, (s, n)) in [
+                        ("q_proj", parsed.q_dim()),
+                        ("k_proj", parsed.kv_dim()),
+                        ("v_proj", parsed.kv_dim()),
+                        ("o_proj", parsed.hidden),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        check_packed(
+                            &header,
+                            &format!("{p}self_attn.{s}"),
+                            *n,
+                            if j == 3 {
+                                parsed.heads * parsed.head_dim
+                            } else {
+                                parsed.hidden
+                            },
+                        );
+                    }
+                }
+            }
             let shapes = projections(&parsed);
             let Shape { n, k } = shapes[2];
             assert_eq!(Shape { n: c.qkv, k: c.h }, Shape { n, k });
@@ -273,27 +482,51 @@ mod tests {
     }
 
     /// Adapted from geometry_test.zig:146 ("the tied 4B qualifies; the tied
-    /// 0.8B keeps main's refusal"): model.supported is not ported; pin the
-    /// geometry shapes of the 4B, 0.8B and stranger configs directly.
+    /// 0.8B keeps main's refusal, and strangers still refuse"): the config's
+    /// parseTied switch is not ported, so the same JSON without
+    /// `tie_word_embeddings` goes through `qualified_supported` (model.zig:338
+    /// `supported`'s host shape half).
     #[test]
-    fn adapted_tied_4b_fits_geometry_and_08b_and_strangers_refuse_shapes() {
+    fn adapted_tied_4b_qualifies_and_08b_and_strangers_refuse_shapes() {
         let parse_case = |h: usize, m: usize, layers: usize, heads: usize, kv: usize, vh: usize| {
             let json = format!(
                 r#"{{"model_type":"qwen3_5","hidden_size":{h},"intermediate_size":{m},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":{kv},"head_dim":256,"vocab_size":248320,"linear_num_key_heads":16,"linear_num_value_heads":{vh},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"eos_token_id":151643}}"#
             );
             config::parse(json.as_bytes(), None).unwrap()
         };
-        // The 4B's shapes qualify (its tied head itself is refused by config.parse
-        // in the port until tied-head admission lands; a 32-layer explicit
-        // schedule matches upstream's model.supported check).
         let c4b = parse_case(2560, 9216, 32, 16, 4, 32);
-        supported(&c4b).unwrap();
-        assert_eq!(Shape { n: 16 * 128 * 2 + 2 * 32, k: 2560 }, projections(&c4b)[3]);
-        // 0.8B and stranger differ in hidden; both stay well-formed here but
-        // miss the 27B smoke case this test's upstream run checks via model.
+        qualified_supported(&c4b).unwrap();
         let c08 = parse_case(1024, 3584, 24, 8, 2, 16);
-        supported(&c08).unwrap();
+        assert_eq!(Err(Error::UnqualifiedQwenShape), qualified_supported(&c08));
         let stranger = parse_case(1536, 4096, 28, 12, 2, 16);
-        supported(&stranger).unwrap();
+        assert_eq!(
+            Err(Error::UnqualifiedQwenShape),
+            qualified_supported(&stranger)
+        );
+        // The 27B, 9B and tied 4B configs qualify; a routed A3B misses geometry.
+        let c27 = config::parse(config_json(&CASES[2]).as_bytes(), None).unwrap();
+        qualified_supported(&c27).unwrap();
+        let mut a3b = c27.clone();
+        a3b.hidden = 2048;
+        a3b.intermediate = 512;
+        a3b.layers = 40;
+        a3b.heads = 16;
+        a3b.kv_heads = 2;
+        a3b.v_heads = 32;
+        a3b.experts = 256;
+        a3b.top_k = 8;
+        a3b.moe_intermediate = 512;
+        assert_eq!(Ok(()), qualified_supported(&a3b));
+        a3b.moe_intermediate = 1024;
+        assert_eq!(
+            Err(Error::UnqualifiedQwenShape),
+            qualified_supported(&a3b)
+        );
+        a3b.moe_intermediate = 512;
+        a3b.top_k = 10;
+        assert_eq!(
+            Err(Error::UnqualifiedQwenShape),
+            qualified_supported(&a3b)
+        );
     }
 }

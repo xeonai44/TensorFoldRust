@@ -871,31 +871,7 @@ impl Responder for StateResponder {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let mut events = Vec::new();
-        let (started, in_progress) = {
-            let mut in_progress_base = base.clone();
-            in_progress_base.insert("status".into(), json!("in_progress"));
-            let base_v = Value::Object(base.clone());
-            let prog_v = Value::Object(in_progress_base);
-            let created = {
-                let mut o = Map::new();
-                o.insert("type".into(), json!("response.created"));
-                o.insert("sequence_number".into(), json!(0));
-                o.insert("response".into(), base_v.clone());
-                Value::Object(o)
-            };
-            let prog = {
-                let mut o = Map::new();
-                o.insert("type".into(), json!("response.in_progress"));
-                o.insert("sequence_number".into(), json!(1));
-                o.insert("response".into(), prog_v.clone());
-                Value::Object(o)
-            };
-            let _ = base_v;
-            (created, prog)
-        };
-        events.push(started);
-        events.push(in_progress);
+        let events;
         let final_response = if generate {
             let (tools, policy) = match crate::responses::request_tools(&request) {
                 Ok(t) => t,
@@ -911,28 +887,50 @@ impl Responder for StateResponder {
             );
             let cancel_entry = cancellation.entry();
             let result = tokio::task::block_in_place(|| {
-                crate::responses::run_turn_whole(
+                crate::responses::run_turn_streamed_collect(
                     state,
                     &request,
                     base.clone(),
                     tools,
-                    &policy,
+                    policy,
                     Some(cancel_entry),
+                    cancellation,
                     owner,
+                    gate_held,
                 )
             });
             match result {
-                Ok(final_response) => {
-                    let _cancellation = cancellation;
+                Ok(turn) => {
+                    events = turn.events;
+                    let Some(final_response) = turn.final_response else {
+                        // the stream ended without a terminal event (cancel)
+                        return Outcome::events(events);
+                    };
                     final_response
                 }
                 Err(refused) => {
                     forget_parent(core, &body, lane);
-                    drop(gate_held);
                     return refused_outcome(&refused, "input");
                 }
             }
         } else {
+            let mut in_progress_base = base.clone();
+            in_progress_base.insert("status".into(), json!("in_progress"));
+            let mut out = Vec::new();
+            {
+                let mut o = Map::new();
+                o.insert("type".into(), json!("response.created"));
+                o.insert("sequence_number".into(), json!(0));
+                o.insert("response".into(), Value::Object(base.clone()));
+                out.push(Value::Object(o));
+            }
+            {
+                let mut o = Map::new();
+                o.insert("type".into(), json!("response.in_progress"));
+                o.insert("sequence_number".into(), json!(1));
+                o.insert("response".into(), Value::Object(in_progress_base));
+                out.push(Value::Object(o));
+            }
             // generate: false — the turn's own checks and prompt count, no engine run
             let prompt_len = match crate::chat::prepare(state, &request.chat) {
                 Ok(prepared) => prepared.prompt_len,
@@ -955,7 +953,15 @@ impl Responder for StateResponder {
                     "total_tokens": prompt_len,
                 }),
             );
-            Value::Object(final_base)
+            let final_response = Value::Object(final_base);
+            let mut o = Map::new();
+            o.insert("type".into(), json!("response.completed"));
+            o.insert("sequence_number".into(), json!(2));
+            o.insert("response".into(), final_response.clone());
+            out.push(Value::Object(o));
+            events = out;
+            drop(gate_held);
+            final_response
         };
         let status = final_response
             .get("status")
@@ -973,17 +979,6 @@ impl Responder for StateResponder {
         } else if status != "failed" {
             forget_parent(core, &body, lane);
         }
-        let kind = if status == "incomplete" {
-            "response.incomplete"
-        } else {
-            "response.completed"
-        };
-        let mut o = Map::new();
-        o.insert("type".into(), json!(kind));
-        o.insert("sequence_number".into(), json!(2));
-        o.insert("response".into(), final_response);
-        events.push(Value::Object(o));
-        drop(gate_held);
         Outcome::events(events)
     }
 }
@@ -1418,6 +1413,92 @@ mod tests {
         let _ = task.await;
         assert_eq!(state.ws_cache_bytes.load(Ordering::SeqCst), 0);
         assert_eq!(responder.seen.lock().unwrap().len(), 1);
+    }
+
+    /// Port-added: the production pump relays streamed delta events in order
+    /// and tags each with the named lane's stream_id without losing its delta
+    /// fields (upstream `responses_ws_events.zig` Lane.event over
+    /// `responses.turn`'s streamed events).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn streamed_delta_events_relay_in_order_with_the_lane_stream_id() {
+        struct DeltaScripted;
+        impl Responder for DeltaScripted {
+            fn create(
+                &self,
+                _state: &Arc<AppState>,
+                _core: &mut SessionCore,
+                body: &Value,
+                _lane: &str,
+            ) -> Outcome {
+                let id = "resp_delta";
+                Outcome::events(vec![
+                    json!({"type": "response.created", "sequence_number": 0, "response": {"id": id, "status": "in_progress"}}),
+                    json!({
+                        "type": "response.output_text.delta",
+                        "sequence_number": 2,
+                        "item_id": "msg_1",
+                        "output_index": 0,
+                        "content_index": 0,
+                        "delta": body["input"].as_str().unwrap_or(""),
+                        "logprobs": [],
+                    }),
+                    json!({"type": "response.output_text.delta", "sequence_number": 3, "delta": "!"}),
+                    json!({"type": "response.completed", "sequence_number": 4, "response": {"id": id, "status": "completed", "output": []}}),
+                ])
+            }
+        }
+        let state = Arc::new(AppState::new(crate::Config::new("m".into())));
+        let (mut client, server) = duplex(64 * 1024);
+        let task = tokio::spawn(serve_stream(
+            state,
+            server,
+            Principal::default(),
+            Credential::default(),
+            Arc::new(DeltaScripted),
+        ));
+        client
+            .write_all(&masked_text(
+                r#"{"type":"response.create","stream_id":"main","input":"hel"}"#,
+                true,
+            ))
+            .await
+            .unwrap();
+        let mut out = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            match tokio::time::timeout(Duration::from_millis(800), client.read(&mut buf)).await {
+                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(n)) => out.extend_from_slice(&buf[..n]),
+                Ok(Err(_)) => break,
+            }
+            let (events, closes) = parse_server_frames(&out);
+            if events.iter().any(|e| e["type"] == "response.completed") || !closes.is_empty() {
+                break;
+            }
+        }
+        let (events, _) = parse_server_frames(&out);
+        let kinds: Vec<&str> = events
+            .iter()
+            .filter_map(|e| e["type"].as_str())
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "response.created",
+                "response.output_text.delta",
+                "response.output_text.delta",
+                "response.completed"
+            ]
+        );
+        for e in &events {
+            assert_eq!(e["stream_id"], "main");
+        }
+        assert_eq!(events[1]["delta"], "hel");
+        assert_eq!(events[1]["sequence_number"], 2);
+        assert_eq!(events[1]["item_id"], "msg_1");
+        assert_eq!(events[2]["delta"], "!");
+        drop(client);
+        let _ = task.await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

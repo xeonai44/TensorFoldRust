@@ -29,6 +29,19 @@ pub struct Status {
     pub fsr: Option<FsrCache>,
 }
 
+impl Status {
+    /// This status carrying the engine's cache, disk and FSR snapshots.
+    /// The engine contract's `Status` has no cache fields, so `/stats` gets
+    /// them from the host's `engine_status` records here.
+    #[must_use]
+    pub fn with_caches(mut self, caches: &tensorfold_core::engine_status::Status) -> Status {
+        self.prompt_cache = caches.prompt_cache.clone();
+        self.disk = caches.disk.clone();
+        self.fsr = caches.fsr;
+        self
+    }
+}
+
 impl From<&tensorfold_engine::Status> for Status {
     fn from(s: &tensorfold_engine::Status) -> Status {
         Status {
@@ -489,5 +502,147 @@ mod tests {
         assert!(o.get("prefill_reuse").is_none());
         assert!(o.get("latency_p50_ms").is_none());
         assert!(o.get("ttft_p50_ms").is_none());
+    }
+
+    /// Port-added: the engine_status cache records ride onto the snapshot
+    /// status and expose every prompt-cache, disk and FSR field, with the
+    /// prompt entries capped at 64 and an empty disk error omitted.
+    #[test]
+    fn stats_snapshot_reads_the_engine_status_cache_disk_and_fsr_records() {
+        let mut caches = tensorfold_core::engine_status::Status::default();
+        let mut prompt = PromptCache {
+            states: 3,
+            bytes: 4,
+            budget_bytes: 10,
+            spare_bytes: 2,
+            hold: true,
+            hits: 5,
+            misses: 1,
+            kept: 6,
+            evicted: 2,
+            refused: 3,
+            failed: 4,
+            last_access_ms: 321,
+            entry_count: 100,
+            ..PromptCache::default()
+        };
+        for (i, e) in prompt.entries.iter_mut().enumerate() {
+            *e = EntryView {
+                id: [i as u8; 16],
+                at: i as u32,
+                bytes: i as u64,
+                shared: i % 2 == 0,
+                branched: i % 3 == 0,
+                borrowers: i as u32,
+                last_access_ms: 1000 + i as i64,
+                created_at_ms: 500 + i as i64,
+                hits: i as u64 * 2,
+            };
+        }
+        caches.prompt_cache = Some(prompt);
+        caches.disk = Some(DiskCache {
+            states: 2,
+            held_bytes: 8,
+            cap_bytes: 64,
+            daily_cap_bytes: 32,
+            queue_len: 1,
+            read_rate_bps: 9.5,
+            read_ms_last: 1.0,
+            read_ms_ema: 2.0,
+            write_ms_last: 3.0,
+            write_ms_ema: 4.0,
+            read_ms_p50: 5.0,
+            read_ms_p95: 6.0,
+            write_ms_p50: 7.0,
+            write_ms_p95: 8.0,
+            last_read_ms: 999,
+            last_write_ms: 1000,
+            written_bytes: 10,
+            read_bytes: 11,
+            reads: 12,
+            writes: 13,
+            skipped: 14,
+            failed: 15,
+            evicted: 16,
+            verified: 17,
+            differed: 18,
+            waited: 19,
+            failure_count: 1,
+            last_error: "WrongRows".into(),
+            admission_retry_at: 20,
+            imprint_states: 21,
+            imprint_bytes: 22,
+            prefetch_made: 23,
+            prefetch_used: 24,
+            prefetch_freed: 25,
+            prefetch_failed: 26,
+            prefetch_cancelled: 27,
+            prefetch_timeouts: 28,
+            prefetch_held_reads: 29,
+            prefetch_held_bytes: 30,
+        });
+        caches.fsr = Some(FsrCache {
+            io_bytes: 1,
+            io_calls: 2,
+            io_size_checks: 3,
+            io_logical_bytes: 4,
+            demand_misses: 5,
+            forecast_misses: 6,
+            demand_keys: 7,
+            unique_demand_keys: 8,
+            worker_joins: 9,
+            cancelled_forecasts: 10,
+            occupancy: 11,
+            capacity: 12,
+            cache_hits: 13,
+            evictions: 14,
+        });
+        let status = Status::from(&tensorfold_engine::Status::default()).with_caches(&caches);
+        let value = stats_snapshot(
+            &status, None, 0, 0, 0, 0, 0, 0, 0, 0, None, "m", "v", "b", "d", None, None,
+        );
+        let o = value.as_object().unwrap();
+        let cache = o["prompt_cache"].as_object().unwrap();
+        assert_eq!(cache["states"], 3);
+        assert_eq!(cache["bytes"], 4);
+        assert_eq!(cache["hold"], true);
+        assert_eq!(cache["refused"], 3);
+        assert_eq!(cache["failed"], 4);
+        assert_eq!(cache["last_access_ms"], 321);
+        let entries = cache["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 64);
+        assert_eq!(entries[0]["at"], 0);
+        assert_eq!(entries[63]["at"], 63);
+        assert_eq!(entries[63]["hits"], 126);
+        assert_eq!(entries[1]["shared"], false);
+        assert_eq!(entries[3]["branched"], true);
+        assert_eq!(entries[2]["borrowers"], 2);
+        let disk = o["disk"].as_object().unwrap();
+        assert_eq!(disk.len(), 39);
+        assert_eq!(disk["queue_len"], 1);
+        assert_eq!(disk["read_rate_bps"], 9.5);
+        assert_eq!(disk["write_ms_p95"], 8.0);
+        assert_eq!(disk["last_write_ms"], 1000);
+        assert_eq!(disk["verified"], 17);
+        assert_eq!(disk["waited"], 19);
+        assert_eq!(disk["last_error"], "WrongRows");
+        assert_eq!(disk["admission_retry_at"], 20);
+        assert_eq!(disk["imprint_states"], 21);
+        assert_eq!(disk["prefetch_held_bytes"], 30);
+        let fsr = o["fsr"].as_object().unwrap();
+        assert_eq!(fsr.len(), 14);
+        assert_eq!(fsr["io_calls"], 2);
+        assert_eq!(fsr["demand_misses"], 5);
+        assert_eq!(fsr["cancelled_forecasts"], 10);
+        assert_eq!(fsr["cache_hits"], 13);
+        assert_eq!(fsr["evictions"], 14);
+        // an empty last_error is omitted
+        let mut quiet = caches.clone();
+        quiet.disk.as_mut().unwrap().last_error.clear();
+        let status = Status::from(&tensorfold_engine::Status::default()).with_caches(&quiet);
+        let value = stats_snapshot(
+            &status, None, 0, 0, 0, 0, 0, 0, 0, 0, None, "m", "v", "b", "d", None, None,
+        );
+        assert!(value["disk"].get("last_error").is_none());
     }
 }

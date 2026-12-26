@@ -347,6 +347,8 @@ pub struct StreamStart {
     pub max_tokens: u32,
     /// return_token_ids: the final runtime carries the committed token ids.
     pub return_token_ids: bool,
+    /// Exact rendered message starts for the cache-why `message` field.
+    pub message_starts: Vec<u32>,
 }
 
 /// Submit for streaming: the same prompt render and request build as
@@ -410,6 +412,7 @@ pub fn submit_prepared_streaming_cancel(
         received: started,
         token_stream,
         return_token_ids,
+        message_starts,
         ..
     } = prepared;
     let max_tokens = request.max_tokens;
@@ -512,6 +515,7 @@ pub fn submit_prepared_streaming_cancel(
         token_stream,
         max_tokens,
         return_token_ids,
+        message_starts,
     })
 }
 
@@ -1316,6 +1320,9 @@ pub struct Prepared {
     pub is_chat: bool,
     /// tensorfold token streams version 1 requested.
     pub token_stream: bool,
+    /// Exact rendered message starts for the cache-why `message` field and
+    /// prompt-cache cuts (upstream `Request.message_starts`).
+    pub message_starts: Vec<u32>,
 }
 
 /// The failed Reply every refusal path answers with.
@@ -1419,6 +1426,20 @@ pub(crate) fn render_prompt(
     generation: bool,
     tools: &[Value],
 ) -> Result<Vec<u32>, crate::errors::Refused> {
+    render_prompt_with_starts(text, messages, thinking, effort, generation, tools)
+        .map(|(ids, _)| ids)
+}
+
+/// `render_prompt` and the exact rendered message starts
+/// (upstream `prompt.zig:15  renderPromptIds` + `message_starts.zig`).
+pub(crate) fn render_prompt_with_starts(
+    text: &crate::Text,
+    messages: &[Value],
+    thinking: bool,
+    effort: Option<&str>,
+    generation: bool,
+    tools: &[Value],
+) -> Result<(Vec<u32>, Vec<u32>), crate::errors::Refused> {
     // The template that cannot read defer_loading lists only the tools it shows
     // (deferred_tools.zig:27 shown; model_text.zig:231).
     let deferred_native = crate::deferred_tools::native(text.template.source());
@@ -1431,18 +1452,17 @@ pub(crate) fn render_prompt(
         }
     };
     let template_tools: &[Value] = if deferred_native { tools } else { &shown };
-    let mut ids = tensorfold_core::render_ids(
-        &text.template,
-        &text.tokenizer,
-        messages,
-        tensorfold_core::RenderOptions {
-            add_generation_prompt: generation,
-            enable_thinking: thinking,
-            reasoning_effort: if thinking { effort } else { None },
-            tools: if template_tools.is_empty() { None } else { Some(template_tools) },
-        },
-    )
-    .map_err(|e| crate::errors::Refused::server(format!("the template: {e}")))?;
+    let render_options = tensorfold_core::RenderOptions {
+        add_generation_prompt: generation,
+        enable_thinking: thinking,
+        reasoning_effort: if thinking { effort } else { None },
+        tools: if template_tools.is_empty() { None } else { Some(template_tools) },
+    };
+    let (rendered, marks) = text
+        .template
+        .render_with_marks(messages, render_options)
+        .map_err(|e| crate::errors::Refused::server(format!("the template: {e}")))?;
+    let mut ids = text.tokenizer.encode(&rendered);
     if !thinking && generation && !ids.is_empty() {
         let last = text.tokenizer.decode(&ids[ids.len() - 1..]);
         // The opener the reply writes itself (prompt.zig:29): the separate
@@ -1456,7 +1476,12 @@ pub(crate) fn render_prompt(
             }
         }
     }
-    Ok(ids)
+    let starts = if marks.is_empty() {
+        Vec::new()
+    } else {
+        crate::message_starts::tokens(&text.tokenizer, &rendered, &[], &ids, &marks, false)
+    };
+    Ok((ids, starts))
 }
 
 /// The prompt that continues the final assistant message: its turn as the
@@ -1850,10 +1875,20 @@ pub(crate) fn prepare_messages(
     {
         fields["tool_call_required"] = json!(true);
     }
-    let rendered_ids = if prefill {
-        prefill_ids(state, text, messages, &active_tools, thinking, effort.as_deref())?
+    let (rendered_ids, mut message_starts) = if prefill {
+        (
+            prefill_ids(state, text, messages, &active_tools, thinking, effort.as_deref())?,
+            Vec::new(),
+        )
     } else {
-        render_prompt(text, messages, thinking, effort.as_deref(), true, &active_tools)?
+        render_prompt_with_starts(
+            text,
+            messages,
+            thinking,
+            effort.as_deref(),
+            true,
+            &active_tools,
+        )?
     };
     if rendered_ids.is_empty() {
         return Err(crate::errors::Refused::request("the rendered prompt is empty"));
@@ -1879,6 +1914,9 @@ pub(crate) fn prepare_messages(
     };
     let (ids, history, images, cache_key, frames) =
         expand_images(state, messages, rendered_ids, base_history)?;
+    if !images.is_empty() {
+        message_starts.clear();
+    }
     let rewind = if images.is_empty() && state.engine_info.as_ref().is_some_and(|i| i.prompt_cache) {
         rewind_len(text, messages, &active_tools, &ids, thinking, effort.as_deref())
     } else {
@@ -1941,6 +1979,7 @@ pub(crate) fn prepare_messages(
         shared,
         chunks,
         spans,
+        message_starts,
         thinking,
         effort,
         active_tools,
@@ -2269,6 +2308,7 @@ pub(crate) fn prepare_completion(
     // specials (prompt.zig:79-86); messages through the template
     let mut completion_images: ExpandedImages =
         (Vec::new(), 0, Vec::new(), Vec::new(), Vec::new());
+    let mut completion_starts: Vec<u32> = Vec::new();
     let (ids, history, rewind, system_len) = match &prompt {
         Some(CompletionPrompt::Text(t)) => (
             text.tokenizer.encode_special(t.as_str()),
@@ -2278,7 +2318,7 @@ pub(crate) fn prepare_completion(
         ),
         Some(CompletionPrompt::Ids(v)) => (v.clone(), 0, 0, 0usize),
         None => {
-            let ids = render_prompt(
+            let (ids, starts) = render_prompt_with_starts(
                 &text,
                 &messages,
                 thinking,
@@ -2286,6 +2326,9 @@ pub(crate) fn prepare_completion(
                 true,
                 &[],
             )?;
+            if !starts.is_empty() {
+                completion_starts = starts;
+            }
             let prompt_len = ids.len();
             if prompt_len == 0 {
                 return Err(crate::errors::Refused::request("the rendered prompt is empty"));
@@ -2301,6 +2344,9 @@ pub(crate) fn prepare_completion(
             let base_history = history_len(&ids, &no_generation);
             let (ids, history, images, cache_key, frames) =
                 expand_images(state, &messages, ids, base_history)?;
+            if !images.is_empty() {
+                completion_starts.clear();
+            }
             let rewind = if images.is_empty()
                 && state.engine_info.as_ref().is_some_and(|i| i.prompt_cache)
             {
@@ -2357,6 +2403,7 @@ pub(crate) fn prepare_completion(
         shared,
         chunks,
         spans,
+        completion_starts,
         thinking,
         effort,
         // Completions carry no tools (openai.zig:127 reads them for is_chat)
@@ -2393,6 +2440,7 @@ fn finish_prepare(
     shared: Vec<u32>,
     chunks: Vec<u32>,
     spans: Vec<tensorfold_engine::Span>,
+    message_starts: Vec<u32>,
     thinking: bool,
     effort: Option<String>,
     active_tools: Vec<Value>,
@@ -2564,6 +2612,7 @@ fn finish_prepare(
         rewind_len: rewind as u32,
         chunks: Box::leak(chunks.into_boxed_slice()),
         decode_spans: Box::leak(spans.into_boxed_slice()),
+        message_starts: Box::leak(message_starts.clone().into_boxed_slice()),
         think_budget,
         think_close,
         think_end: think_end_token,
@@ -2642,6 +2691,7 @@ fn finish_prepare(
         frames,
         is_chat,
         token_stream,
+        message_starts,
     })
 }
 
@@ -2733,6 +2783,7 @@ pub(crate) fn generate_prepared_cancel(
     let echo = prepared.echo;
     let prompt_only = prepared.prompt_only;
     let return_token_ids = prepared.return_token_ids;
+    let message_starts = prepared.message_starts.clone();
     let learn_exchange = prepared.learn_exchange.clone();
     let is_chat = prepared.is_chat;
     let prompt_ids = if echo || prompt_logprobs_count.is_some() {
@@ -2855,7 +2906,7 @@ pub(crate) fn generate_prepared_cancel(
         finished,
     );
     if state.config.cache_why {
-        crate::cache_why::apply(&mut runtime, stats.prompt_cache.as_ref(), &[], is_chat);
+        crate::cache_why::apply(&mut runtime, stats.prompt_cache.as_ref(), &message_starts, is_chat);
     }
     if return_token_ids {
         runtime["token_ids"] = json!(tokens);
@@ -3450,6 +3501,7 @@ struct Bridge {
     token_stream_done: bool,
     max_tokens: u32,
     return_token_ids: bool,
+    message_starts: Vec<u32>,
 }
 
 impl Bridge {
@@ -3864,7 +3916,7 @@ impl Bridge {
             });
         }
         if cache_why {
-            crate::cache_why::apply(&mut runtime, stats.prompt_cache.as_ref(), &[], self.is_chat);
+            crate::cache_why::apply(&mut runtime, stats.prompt_cache.as_ref(), &self.message_starts, self.is_chat);
         }
         if let Some(c) = &self.compaction {
             // the stamp's window and the prompt's use of it ride the
@@ -3944,6 +3996,7 @@ pub(crate) fn bridge(
         token_stream,
         max_tokens,
         return_token_ids,
+        message_starts,
         ..
     } = start;
     let mut receiver = receiver;
@@ -3971,6 +4024,7 @@ pub(crate) fn bridge(
         token_stream,
         max_tokens,
         return_token_ids,
+        message_starts,
         &state,
     );
     if result.is_err() {
@@ -4019,6 +4073,7 @@ fn bridge_inner(
     token_stream: bool,
     max_tokens: u32,
     return_token_ids: bool,
+    message_starts: Vec<u32>,
     state: &crate::state::AppState,
 ) -> Result<(), SendError> {
     let has_tools = !tools.is_empty();
@@ -4056,6 +4111,7 @@ fn bridge_inner(
         token_stream_done: false,
         max_tokens,
         return_token_ids,
+        message_starts,
     };
     if !has_tools {
         b.chunk(json!({"role": "assistant"}), None)?;

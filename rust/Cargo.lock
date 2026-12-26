@@ -2138,6 +2138,7 @@ dependencies = [
  "serde_json",
  "tensorfold-core",
  "tensorfold-cuda",
+ "tensorfold-safetensors",
 ]
 
 [[package]]
@@ -2170,6 +2171,7 @@ name = "tensorfold-lfm2-moe"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-lanes",
 ]
 
 [[package]]
@@ -2179,6 +2181,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+ "tensorfold-lanes",
  "tensorfold-safetensors",
 ]
 
@@ -2264,6 +2267,8 @@ dependencies = [
  "serde_json",
  "tensorfold-core",
  "tensorfold-cuda",
+ "tensorfold-fabric",
+ "tensorfold-lanes",
 ]
 
 [[package]]
@@ -2368,6 +2373,9 @@ dependencies = [
 [[package]]
 name = "tensorfold-qwen3-asr"
 version = "0.1.0-phase0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "tensorfold-qwen35"
@@ -2470,6 +2478,7 @@ name = "tensorfold-step5"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-core",
  "tensorfold-safetensors",
 ]
 

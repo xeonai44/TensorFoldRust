@@ -1,12 +1,16 @@
 //! /v1/systemone on a readout engine: Clef's record encoded, its joint schema
 //! head's logits, the reference's answers.
 //!
-//! Port of the pure request validation in `zig/src/server/clef_systemone.zig`
-//! (186 lines): the 422 pydantic shapes, the 400 value/bounds/media refusals,
-//! and the FastAPI detail body. The readout submission itself waits on the
-//! engine's readout feature seam (an opaque payload with no typed logit
-//! storage yet); `clef_encode`/`clef_answer` carry the encoder and answers.
+//! Port of `zig/src/server/clef_systemone.zig` (186 lines): the 422 pydantic
+//! shapes, the 400 value/bounds/media refusals, the FastAPI detail body, and
+//! the pure host execution seam over `clef_encode`/`clef_answer` (record
+//! encoding, readout spans, logit answer body and engine-refusal mapping).
+//! The live engine readout submission (an opaque payload with no typed logit
+//! storage yet on the engine trait) stays a documented gap; `reply_with`
+//! carries the same path with a host-supplied logit closure.
 
+use crate::clef_answer;
+use crate::clef_encode::{self as enc, EncodeText, Field, Record};
 use crate::errors::{self, Refused};
 use serde_json::{json, Map, Value};
 
@@ -299,6 +303,204 @@ pub fn questions(body: &Value) -> Option<&Value> {
     body.get("questions")
 }
 
+/// A validated, encoded Clef record and the readout spans its head reads.
+///
+/// Upstream: `clef_systemone.zig:155  pub fn reply`'s `rec` and `readout.Spec`
+/// inputs.
+#[derive(Clone, Debug)]
+pub struct PreparedReadout {
+    pub fields: Vec<Field>,
+    pub record: Record,
+    pub question_spans: Vec<[u32; 2]>,
+    pub question_types: Vec<u8>,
+    pub option_spans: Vec<[u32; 2]>,
+    pub option_question: Vec<u16>,
+}
+
+/// Why a host's readout run did not produce logits.
+///
+/// Upstream: `clef_systemone.zig:171  engine.submit`'s refusal set and the
+/// `prompt_only_wait.zig` terminal states.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadoutFailure {
+    InvalidRequest,
+    InvalidSpans,
+    Busy,
+    Closed,
+    Stale,
+    MemoryPressure,
+    /// The run ended without its answer (a failure or unexpected tokens).
+    Failed,
+    /// The client left before the answer arrived.
+    Cancelled,
+}
+
+impl From<tensorfold_engine::SubmitError> for ReadoutFailure {
+    fn from(err: tensorfold_engine::SubmitError) -> ReadoutFailure {
+        use tensorfold_engine::SubmitError as E;
+        match err {
+            E::InvalidRequest => ReadoutFailure::InvalidRequest,
+            E::InvalidSpans => ReadoutFailure::InvalidSpans,
+            E::Busy => ReadoutFailure::Busy,
+            E::Closed => ReadoutFailure::Closed,
+            E::Stale => ReadoutFailure::Stale,
+            E::MemoryPressure => ReadoutFailure::MemoryPressure,
+        }
+    }
+}
+
+fn wrapped_refusal(refused: Refused) -> (u16, Value) {
+    let status = if refused.kind == errors::Kind::Server {
+        500
+    } else {
+        refused.status()
+    };
+    (
+        status,
+        errors::wrap_error(errors::error_body(&refused, "body")),
+    )
+}
+
+/// The record encoding and readout spans for a validated body.
+///
+/// Upstream: `clef_systemone.zig:155  pub fn reply`'s window, `enc.fields`,
+/// `enc.encode` and `readout.Spec` construction.
+///
+/// # Errors
+/// A `(status, body)` refusal for an unencodable question set, a schema past
+/// the window, or a tokenizer failure.
+pub fn prepare_readout<T: EncodeText + ?Sized>(
+    text: &T,
+    body: &Value,
+    limit: Limit,
+    context_window: u32,
+) -> Result<PreparedReadout, (u16, Value)> {
+    let window = (MAX_LENGTH as u64)
+        .min(u64::from(limit.max_rows))
+        .min(u64::from(context_window)) as usize;
+    let questions = questions(body).ok_or_else(|| {
+        wrapped_refusal(Refused::request("the questions cannot be encoded"))
+    })?;
+    let fields = enc::fields(questions)
+        .map_err(|()| wrapped_refusal(Refused::request("the questions cannot be encoded")))?;
+    let state = body.get("state").unwrap_or(&Value::Null);
+    let record = enc::encode(text, state, &fields, window as u32).map_err(|e| match e {
+        enc::Error::SchemaTooLong => wrapped_refusal(Refused::request(format!(
+            "the schema needs more than {window} tokens before the state"
+        ))),
+        enc::Error::Template | enc::Error::OutOfMemory => {
+            wrapped_refusal(Refused::request("the record cannot be tokenized"))
+        }
+    })?;
+    let mut question_spans = Vec::with_capacity(record.questions.len());
+    let mut question_types = Vec::with_capacity(record.questions.len());
+    let mut option_spans = Vec::new();
+    let mut option_question = Vec::new();
+    for (k, q) in record.questions.iter().enumerate() {
+        question_spans.push(q.span);
+        question_types.push(q.kind as u8);
+        for option in &q.options {
+            option_spans.push(*option);
+            option_question.push(k as u16);
+        }
+    }
+    Ok(PreparedReadout {
+        fields,
+        record,
+        question_spans,
+        question_types,
+        option_spans,
+        option_question,
+    })
+}
+
+/// The answer body for a prepared record and its head logits.
+///
+/// Upstream: `clef_systemone.zig:172  answer.body` and the non-finite refusal.
+///
+/// # Errors
+/// A `(status, body)` server refusal when a logit is non-finite.
+pub fn finish_readout(
+    model: &Value,
+    prepared: &PreparedReadout,
+    logits: &[u16],
+    with_raw: bool,
+) -> Result<Value, (u16, Value)> {
+    if logits.len() != prepared.option_spans.len() {
+        return Err(wrapped_refusal(Refused::server(
+            "the joint schema head gave a non-finite logit",
+        )));
+    }
+    clef_answer::body(model, &prepared.fields, &prepared.record, logits, with_raw)
+        .map_err(|e| match e {
+            clef_answer::Error::NonFinite => wrapped_refusal(Refused::server(
+                "the joint schema head gave a non-finite logit",
+            )),
+            clef_answer::Error::OutOfMemory => {
+                wrapped_refusal(Refused::server("out of memory"))
+            }
+        })
+}
+
+/// The pure host execution of `/v1/systemone` on a readout engine: the 422
+/// and 400 checks, the record encoding, the host's logit run, then the
+/// reference answer body; `None` when the client left (cancelled).
+///
+/// Upstream: `clef_systemone.zig:140  pub fn reply`.
+pub fn reply_with<T, F>(
+    text: &T,
+    body: &Value,
+    limit: Limit,
+    context_window: u32,
+    ask: F,
+) -> Option<(u16, Value)>
+where
+    T: EncodeText + ?Sized,
+    F: FnOnce(&[u32], &PreparedReadout) -> Result<Vec<u16>, ReadoutFailure>,
+{
+    let issues = shapes(body);
+    if !issues.is_empty() {
+        return Some((422, detail(&issues)));
+    }
+    if let Some(refused) = values(body, limit) {
+        return Some(wrapped_refusal(refused));
+    }
+    let prepared = match prepare_readout(text, body, limit, context_window) {
+        Ok(p) => p,
+        Err(refusal) => return Some(refusal),
+    };
+    let logits = match ask(&prepared.record.ids, &prepared) {
+        Ok(l) => l,
+        Err(ReadoutFailure::Cancelled) => return None,
+        Err(ReadoutFailure::InvalidRequest | ReadoutFailure::InvalidSpans) => {
+            return Some(wrapped_refusal(Refused::request(
+                "the record does not fit the engine's readouts",
+            )))
+        }
+        Err(ReadoutFailure::Busy | ReadoutFailure::Closed | ReadoutFailure::Stale) => {
+            return Some(wrapped_refusal(Refused::capacity(
+                "the readout engine is unavailable",
+            )))
+        }
+        Err(ReadoutFailure::MemoryPressure) => {
+            return Some(wrapped_refusal(Refused::capacity(
+                tensorfold_engine::PRESSURE_MESSAGE,
+            )))
+        }
+        Err(ReadoutFailure::Failed) => {
+            return Some(wrapped_refusal(Refused::server(
+                "the joint schema head failed",
+            )))
+        }
+    };
+    let raw = body.get("raw").and_then(Value::as_bool).unwrap_or(false);
+    let model = body.get("model").unwrap_or(&Value::Null);
+    match finish_readout(model, &prepared, &logits, raw) {
+        Ok(value) => Some((200, value)),
+        Err(refusal) => Some(refusal),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,6 +673,164 @@ mod tests {
         assert!(validate(&build(4, 256), Limit::default()).is_ok());
         expect_err(
             validate(&build(5, 205), Limit::default()),
+            400,
+            "at most 1024 options in all",
+        );
+    }
+
+    /// A byte-per-token text for the pure host walks (upstream's ByteText).
+    struct Bytes;
+
+    impl enc::EncodeText for Bytes {
+        fn encode(&self, text: &str) -> Vec<u32> {
+            text.bytes().map(u32::from).collect()
+        }
+    }
+
+    /// One token a piece, so a record of a thousand options fits the window
+    /// (upstream `clef_systemone_test.zig:59  OnePiece`).
+    struct OnePiece;
+
+    impl enc::EncodeText for OnePiece {
+        fn encode(&self, _text: &str) -> Vec<u32> {
+            vec![1]
+        }
+    }
+
+    fn bf16(i: usize) -> u16 {
+        ((i as f32).to_bits() >> 16) as u16
+    }
+
+    fn expect_host_err(result: Option<(u16, Value)>, status: u16, needle: &str) {
+        let (code, body) = result.expect("a refusal");
+        let text = crate::json_write::dumps_with(
+            &body,
+            &crate::json_write::Options { ascii: false, compact: true },
+        );
+        assert_eq!(code, status, "{text}");
+        assert!(text.contains(needle), "want {needle:?} in {text}");
+    }
+
+    /// Upstream: `clef_systemone_test.zig:156  test "Clef System One: the head's logits answer in request order, \`model\` echoed, a state of null and \`files\` taken"`.
+    #[test]
+    fn clef_system_one_the_heads_logits_answer_in_request_order_model_echoed_state_null_and_files_taken() {
+        let body: Value = parsed("{\"model\":\"anything\",\"state\":null,\"files\":[\"ignored\"],\"raw\":true,\"questions\":{\"c\":{\"type\":\"choice\",\"criteria\":{\"z\":\"Z\",\"a\":\"A\"}},\"n\":{\"type\":\"noul\"}}}");
+        let mut seen_options = 0usize;
+        let got = reply_with(&Bytes, &body, Limit::default(), 8192, |_prompt, prepared| {
+            seen_options = prepared.option_spans.len();
+            Ok((0..prepared.option_spans.len()).map(bf16).collect())
+        })
+        .expect("answered");
+        assert_eq!(got.0, 200);
+        let text = crate::json_write::dumps_with(
+            &got.1,
+            &crate::json_write::Options { ascii: false, compact: true },
+        );
+        assert!(
+            text.starts_with("{\"model\":\"anything\",\"answers\":{\"c\":{\"type\":\"choice\",\"choice\":\"z\",\"confidence\":0.7311,\"probabilities\":{\"z\":0.7311,\"a\":0.2689}},\"n\":{\"type\":\"noul\",\"noul\":0.2689}}"),
+            "{text}"
+        );
+        assert!(text.contains("\"usage\":{\"input_tokens\":"));
+        assert!(text.contains("\"raw\":{\"c\":"));
+        assert_eq!(seen_options, 4);
+    }
+
+    /// Upstream: `clef_systemone_test.zig:174  test "Clef System One: a non-finite logit or a run without its answer is a 500"`.
+    #[test]
+    fn clef_system_one_a_non_finite_logit_or_a_run_without_its_answer_is_a_500() {
+        let body: Value =
+            parsed("{\"model\":\"x\",\"state\":\"s\",\"questions\":{\"q\":{\"type\":\"noul\"}}}");
+        let nan = vec![0x7fc0u16; 2];
+        expect_host_err(
+            reply_with(&Bytes, &body, Limit::default(), 8192, |_, _| Ok(nan)),
+            500,
+            "joint schema head",
+        );
+        expect_host_err(
+            reply_with(&Bytes, &body, Limit::default(), 8192, |_, _| {
+                Err(ReadoutFailure::Failed)
+            }),
+            500,
+            "joint schema head",
+        );
+    }
+
+    /// Upstream: `clef_systemone_test.zig:114  test "Clef System One: unknown types, empty criteria, the bounds, media and a too-long schema are 400s"` (the schema-too-long host path and the engine refusals).
+    #[test]
+    fn clef_system_one_a_too_long_schema_and_engine_refusals_map_to_their_statuses() {
+        let limit = Limit {
+            max_rows: 300,
+            max_questions: 64,
+            max_options: 1024,
+        };
+        let long = format!(
+            "{{\"model\":\"x\",\"state\":1,\"questions\":{{\"q\":{{\"type\":\"noul\",\"instructions\":\"{}\"}}}}}}",
+            "w".repeat(300)
+        );
+        expect_host_err(
+            reply_with(&Bytes, &parsed(&long), limit, 8192, |_, _| Ok(vec![])),
+            400,
+            "the schema needs more than 300 tokens",
+        );
+        let body: Value =
+            parsed("{\"model\":\"x\",\"state\":\"s\",\"questions\":{\"q\":{\"type\":\"noul\"}}}");
+        let cases = [
+            (ReadoutFailure::InvalidRequest, 400, "the record does not fit the engine's readouts"),
+            (ReadoutFailure::InvalidSpans, 400, "the record does not fit the engine's readouts"),
+            (ReadoutFailure::Busy, 503, "the readout engine is unavailable"),
+            (ReadoutFailure::Closed, 503, "the readout engine is unavailable"),
+            (ReadoutFailure::Stale, 503, "the readout engine is unavailable"),
+            (ReadoutFailure::MemoryPressure, 503, "critical memory pressure"),
+        ];
+        for (failure, status, needle) in cases {
+            expect_host_err(
+                reply_with(&Bytes, &body, Limit::default(), 8192, |_, _| {
+                    Err(failure.clone())
+                }),
+                status,
+                needle,
+            );
+        }
+        // a cancelled host run is no response
+        assert!(reply_with(&Bytes, &body, Limit::default(), 8192, |_, _| {
+            Err(ReadoutFailure::Cancelled)
+        })
+        .is_none());
+    }
+
+    /// Upstream: `clef_systemone_test.zig:228  test "Clef System One: 1,024 options in all pass validation, 1,025 are a 400"` (the host answer path).
+    #[test]
+    fn clef_system_one_one_thousand_twenty_four_options_answer_and_more_refuse() {
+        let build = |qs: usize, options: usize| {
+            let mut body = Map::new();
+            body.insert("model".into(), json!("x"));
+            body.insert("state".into(), json!(1));
+            let mut questions = Map::new();
+            for q in 0..qs {
+                let mut criteria = Map::new();
+                for o in 0..options {
+                    criteria.insert(format!("o{o}"), Value::Null);
+                }
+                questions.insert(
+                    format!("q{q}"),
+                    json!({"type": "choice", "criteria": Value::Object(criteria)}),
+                );
+            }
+            body.insert("questions".into(), Value::Object(questions));
+            Value::Object(body)
+        };
+        let mut seen_options = 0usize;
+        let got = reply_with(&OnePiece, &build(4, 256), Limit::default(), 16384, |_, p| {
+            seen_options = p.option_spans.len();
+            Ok(vec![0u16; p.option_spans.len()])
+        })
+        .expect("answered");
+        assert_eq!(got.0, 200);
+        assert_eq!(seen_options, 1024);
+        expect_host_err(
+            reply_with(&OnePiece, &build(5, 205), Limit::default(), 16384, |_, p| {
+                Ok(vec![0u16; p.option_spans.len()])
+            }),
             400,
             "at most 1024 options in all",
         );

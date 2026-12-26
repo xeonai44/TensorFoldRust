@@ -5,9 +5,11 @@
 //! weights, greedy, image). Metal/XPU/CUDA forward, kernels, state buffers and model
 //! loading need a device and are not part of this slice.
 
+pub mod backend_host;
 pub mod config;
 pub mod greedy;
 pub mod image;
 pub mod names;
+pub mod state_host;
 pub mod vision_layout;
 pub mod weights;

@@ -149,6 +149,39 @@ pub fn stream_bytes(geo: Geometry, layers: usize, context: usize) -> usize {
     total
 }
 
+/// Full attention layers among `layers` (`forward.zig:118  fn fullLayers`).
+#[must_use]
+pub fn full_layers(layers: usize) -> usize {
+    (0..layers).filter(|&i| full(i)).count()
+}
+
+/// bf16 elements a page id steps in one full layer's K (or V) region: page
+/// tokens rows of its kv heads (`forward.zig:114  pub fn pageElems`).
+#[must_use]
+pub fn page_elems(geo: Geometry) -> usize {
+    PAGE_TOKENS * geo.kv_width()
+}
+
+/// Bytes a page holds over every full layer's K and V
+/// (`forward.zig:125  pub fn pageBytes`).
+#[must_use]
+pub fn page_bytes(geo: Geometry, layers: usize) -> u64 {
+    (full_layers(layers) * 2 * page_elems(geo) * 2) as u64
+}
+
+/// The pool layout's bytes one token adds across every full layer
+/// (`forward.zig:130  Model.layout`'s full group row).
+#[must_use]
+pub fn layout_token_bytes(geo: Geometry, layers: usize) -> u64 {
+    (2 * geo.kv_width() * 2 * full_layers(layers)) as u64
+}
+
+/// Bytes a page holds under that layout (`Layout.pageBytes`).
+#[must_use]
+pub fn layout_page_bytes(geo: Geometry, layers: usize) -> u64 {
+    layout_token_bytes(geo, layers) * PAGE_TOKENS as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,5 +315,13 @@ mod tests {
         assert_eq!(RING, 1024);
         let one = stream_bytes(SPARK4B, 4, 4096);
         assert_eq!(one, 2 * (3 * 1024 + 4096) * 1024 * 2);
+    }
+
+    /// Mirrors forward.zig:469 "a page's bytes: the pool's layout and the kernels' stride agree".
+    #[test]
+    fn page_bytes_match_the_pool_layout_and_the_kernels_stride() {
+        let geo = SPARK4B;
+        let layers = geo.layers;
+        assert_eq!(page_bytes(geo, layers), layout_page_bytes(geo, layers));
     }
 }

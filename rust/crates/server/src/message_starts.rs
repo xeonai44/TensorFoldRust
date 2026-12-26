@@ -184,4 +184,49 @@ mod tests {
         assert!(tokens(&t, "AQB", &[[0, 1]], &ids, &[0, 2], false).is_empty());
         assert!(tokens(&t, "AQB", &[], &ids, &[0, 2], true).is_empty());
     }
+
+    /// Port-added: the chat template's marked render carries the byte marks
+    /// through `message_starts::tokens`, with a template of two same-text
+    /// messages starting at token 2.
+    #[test]
+    fn message_starts_from_a_marked_chat_template_render_bind_message_boundaries() {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-message-starts-template-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // templates open from chat_template.jinja
+        std::fs::write(
+            dir.join("chat_template.jinja"),
+            "{% for m in messages %}{{ m.content }}{% endfor %}",
+        )
+        .unwrap();
+        let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let messages = vec![
+            serde_json::json!({"role": "user", "content": "AB"}),
+            serde_json::json!({"role": "assistant", "content": "AB"}),
+        ];
+        let (text, marks) = template
+            .render_with_marks(
+                &messages,
+                tensorfold_core::RenderOptions {
+                    add_generation_prompt: false,
+                    enable_thinking: false,
+                    ..tensorfold_core::RenderOptions::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(text, "ABAB");
+        assert_eq!(marks, vec![0, 2]);
+        let t = tokenizer(&lossless(), "template");
+        let ids = t.encode(&text);
+        assert_eq!(ids, vec![0, 1, 0, 1]);
+        assert_eq!(tokens(&t, &text, &[], &ids, &marks, false), vec![2]);
+    }
 }

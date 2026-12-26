@@ -252,6 +252,115 @@ pub(crate) fn run_turn_whole(
     Ok(final_response)
 }
 
+/// The events and terminal response of one streamed turn collected for a
+/// transport without SSE (the Responses WebSocket raises every typed event
+/// the chat bridge and Reply machine produce in order).
+pub(crate) struct StreamedTurn {
+    pub events: Vec<Value>,
+    pub final_response: Option<Value>,
+}
+
+/// One translated Responses request run through the streamed update machine,
+/// its `response.*` events collected in order: created, in_progress, every
+/// output/item/delta event, then the terminal completed/incomplete/failed
+/// event. Upstream: `responses.turn` (responses.zig:126) over its Sink.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_turn_streamed_collect(
+    state: &Arc<AppState>,
+    request: &crate::responses_translate::Request,
+    base: Map<String, Value>,
+    tools: Vec<Value>,
+    policy: crate::tool_stream::Policy,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+    cancellation: crate::cancel_ids::Registration,
+    owner: Option<[u8; 32]>,
+    gate_held: crate::request_gate::Held,
+) -> Result<StreamedTurn, Refused> {
+    let start = tokio::task::block_in_place(|| {
+        crate::chat::submit_streaming_cancel(state, &request.chat, cancel)
+    })?;
+    let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<crate::chat::ChunkOut>(16);
+    let text_arc = state.text.clone().expect("checked by the route");
+    let chunk_id = crate::ids::make("chatcmpl-", 32);
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let model = crate::chat::reply_model(state, &request.chat);
+    let chunk_tools = tools;
+    let chunk_policy = policy;
+    let bridge_state = Arc::clone(state);
+    std::thread::spawn(move || {
+        let _cancellation = cancellation;
+        let _ = crate::chat::bridge(
+            start,
+            chunk_tx,
+            chunk_id,
+            model,
+            created,
+            text_arc,
+            chunk_tools,
+            chunk_policy,
+            true,
+            false,
+            bridge_state,
+        );
+    });
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<TypedEvent>(64);
+    let machine_store = state.responses.clone();
+    let added = request.added.clone();
+    std::thread::spawn(move || {
+        let _gate = gate_held;
+        let mut machine = Reply {
+            sender: Some(event_tx),
+            store: machine_store,
+            // the socket keeps its own connection cache and the server store
+            // after the turn, as upstream responses_ws_turn does
+            keep: false,
+            added,
+            base,
+            items: Vec::new(),
+            current: None,
+            calls: Vec::new(),
+            seq: 0,
+            final_: None,
+            owner,
+        };
+        if machine.start().is_err() {
+            return;
+        }
+        while let Some(out) = chunk_rx.blocking_recv() {
+            let (payload, end) = match out {
+                crate::chat::ChunkOut::Chunk(body) => (Some(body), false),
+                crate::chat::ChunkOut::Done => (None, true),
+            };
+            if machine.chunk(payload.as_ref()).is_err() {
+                return;
+            }
+            if machine.final_.is_some() || end {
+                return;
+            }
+        }
+    });
+    let mut events = Vec::new();
+    let mut final_response = None;
+    while let Some(te) = event_rx.blocking_recv() {
+        if final_response.is_none()
+            && matches!(
+                te.body.get("type").and_then(Value::as_str),
+                Some("response.completed" | "response.incomplete" | "response.failed")
+            )
+        {
+            final_response = te.body.get("response").cloned();
+        }
+        events.push(te.body);
+    }
+    Ok(StreamedTurn {
+        events,
+        final_response,
+    })
+}
+
 /// POST /v1/responses. Upstream: `post` (responses.zig:170).
 pub async fn post(
     State(state): State<Arc<AppState>>,
