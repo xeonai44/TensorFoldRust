@@ -585,5 +585,23 @@ pub mod myelin;
 pub mod clef_systemone;
 pub mod systemone;
 pub mod completion_prompt;
+pub mod reply_stops;
+pub mod draft_line;
+pub mod request_limits;
+pub mod recall_routes;
+pub mod prompt_cache_line {
+    //! The prompt-cache startup line lives in `prompt.rs` beside the other
+    //! prompt helpers (`prompt_cache_line` upstream, `prompt.zig`'s pure
+    //! port). This alias keeps the upstream module name reachable.
+    pub use crate::prompt::prompt_cache_line as line;
+}
+pub mod copy_codec;
+pub mod jpeg_out;
+pub mod spark_wire;
+pub mod startup_receipt;
+pub mod speech_register_log;
+pub mod std_options;
+pub mod process_resident;
+pub mod rank_secret_config_probe;
 #[cfg(test)]
 mod late_system_test;

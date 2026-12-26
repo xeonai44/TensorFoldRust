@@ -1163,7 +1163,10 @@ pub fn request<'a>(
     open.lanes_fixed = cli_parallel::parallel_fixed(&args.parallel);
     open.drafts = !args.no_drafts;
     open.drafter = args.drafter.as_deref();
-    open.drafter_name = args.drafter.as_deref();
+    open.drafter_name = args
+        .drafter_name
+        .as_deref()
+        .or(args.drafter.as_deref());
     open.drafter_bits = args.drafter_bits;
     open.glp = glp_startup::engine(dir, model_type, &args.backend, args.glp.clone())
         .map_err(|_| RequestError::GlpRefused)?

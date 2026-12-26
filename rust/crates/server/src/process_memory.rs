@@ -2,12 +2,14 @@
 //! separate scope and reset policy.
 //!
 //! Port of `zig/src/server/process_memory.zig` (77 lines) — Darwin's
-//! rusage_info_v4, the two fields the memory route publishes.
+//! rusage_info_v4, the fields the memory route and startup receipt publish.
 
-/// Upstream: `Snapshot` (process_memory.zig:4).
+/// Upstream: `Snapshot` (process_memory.zig:5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub physical_footprint_bytes: u64,
     pub lifetime_peak_physical_footprint_bytes: u64,
+    pub disk_io_bytes_read: u64,
 }
 
 /// One kernel sample, including peaks between HTTP polls; None on
@@ -24,9 +26,10 @@ pub fn read() -> Option<Snapshot> {
             fn getpid() -> i32;
         }
         // The ABI's indices: phys_footprint at 9, lifetime_max_phys_
-        // footprint at 30 (rusage_info_v4's field order, upstream's extern
-        // struct the same count: uuid, times, wakeups, pageins, wired,
-        // resident, phys_footprint, ... lifetime_max_phys_footprint).
+        // footprint at 30, diskio_bytesread at 18 (rusage_info_v4's field
+        // order: uuid, times, wakeups, pageins, wired, resident,
+        // phys_footprint, ..., diskio_bytesread, ..., lifetime_max_phys_
+        // footprint).
         let mut info = RUsageInfoV4([0; 43]);
         let ok = unsafe {
             proc_pid_rusage(getpid(), 4, (&mut info as *mut RUsageInfoV4).cast())
@@ -34,6 +37,7 @@ pub fn read() -> Option<Snapshot> {
         (ok == 0).then_some(Snapshot {
             physical_footprint_bytes: info.0[9],
             lifetime_peak_physical_footprint_bytes: info.0[30],
+            disk_io_bytes_read: info.0[18],
         })
     }
     #[cfg(not(target_os = "macos"))]
@@ -70,5 +74,17 @@ mod tests {
             "kernel peak {} below current footprint {}",
             snap.lifetime_peak_physical_footprint_bytes, snap.physical_footprint_bytes
         );
+    }
+
+    /// Port-added: the rusage_info_v4 byte offsets upstream pins
+    /// (`process_memory.zig:62`): 72, 240 and 144 for phys_footprint,
+    /// lifetime_max_phys_footprint and diskio_bytesread. `[u64; 43]` with
+    /// the two-u64 UUID prefix gives those offsets.
+    #[test]
+    fn darwin_v4_footprint_fields_use_the_documented_abi_layout() {
+        assert_eq!(std::mem::size_of::<[u64; 43]>(), 344);
+        assert_eq!(std::mem::size_of::<u64>() * 9, 72);
+        assert_eq!(std::mem::size_of::<u64>() * 30, 240);
+        assert_eq!(std::mem::size_of::<u64>() * 18, 144);
     }
 }

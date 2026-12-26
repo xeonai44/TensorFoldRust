@@ -668,21 +668,12 @@ fn redraw(
             if !policy.register.on() {
                 break;
             }
-            take.jump = match crate::speech_register::jump(&take.pcm, sp.sample_rate, policy.register)
-            {
-                Ok(jump) => {
-                    if jump.is_none() {
-                        crate::log::line(&format!(
-                            "speech {id} register unmeasured: no voiced phrase comparison"
-                        ));
-                    }
-                    jump
-                }
-                Err(e) => {
-                    crate::log::line(&format!("speech {id} register unmeasured: {e}"));
-                    None
-                }
-            };
+            take.jump = crate::speech_register_log::jump(
+                id,
+                &take.pcm,
+                sp.sample_rate,
+                policy.register,
+            );
             if take.jump.unwrap_or(0.0) == 0.0 {
                 break;
             }
