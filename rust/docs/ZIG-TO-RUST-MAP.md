@@ -10452,3 +10452,25 @@ Server 1603→1607 (+4) (ADR-279).
 T1535–T1539 were merged together on the integration branch and gated as one combined tree.
 
 Gate: lanes 970 / 0, core 1736 / 0, engine 70 / 0, server 1607 / 0, CLI/native 528 / 0, workspace 9493 / 0 (19 ignored), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirtieth tranche of the synced census -- Idol host extras 2: preprocess/picture/vae/vae_weights/weights/photo/run_flags)
+
+Idol 46→60 (+14) (ADR-280).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirty-first tranche of the synced census -- Inkling2 experts/image/proj_group/dspark_head/dspark_lanes/loop graphs+engine+backend and Kimi K3 backend/graph/snapshot/config DSA)
+
+Inkling2 410→428 (+18), Kimi K3 10→16 (+6) (ADR-281).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirty-second tranche of the synced census -- Ernie5.5 config/plan/state/names/prompt/synth, Spark25 backend/forward/native/prompt_tail/weights, Ling mla/cpu/checkpoint/host)
+
+Ernie5.5 27→47 (+20), Spark25 13→19 (+6), Ling 83→97 (+14) (ADR-282).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirty-third tranche of the synced census -- DeepSeek V4.1 session_protocol/session_snapshot/round_graph/serve_cli/serve_engine/serve_lanes/batch caps)
+
+DeepSeek V4.1 247→259 (+12, 17 ignored) (ADR-283).
+
+## Gate follow-up to the three-thousand-two-hundred-and-thirtieth through two-hundred-and-thirty-third tranches
+
+T1540–T1543 were merged together on the integration branch and gated as one combined tree. Default-thread full-workspace reruns hit known parallel flakes (`prompt_learn` rollback, `score_routes`, `completions` kept-probs) that pass standalone; the full workspace test rerun with `RUST_TEST_THREADS=8` passed 9583 / 0.
+
+Gate: lanes 970 / 0, core 1736 / 0, engine 70 / 0, server 1607 / 0, CLI/native 528 / 0, workspace 9583 / 0 (19 ignored), strict all-target clippy clean, check clean, doc clean.

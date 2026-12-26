@@ -23,9 +23,16 @@ pub mod gaussian;
 pub mod host;
 pub mod model;
 pub mod octree;
+pub mod photo;
+pub mod picture;
+pub mod preprocess;
 pub mod reference;
+pub mod run_flags;
 pub mod run_noise;
 pub mod torch_rng;
+pub mod vae;
+pub mod vae_weights;
+pub mod weights;
 
 /// Round `n` up to a multiple of `to` (upstream `std.mem.alignForward`).
 pub(crate) const fn align_const(n: usize, to: usize) -> usize {
@@ -61,5 +68,14 @@ mod tests {
         assert!(decode::Timing::default().octree == 0.0);
         assert!(decode_trace::Trace::default().parents[0].is_empty());
         assert_eq!(0, decode_reference::counts(&[1], &[1], 1).rows);
+        assert_eq!(1024, preprocess::SIZE);
+        assert_eq!(16384, preprocess::MAX_CROP_SIDE);
+        assert_eq!(1024, picture::SIDE);
+        assert_eq!(4101, vae::ROWS);
+        assert_eq!(128, vae::CHANNELS);
+        assert_eq!(32, vae_weights::LATENT_CHANNELS);
+        assert_eq!(256, weights::ALIGNMENT);
+        assert!(photo::is_photo("a.png"));
+        assert_eq!(Ok(50), run_flags::steps("50"));
     }
 }

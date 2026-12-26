@@ -32,12 +32,14 @@ pub enum Error {
     KdaHistoryShape,
     CpuShape,
     Route(route::Error),
+    Gguf(crate::cpu_gguf_rows::Error),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Route(e) => e.fmt(f),
+            Error::Gguf(e) => e.fmt(f),
             _ => f.write_str(match self {
                 Error::CpuRows => "CpuRows",
                 Error::CpuThreadCount => "CpuThreadCount",
@@ -55,8 +57,15 @@ impl std::fmt::Display for Error {
                 Error::KdaHistoryShape => "KdaHistoryShape",
                 Error::CpuShape => "CpuShape",
                 Error::Route(_) => "Route",
+                Error::Gguf(_) => "Gguf",
             }),
         }
+    }
+}
+
+impl From<crate::cpu_gguf_rows::Error> for Error {
+    fn from(e: crate::cpu_gguf_rows::Error) -> Error {
+        Error::Gguf(e)
     }
 }
 

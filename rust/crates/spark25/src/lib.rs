@@ -6,8 +6,13 @@
 //! streamBytes). CUDA/Metal kernels, model loading and device copies are not part
 //! of this slice.
 
+pub mod backend;
 pub mod config;
+pub mod forward;
 pub mod metal_budget;
 pub mod metal_snapshot;
 pub mod metal_state;
+pub mod native;
+pub mod prompt_tail;
 pub mod snap;
+pub mod weights;

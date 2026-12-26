@@ -1,6 +1,9 @@
 //! Ling: the host side (port of `zig/src/families/ling`).
 
+pub mod checkpoint;
 pub mod config;
+pub mod cpu;
+pub mod mla;
 #[cfg(test)]
 mod config_tests;
 pub mod synth;
@@ -11,6 +14,7 @@ pub mod cpu_rows;
 pub mod cpu_state;
 pub mod cpu_step_hash;
 pub mod gguf_names;
+pub mod host;
 pub mod kda;
 pub mod route;
 pub mod names;
