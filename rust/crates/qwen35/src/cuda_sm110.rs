@@ -351,12 +351,33 @@ impl Default for Widths {
 
 impl Widths {
     #[must_use]
+    pub fn of(&self, layer: usize, slot: Slot) -> u8 {
+        self.proj[layer][slot as usize]
+    }
+
+    #[must_use]
     pub fn mixed(&self, layers: usize) -> bool {
         if self.embed != 4 || self.head != 4 {
             return true;
         }
         self.proj[..layers].iter().any(|row| row.iter().any(|&b| b != 4))
     }
+}
+
+/// A YaRN rope table (`cuda_rope.zig  Yarn`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Yarn {
+    pub factor: f64,
+    pub trained: usize,
+    pub table: [f32; 33],
+}
+
+/// A checkpoint's rope (`cuda_rope.zig  Rope`): plain, or static YaRN.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Rope {
+    #[default]
+    Plain,
+    Yarn(Yarn),
 }
 
 /// The dense 27B geometry fields the SM110 product gate reads.
@@ -377,12 +398,16 @@ pub struct Geometry {
     pub tied: bool,
     pub context: usize,
     pub rope_plain: bool,
+    pub rope: Rope,
+    pub loop_deltas: usize,
+    pub loop_attentions: usize,
     pub linear: [bool; 128],
     pub arith: Arith,
     pub bits: Widths,
     pub kinds: Kinds,
     pub experts: usize,
     pub top_k: usize,
+    pub expert_bits: u8,
     pub exl3: bool,
     pub tfq3: bool,
     pub tfq5: bool,
@@ -413,12 +438,16 @@ impl Default for Geometry {
             tied: false,
             context: 0,
             rope_plain: true,
+            rope: Rope::Plain,
+            loop_deltas: 0,
+            loop_attentions: 0,
             linear: [false; 128],
             arith: Arith::Qwen,
             bits: Widths::default(),
             kinds: Kinds::default(),
             experts: 0,
             top_k: 0,
+            expert_bits: 4,
             exl3: false,
             tfq3: false,
             tfq5: false,
@@ -696,12 +725,16 @@ mod tests {
             tied: false,
             context: 8192,
             rope_plain: true,
+            rope: Rope::Plain,
+            loop_deltas: 0,
+            loop_attentions: 0,
             linear: [false; 128],
             arith: Arith::Qwen,
             bits: Widths::default(),
             kinds: Kinds::default(),
             experts: 0,
             top_k: 0,
+            expert_bits: 4,
             exl3: false,
             tfq3: false,
             tfq5: false,

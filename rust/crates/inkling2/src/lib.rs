@@ -50,3 +50,8 @@ pub mod hip_experts;
 pub mod nvfp4_dense;
 pub mod metal;
 pub mod hip_native;
+pub mod modelopt;
+pub mod weights;
+pub mod hip_weights;
+pub mod native_inkling2;
+pub mod native_inkling2_exl3;

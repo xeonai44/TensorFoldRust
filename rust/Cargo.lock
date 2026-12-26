@@ -2112,7 +2112,10 @@ dependencies = [
 name = "tensorfold-inkling2"
 version = "0.1.0-phase0"
 dependencies = [
+ "libc",
  "serde_json",
+ "sha2",
+ "tensorfold-lanes",
 ]
 
 [[package]]
@@ -2189,6 +2192,7 @@ dependencies = [
 name = "tensorfold-ling"
 version = "0.1.0-phase0"
 dependencies = [
+ "serde_json",
  "sha2",
 ]
 

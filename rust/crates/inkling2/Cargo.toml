@@ -8,3 +8,6 @@ rust-version.workspace = true
 
 [dependencies]
 serde_json.workspace = true
+sha2.workspace = true
+libc = "0.2"
+tensorfold-lanes = { path = "../lanes" }

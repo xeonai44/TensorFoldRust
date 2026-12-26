@@ -553,29 +553,6 @@ mod tests {
         r#""text_config":{"model_type":"qwen3_5_text","attention_bias":false,"attn_output_gate":true,"hidden_act":"silu","head_dim":256,"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"hidden_size":5120,"intermediate_size":17408,"num_hidden_layers":2,"vocab_size":248320,"linear_num_key_heads":16,"linear_num_value_heads":48,"num_attention_heads":24,"num_key_value_heads":4,"rms_norm_eps":1e-06,"max_position_embeddings":262144,"tie_word_embeddings":false,"layer_types":["linear_attention","full_attention"],"rope_parameters":{"rope_type":"default","rope_theta":10000000,"partial_rotary_factor":0.25}}"#
     }
 
-    /// The 27B-shaped geometry the upstream tests obtain from `cuda_geometry.parse`.
-    /// Port-adjusted: the full config parser is a separate gap, so the fields
-    /// are built directly (the same values the parsed config yields).
-    fn geometry() -> Geometry {
-        let mut g = Geometry::default();
-        g.hidden = 5120;
-        g.intermediate = 17408;
-        g.layers = 2;
-        g.vocab = 248320;
-        g.k_heads = 16;
-        g.v_heads = 48;
-        g.q_heads = 24;
-        g.kv_heads = 4;
-        g.eps = 1e-6;
-        g.tied = false;
-        g.context = 262144;
-        g.linear[0] = true;
-        g.linear[1] = false;
-        g.bits.embed = 16;
-        g.bits.head = 16;
-        g
-    }
-
     /// Mirrors `cuda_modelopt.zig:429  test "kinds from nvidia/Qwen3.8-27B-NVFP4's recipes: NVFP4 MLPs and head, FP8 mixers, bf16 a and b"`.
     #[test]
     fn kinds_from_nvidia_qwen38_27b_nvfp4_recipes() {
@@ -599,16 +576,15 @@ mod tests {
  {}}}"#,
             text_config()
         );
-        let g = geometry();
-        let k = kinds(&text, &g).unwrap();
-        assert!(k.modelopt);
-        assert_eq!(k.head, Kind::Nvfp4);
-        assert_eq!(k.of(0, Slot::Qkv), Kind::Fp8);
-        assert_eq!(k.of(0, Slot::A), Kind::Bf16);
-        assert_eq!(k.of(0, Slot::B), Kind::Bf16);
-        assert_eq!(k.of(0, Slot::Down), Kind::Nvfp4);
-        assert_eq!(k.of(1, Slot::O), Kind::Fp8);
-        assert_eq!(k.of(1, Slot::Qkv), Kind::Affine); // not this layer's mixer
+        let g = crate::cuda_geometry::parse(text.as_bytes()).unwrap();
+        assert!(g.kinds.modelopt);
+        assert_eq!(g.kinds.head, Kind::Nvfp4);
+        assert_eq!(g.kinds.of(0, Slot::Qkv), Kind::Fp8);
+        assert_eq!(g.kinds.of(0, Slot::A), Kind::Bf16);
+        assert_eq!(g.kinds.of(0, Slot::B), Kind::Bf16);
+        assert_eq!(g.kinds.of(0, Slot::Down), Kind::Nvfp4);
+        assert_eq!(g.kinds.of(1, Slot::O), Kind::Fp8);
+        assert_eq!(g.kinds.of(1, Slot::Qkv), Kind::Affine); // not this layer's mixer
         assert_eq!(g.bits.embed, 16); // bf16 rows: learning refuses them
         // a recipe the lane does not serve here (block FP8) is refused by name,
         // as is a quantized embedding
@@ -617,7 +593,7 @@ mod tests {
             "layers.0.linear_attn.out_proj\":{\"quant_algo\":\"FP8_PB_WO\",\"weight_block_size\":[128,128]}",
         );
         assert_eq!(
-            kinds(&pb, &g),
+            crate::cuda_geometry::parse(pb.as_bytes()).map(|_| ()),
             Err(crate::Error::UnsupportedQwenQuantization)
         );
         assert_eq!(packed_bytes(500, 5120, Kind::Nvfp4), 512 * 5120 / 2 + 512 * 5120 / 16);
@@ -633,18 +609,17 @@ mod tests {
    "ignore":["lm_head","model.language_model.embed_tokens","model.language_model.layers.0.linear_attn.in_proj_qkv",
      "model.language_model.layers.0.linear_attn.in_proj_a","model.language_model.layers.0.linear_attn.in_proj_b","mtp*"]},"#;
         let text = format!("{head}{}}}", text_config());
-        let g = geometry();
-        let k = kinds(&text, &g).unwrap();
-        assert_eq!(k.head, Kind::Bf16);
-        assert_eq!(k.of(0, Slot::Qkv), Kind::Bf16);
-        assert_eq!(k.of(0, Slot::Z), Kind::Nvfp4); // not in the list
-        assert_eq!(k.of(0, Slot::Out), Kind::Nvfp4);
-        assert_eq!(k.of(1, Slot::Q), Kind::Nvfp4);
-        assert_eq!(k.of(1, Slot::Down), Kind::Nvfp4);
+        let g = crate::cuda_geometry::parse(text.as_bytes()).unwrap();
+        assert_eq!(g.kinds.head, Kind::Bf16);
+        assert_eq!(g.kinds.of(0, Slot::Qkv), Kind::Bf16);
+        assert_eq!(g.kinds.of(0, Slot::Z), Kind::Nvfp4); // not in the list
+        assert_eq!(g.kinds.of(0, Slot::Out), Kind::Nvfp4);
+        assert_eq!(g.kinds.of(1, Slot::Q), Kind::Nvfp4);
+        assert_eq!(g.kinds.of(1, Slot::Down), Kind::Nvfp4);
         // an embedding the list leaves out would be NVFP4 rows: refused
         let quantized_rows = text.replace("\"model.language_model.embed_tokens\",", "");
         assert_eq!(
-            kinds(&quantized_rows, &g),
+            crate::cuda_geometry::parse(quantized_rows.as_bytes()).map(|_| ()),
             Err(crate::Error::UnsupportedQwenQuantization)
         );
         let w16 = format!(
@@ -655,10 +630,9 @@ mod tests {
  {}}}"#,
             text_config()
         );
-        let h = geometry();
-        let k = kinds(&w16, &h).unwrap();
-        assert_eq!(k.of(0, Slot::Down), Kind::Nvfp4W16);
-        assert_eq!(k.head, Kind::Bf16);
+        let h = crate::cuda_geometry::parse(w16.as_bytes()).unwrap();
+        assert_eq!(h.kinds.of(0, Slot::Down), Kind::Nvfp4W16);
+        assert_eq!(h.kinds.head, Kind::Bf16);
     }
 
     /// Mirrors `cuda_modelopt.zig:512  test "a row's FP8 scale fills its column of every 64-input tile, padding rows one"`.
