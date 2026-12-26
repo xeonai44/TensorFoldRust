@@ -5,6 +5,7 @@
 
 use crate::cli_args::{Usage, UsageError, fail};
 use crate::cli_flag::{Flag, Kind};
+pub use crate::http_admission::Peering;
 use std::net::IpAddr;
 
 /// Upstream: `connection_cli.zig:6  pub const flags`.
@@ -23,23 +24,6 @@ pub const MAX_TRUSTED: usize = 64;
 pub const DEFAULT_LIMIT: u32 = 128;
 /// Upstream: `http_admission.zig  Peers.capacity`.
 pub const PEERS_CAPACITY: u32 = 1024;
-
-/// One address's share under pressure, peers counted as local.
-///
-/// Upstream: `http_admission.zig  Peering`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Peering {
-    pub per_address: Option<u32>,
-    pub trusted: Vec<IpAddr>,
-}
-
-impl Peering {
-    /// Upstream: `http_admission.zig  Peering.trusts`.
-    #[must_use]
-    pub fn trusts(&self, peer: IpAddr) -> bool {
-        peer.is_loopback() || self.trusted.contains(&peer)
-    }
-}
 
 /// --max-connections and the per-address rule, as the serve parser reads them.
 ///

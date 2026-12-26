@@ -16,7 +16,7 @@ use axum::response::sse::{KeepAlive, Sse};
 use axum::response::sse::Event as SseEvent;
 use axum::response::IntoResponse;
 use serde_json::{json, Map, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 type SendError = tokio::sync::mpsc::error::SendError<TypedEvent>;
 
@@ -48,166 +48,7 @@ pub(crate) fn refuse(message: &str, status: u16, param: Option<&str>) -> axum::r
         .into_response()
 }
 
-/// A stored response with the messages it added. Upstream: `Entry`
-/// (responses.zig:35).
-struct Entry {
-    id: String,
-    response: Value,
-    parent: Option<String>,
-    messages: Vec<Value>,
-    size: usize,
-    owner: Option<[u8; 32]>,
-}
-
-#[derive(Default)]
-struct StoreInner {
-    /// The newest stored responses, oldest first.
-    entries: Vec<Entry>,
-    bytes: usize,
-}
-
-/// The newest stored responses, in memory, for GET, DELETE and
-/// ``previous_response_id``. Upstream: `Store` (responses.zig:44): 1,024
-/// entries, 256 MiB.
-#[derive(Clone, Default)]
-pub struct Store {
-    inner: Arc<Mutex<StoreInner>>,
-}
-
-impl Store {
-    fn find_owned(s: &StoreInner, id: &str, owner: Option<[u8; 32]>) -> Option<usize> {
-        s.entries
-            .iter()
-            .position(|e| e.id == id && e.owner == owner)
-    }
-
-    /// Keeps a finished response with the messages it added; the oldest go
-    /// past 1,024 entries or 256 MiB. Upstream: `put` (responses.zig:64) —
-    /// the response's own output items translate back into chat messages
-    /// (a failed translation stores nothing, the caller's `catch {}`).
-    pub fn put(&self, response: &Value, added: &[Value]) {
-        self.put_owned(response, added, None);
-    }
-
-    /// `put` under the creating key identity (upstream `put(..., owner)`).
-    pub fn put_owned(&self, response: &Value, added: &[Value], owner: Option<[u8; 32]>) {
-        let id = response
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let parent = response
-            .get("previous_response_id")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let output = response
-            .get("output")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let Ok(from_output) = crate::responses_translate::messages(&output) else {
-            return;
-        };
-        let mut messages = added.to_vec();
-        messages.extend(from_output);
-        let size = serde_json::to_string(response).map(|s| s.len()).unwrap_or(0)
-            + serde_json::to_string(&Value::Array(messages.clone()))
-                .map(|s| s.len())
-                .unwrap_or(0);
-        let entry = Entry {
-            id,
-            response: response.clone(),
-            parent,
-            messages,
-            size,
-            owner,
-        };
-        let mut s = self.inner.lock().unwrap();
-        if let Some(i) = Self::find_owned(&s, &entry.id, owner) {
-            let old = s.entries.remove(i);
-            s.bytes -= old.size;
-        }
-        s.bytes += entry.size;
-        s.entries.push(entry);
-        while !s.entries.is_empty()
-            && (s.entries.len() > 1024 || s.bytes > 256 * 1024 * 1024)
-        {
-            let old = s.entries.remove(0);
-            s.bytes -= old.size;
-        }
-    }
-
-    /// The stored response, a fresh copy. Upstream: `get`
-    /// (responses.zig:87).
-    pub fn get(&self, id: &str) -> Option<Value> {
-        self.get_owned(id, None)
-    }
-
-    /// `get` under the creating key identity.
-    pub fn get_owned(&self, id: &str, owner: Option<[u8; 32]>) -> Option<Value> {
-        let s = self.inner.lock().unwrap();
-        Self::find_owned(&s, id, owner).map(|i| s.entries[i].response.clone())
-    }
-
-    /// Removes a stored response. Upstream: `delete` (responses.zig:93).
-    pub fn delete(&self, id: &str) -> bool {
-        self.delete_owned(id, None)
-    }
-
-    /// `delete` under the creating key identity.
-    pub fn delete_owned(&self, id: &str, owner: Option<[u8; 32]>) -> bool {
-        let mut s = self.inner.lock().unwrap();
-        match Self::find_owned(&s, id, owner) {
-            Some(i) => {
-                let old = s.entries.remove(i);
-                s.bytes -= old.size;
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Every message of a stored response's chain, oldest first (the chain
-    /// stays newest in the store). Upstream: `History.conversation`
-    /// (responses.zig:114) — each found entry moves to the back, a missing
-    /// parent the exact refusal.
-    #[cfg(test)]
-    pub(crate) fn conversation(&self, rid: &Value) -> Result<Vec<Value>, Refused> {
-        self.conversation_owned(rid, None)
-    }
-
-    /// `conversation` under the creating key identity.
-    pub(crate) fn conversation_owned(
-        &self,
-        rid: &Value,
-        owner: Option<[u8; 32]>,
-    ) -> Result<Vec<Value>, Refused> {
-        let Some(at) = rid.as_str() else {
-            return Err(Refused::request("previous_response_id must be a string"));
-        };
-        let mut s = self.inner.lock().unwrap();
-        let mut chain: Vec<Vec<Value>> = Vec::new();
-        let mut at = Some(at.to_string());
-        while let Some(id) = at.clone() {
-            let Some(i) = Self::find_owned(&s, &id, owner) else {
-                return Err(Refused::request(format!(
-                    "previous response {} is not stored here (store: false, deleted, or evicted): send the conversation's items instead",
-                    crate::pyrepr::repr(&json!(id)),
-                )));
-            };
-            let e = s.entries.remove(i);
-            at = e.parent.clone();
-            s.entries.push(e);
-            chain.push(s.entries.last().unwrap().messages.clone());
-        }
-        drop(s);
-        let mut out: Vec<Value> = Vec::new();
-        for part in chain.iter().rev() {
-            out.extend(part.iter().cloned());
-        }
-        Ok(out)
-    }
-}
+pub use crate::responses_store::Store;
 
 /// GET /v1/responses/:id — a running background response, else the stored
 /// one, or the 404 naming it (responses.zig:156's `get`).
@@ -1214,105 +1055,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A stored response with a parent and the messages it added.
-    fn stored(id: &str, parent: Option<&str>, text: &str) -> Value {
-        json!({
-            "id": id,
-            "previous_response_id": parent,
-            "output": [{"type": "message", "role": "assistant",
-                        "content": [{"type": "output_text", "text": text}]}],
-        })
-    }
-
-    /// The store's round trip: put replaces by id, get copies, delete
-    /// removes (responses.zig:64-103).
-    #[test]
-    fn the_store_round_trip() {
-        let s = Store::default();
-        assert!(s.get("r").is_none());
-        s.put(&stored("r1", None, "one"), &[json!({"role": "user", "content": "u"})]);
-        assert_eq!(s.get("r1").unwrap()["id"], "r1");
-        // A second put of the same id replaces, no duplicate
-        s.put(&stored("r1", None, "one again"), &[]);
-        {
-            let inner = s.inner.lock().unwrap();
-            assert_eq!(inner.entries.len(), 1);
-            assert_eq!(inner.entries[0].size, inner.bytes);
-        }
-        assert!(s.delete("r1"));
-        assert!(!s.delete("r1"));
-        assert!(s.get("r1").is_none());
-        // The oldest go past 1,024 entries
-        for i in 0..1025 {
-            s.put(&stored(&format!("r{i}"), None, "x"), &[]);
-        }
-        {
-            let inner = s.inner.lock().unwrap();
-            assert_eq!(inner.entries.len(), 1024);
-            assert!(!inner.entries.iter().any(|e| e.id == "r0"));
-        }
-    }
-
-    /// A stored response's messages: the added ones plus its output items
-    /// translated back (responses.zig:64's from_output).
-    #[test]
-    fn the_stored_messages() {
-        let s = Store::default();
-        s.put(
-            &json!({
-                "id": "r1", "previous_response_id": null,
-                "output": [
-                    {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "hmm"}]},
-                    {"type": "message", "role": "assistant",
-                     "content": [{"type": "output_text", "text": "hi"}]},
-                    {"type": "function_call", "call_id": "c", "name": "n", "arguments": "{}"},
-                ],
-            }),
-            &[json!({"role": "user", "content": "u"})],
-        );
-        let inner = s.inner.lock().unwrap();
-        assert_eq!(
-            serde_json::to_value(&inner.entries[0].messages).unwrap(),
-            json!([
-                {"role": "user", "content": "u"},
-                {"role": "assistant", "reasoning_content": "hmm",
-                 "content": [{"type": "text", "text": "hi"}],
-                 "tool_calls": [{"id": "c", "type": "function",
-                                 "function": {"name": "n", "arguments": "{}"}}]},
-            ])
-        );
-    }
-
-    /// A chain's messages, oldest first; each read entry moves newest
-    /// (responses.zig:114's History.conversation); the missing parent the
-    /// exact refusal.
-    #[test]
-    fn the_conversation_chain() {
-        let s = Store::default();
-        s.put(&stored("r1", None, "one"), &[json!({"role": "user", "content": "u1"})]);
-        s.put(&stored("r2", Some("r1"), "two"), &[json!({"role": "user", "content": "u2"})]);
-        let msgs = s.conversation(&json!("r2")).unwrap();
-        assert_eq!(msgs.len(), 4);
-        assert_eq!(msgs[0]["content"], "u1");
-        assert_eq!(msgs[2]["content"], "u2");
-        // The read chain moved newest: r2 at the back after r1's read
-        {
-            let inner = s.inner.lock().unwrap();
-            assert_eq!(inner.entries.last().unwrap().id, "r1");
-        }
-        // The missing parent
-        let err = s.conversation(&json!("gone")).unwrap_err();
-        assert_eq!(
-            err.message,
-            "previous response 'gone' is not stored here (store: false, deleted, or evicted): send the conversation's items instead"
-        );
-        // A non-string parent
-        assert_eq!(
-            s.conversation(&json!(5)).unwrap_err().message,
-            "previous_response_id must be a string"
-        );
-    }
-
     /// A machine over a collected event stream: the events in their order,
     /// their sequence numbers counted.
     fn machine(base: Map<String, Value>) -> (Reply, tokio::sync::mpsc::Receiver<TypedEvent>) {
@@ -1617,7 +1359,7 @@ mod tests {
         drop(rx);
         let stored = store.get(&id).expect("the reply stored");
         assert_eq!(stored["status"], "completed");
-        let inner = store.inner.lock().unwrap();
-        assert_eq!(inner.entries[0].messages.len(), 2); // the added user + the output's assistant
+        let msgs = store.lookup_owned(&id, None).unwrap();
+        assert_eq!(msgs.len(), 2); // the added user + the output's assistant
     }
 }
