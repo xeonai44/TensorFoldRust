@@ -9,6 +9,7 @@
 pub mod manifest;
 pub mod plan;
 
+use crate::pull::snapshot_path_ok;
 use crate::pull_auth::Auth;
 use crate::pull_route;
 use manifest::{FileEntry, Manifest, ShardTensorInput, write_tfp5_shard};
@@ -798,23 +799,6 @@ fn local_repo_path(spec: &str) -> Option<PathBuf> {
     } else {
         None
     }
-}
-
-/// Upstream: `pull_file.zig  snapshotPathOk` — a portable relative path with
-/// no traversal, absolute prefix, reserved Windows device or hidden segment.
-fn snapshot_path_ok(path: &str) -> bool {
-    if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains(':') {
-        return false;
-    }
-    path.split('/').all(|part| {
-        if part.is_empty() || part == "." || part == ".." || part.starts_with('.') {
-            return false;
-        }
-        if part.ends_with(['.', ' ']) {
-            return false;
-        }
-        !part.chars().any(|c| c < '\u{20}' || c == '\u{7f}')
-    })
 }
 
 fn print_done(out: &mut dyn Write, spec: &str, o: &Options, s: &PullStats) -> std::io::Result<()> {

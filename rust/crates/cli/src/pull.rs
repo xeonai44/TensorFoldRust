@@ -144,13 +144,16 @@ fn try_run(
     let mut big: Vec<Big> = Vec::new();
     for entry in &entries {
         let blob_path = blobs_dir.join(&entry.blob);
-        // The blob exists with the right size: cached, link and continue.
-        if let Ok(meta) = fs::metadata(&blob_path) {
-            if meta.len() == entry.size {
+        // A cached blob is reused only when its size and advertised digest
+        // still match; a poisoned or stale one is removed and fetched again
+        // (pull.zig:195-205, pull_file.zig:178 cachedMatches).
+        if fs::metadata(&blob_path).is_ok() {
+            if cached_blob_ok(&blob_path, entry) {
                 let _ = writeln!(out, "  {}: cached", entry.path);
                 link_into_snapshot(&snapshot_dir, &entry.path, &entry.blob).map_err(err)?;
                 continue;
             }
+            let _ = fs::remove_file(&blob_path);
         }
         let url = format!("{}/{}/resolve/{}/{}", endpoint, repo, sha, entry.path);
         if entry.sha256.is_some() && entry.size >= crate::pull_parts::THRESHOLD {
@@ -333,7 +336,7 @@ fn download_retrying(
     out: &mut dyn Write,
     entry: &TreeEntry,
 ) -> Result<(), String> {
-    let attempts = 5;
+    let attempts = ATTEMPTS;
     let mut wait_ms: u64 = 250;
     let mut restarted = false;
     let mut attempt = 1;
@@ -569,9 +572,192 @@ fn hex_sha1_to_bytes(hex: &str) -> Option<[u8; 20]> {
     Some(out)
 }
 
+/// The retry count of `downloadRetrying` before a failure is final.
+///
+/// Upstream: `pull_file.zig:12 attempts`.
+pub(crate) const ATTEMPTS: usize = 5;
+
+/// Resumes after no-progress timeouts before pull gives up on a file.
+///
+/// Upstream: `pull_file.zig:14 max_resumes`.
+#[allow(dead_code)] // host helper exercised by tests; live pull names blobs via TreeEntry
+pub(crate) const MAX_RESUMES: usize = 3;
+
+/// Why a pull-file helper refused its entry.
+///
+/// Upstream: `pull_file.zig:18 blobName`'s `error.SnapshotPath`.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileError {
+    SnapshotPath,
+}
+
+impl std::fmt::Display for FileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SnapshotPath")
+    }
+}
+
+impl std::error::Error for FileError {}
+
+/// Lower-case hex of a digest's bytes.
+#[allow(dead_code)]
+fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
+/// The blob's cache name, as huggingface_hub names it: the LFS sha256, else
+/// the git blob sha1, else the path with `/` replaced by `_`.
+///
+/// Upstream: `pull_file.zig:17  pub fn blobName`.
+///
+/// # Errors
+/// [`FileError::SnapshotPath`] for a path [`snapshot_path_ok`] refuses.
+#[allow(dead_code)]
+pub(crate) fn blob_name(
+    path: &str,
+    sha256: Option<&[u8; 32]>,
+    git_sha1: Option<&[u8; 20]>,
+) -> Result<String, FileError> {
+    if !snapshot_path_ok(path) {
+        return Err(FileError::SnapshotPath);
+    }
+    if let Some(digest) = sha256 {
+        return Ok(hex_lower(digest));
+    }
+    if let Some(digest) = git_sha1 {
+        return Ok(hex_lower(digest));
+    }
+    Ok(path.replace('/', "_"))
+}
+
+/// `blobs_dir/<blobName>.incomplete`.
+///
+/// Upstream: `pull_file.zig:28  fn partialPath`.
+///
+/// # Errors
+/// [`FileError::SnapshotPath`] from [`blob_name`].
+#[allow(dead_code)]
+pub(crate) fn partial_path(
+    blobs_dir: &Path,
+    path: &str,
+    sha256: Option<&[u8; 32]>,
+    git_sha1: Option<&[u8; 20]>,
+) -> Result<std::path::PathBuf, FileError> {
+    let name = blob_name(path, sha256, git_sha1)?;
+    let mut os = blobs_dir.join(name).into_os_string();
+    os.push(".incomplete");
+    Ok(std::path::PathBuf::from(os))
+}
+
+/// The file's byte count.
+///
+/// Upstream: `pull_file.zig:204  pub fn fileStat`.
+///
+/// # Errors
+/// The file's metadata error.
+pub(crate) fn file_stat(path: &Path) -> std::io::Result<u64> {
+    Ok(fs::metadata(path)?.len())
+}
+
+/// Whether an existing cached blob still has the digest and byte count the
+/// hub advertised.
+///
+/// Upstream: `pull_file.zig:178  pub fn cachedMatches`.
+///
+/// # Errors
+/// The file's I/O error.
+pub(crate) fn cached_matches(
+    path: &Path,
+    size: u64,
+    sha256: Option<&[u8; 32]>,
+    git_sha1: Option<&[u8; 20]>,
+) -> std::io::Result<bool> {
+    if file_stat(path)? != size {
+        return Ok(false);
+    }
+    let mut file = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut git = sha1::Sha1::new();
+    if git_sha1.is_some() {
+        git.update(format!("blob {size}\0").as_bytes());
+    }
+    let mut buf = [0u8; 64 << 10];
+    let mut at: u64 = 0;
+    while at < size {
+        let want = ((size - at) as usize).min(buf.len());
+        let n = file.read(&mut buf[..want])?;
+        if n == 0 {
+            return Ok(false);
+        }
+        hash.update(&buf[..n]);
+        if git_sha1.is_some() {
+            git.update(&buf[..n]);
+        }
+        at += n as u64;
+    }
+    if let Some(want) = sha256 {
+        let got: [u8; 32] = hash.finalize().into();
+        return Ok(got == *want);
+    }
+    if let Some(want) = git_sha1 {
+        let got = git.finalize();
+        return Ok(got[..] == want[..]);
+    }
+    Ok(false)
+}
+
+/// Whether a cached blob for `entry` matches its advertised digest.
+fn cached_blob_ok(path: &Path, entry: &TreeEntry) -> bool {
+    if let Some(want) = entry.sha256.as_deref().and_then(hex_to_bytes) {
+        return cached_matches(path, entry.size, Some(&want), None).unwrap_or(false);
+    }
+    if let Some(want) = hex_sha1_to_bytes(&entry.blob) {
+        return cached_matches(path, entry.size, None, Some(&want)).unwrap_or(false);
+    }
+    false
+}
+
+/// Write only the proven-safe prefix, retaining ambiguous bytes at
+/// `offset - held` until later input.
+///
+/// Upstream: `pull_file.zig:168  fn writeGuarded`.
+///
+/// # Errors
+/// The file's I/O error, or [`pull_auth::HubCredentialBody`] (as
+/// `InvalidData`) when the bytes complete a credential.
+#[allow(dead_code)]
+pub(crate) fn write_guarded(
+    file: &mut fs::File,
+    body: &mut crate::pull_auth::Body,
+    bytes: &[u8],
+    offset: u64,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    if body.auth.bearer.is_none() {
+        return file.write_all_at(bytes, offset);
+    }
+    let held = body.buffered() as u64;
+    let safe = body
+        .feed(bytes)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?
+        .to_vec();
+    if safe.is_empty() {
+        return Ok(());
+    }
+    file.write_all_at(&safe, offset.saturating_sub(held))?;
+    body.commit(safe.len());
+    Ok(())
+}
+
 /// A snapshot's path a hub tree names: relative, and no traversal
-/// segments. Upstream: `snapshotPathOk` (pull_file.zig:118).
-fn snapshot_path_ok(path: &str) -> bool {
+/// segments. Upstream: `snapshotPathOk` (pull_file.zig:210).
+pub(crate) fn snapshot_path_ok(path: &str) -> bool {
     if path.is_empty() || path.starts_with('/') {
         return false;
     }
@@ -594,7 +780,7 @@ fn snapshot_path_ok(path: &str) -> bool {
 
 /// The snapshot's path points at the blob, the way huggingface_hub's
 /// cache links them: a relative symlink into blobs. Upstream:
-/// `linkIntoSnapshot` (pull_file.zig:127).
+/// `linkIntoSnapshot` (pull_file.zig:224).
 pub(crate) fn link_into_snapshot(
     snapshot_dir: &Path,
     path: &str,
@@ -1110,17 +1296,136 @@ mod tests {
         }
     }
 
-    /// Upstream: `pull_file.zig:301  test "security: unsafe paths are refused before creating a blob name"`.
+    /// Upstream: `pull_file.zig:298  test "security: unsafe paths are refused before creating a blob name"`.
     #[test]
     fn security_unsafe_paths_are_refused_before_creating_a_blob_name() {
         for path in ["..\\outside", "C:/outside", "config.json:stream"] {
-            assert!(!snapshot_path_ok(path), "{path}");
-            let snapshot = scratch("blobname");
-            let snap = snapshot.join("snapshots").join("rev");
-            fs::create_dir_all(&snap).unwrap();
-            assert!(link_into_snapshot(&snap, path, "verified").is_err());
-            let _ = fs::remove_dir_all(&snapshot);
+            assert_eq!(
+                blob_name(path, None, None),
+                Err(FileError::SnapshotPath),
+                "{path}"
+            );
         }
+    }
+
+    /// Port-added: blob naming follows sha256, then git sha1, then the
+    /// slash-replaced path; partial paths append `.incomplete` (upstream
+    /// `pull_file.zig:17 blobName`, `:28 partialPath`).
+    #[test]
+    fn blob_names_partial_paths_and_digest_matches_follow_the_cache_rules() {
+        let data = b"verified content";
+        let sha: [u8; 32] = Sha256::digest(data).into();
+        let mut git = sha1::Sha1::new();
+        git.update(format!("blob {}\0", data.len()).as_bytes());
+        git.update(data);
+        let git: [u8; 20] = git.finalize().into();
+        let sha_hex = hex_lower(&sha);
+        let git_hex = hex_lower(&git);
+        assert_eq!(
+            blob_name("deep/model.bin", Some(&sha), Some(&git)),
+            Ok(sha_hex.clone())
+        );
+        assert_eq!(
+            blob_name("deep/model.bin", None, Some(&git)),
+            Ok(git_hex.clone())
+        );
+        assert_eq!(
+            blob_name("deep/model.bin", None, None),
+            Ok("deep_model.bin".to_string())
+        );
+        assert_eq!(
+            partial_path(Path::new("/cache/blobs"), "a/b", None, None),
+            Ok(std::path::PathBuf::from("/cache/blobs/a_b.incomplete"))
+        );
+        assert_eq!(MAX_RESUMES, 3);
+        assert_eq!(ATTEMPTS, 5);
+
+        let dir = scratch("cached-matches");
+        let blob = dir.join("blob");
+        fs::write(&blob, data).unwrap();
+        assert_eq!(file_stat(&blob).unwrap(), data.len() as u64);
+        assert!(cached_matches(&blob, data.len() as u64, Some(&sha), None).unwrap());
+        assert!(cached_matches(&blob, data.len() as u64, None, Some(&git)).unwrap());
+        assert!(!cached_matches(&blob, data.len() as u64, None, None).unwrap());
+        assert!(!cached_matches(&blob, data.len() as u64 + 1, Some(&sha), None).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Port-added: poisoned cached LFS and git blobs fail `cachedMatches` at
+    /// the same byte count so pull deletes and fetches them again (upstream
+    /// `pull_security_test.zig:71` pure half, `pull_file.zig:178`).
+    #[test]
+    fn security_poisoned_cached_lfs_and_git_blobs_are_not_reused() {
+        let data = b"config bytes";
+        let sha: [u8; 32] = Sha256::digest(data).into();
+        let mut git = sha1::Sha1::new();
+        git.update(format!("blob {}\0", data.len()).as_bytes());
+        git.update(data);
+        let git: [u8; 20] = git.finalize().into();
+        let dir = scratch("poisoned-cache");
+        for (name, sha_arg, git_arg) in [
+            ("lfs", Some(&sha), None),
+            ("git", None, Some(&git)),
+        ] {
+            let path = dir.join(name);
+            let mut bad = data.to_vec();
+            bad[0] ^= 1;
+            fs::write(&path, &bad).unwrap();
+            assert!(
+                !cached_matches(&path, data.len() as u64, sha_arg, git_arg).unwrap(),
+                "{name}"
+            );
+            fs::write(&path, data).unwrap();
+            assert!(cached_matches(&path, data.len() as u64, sha_arg, git_arg).unwrap());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Port-added: `writeGuarded` passes clean bytes through and refuses to
+    /// write a complete reflected credential (upstream `pull_file.zig:168`).
+    #[test]
+    fn write_guarded_passes_clean_bytes_and_refuses_a_complete_credential() {
+        use crate::pull_auth::{Auth, Body};
+        use std::os::unix::fs::FileExt;
+        let dir = scratch("write-guarded");
+        let path = dir.join("partial");
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
+        let auth = Auth {
+            bearer: Some("Bearer fixture-write-token".into()),
+            source: "HF_TOKEN".into(),
+            ..Auth::default()
+        };
+        let mut body = Body::new(auth.clone());
+        write_guarded(&mut file, &mut body, b"clean-bytes", 0).unwrap();
+        assert_eq!(body.buffered(), 0);
+        let err = write_guarded(
+            &mut file,
+            &mut body,
+            b"fixture-write-token-end",
+            11,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        let mut written = vec![0u8; 64];
+        let n = file.read_at(&mut written, 0).unwrap();
+        let written = &written[..n];
+        assert!(written.starts_with(b"clean-bytes"));
+        assert!(!written
+            .windows(b"fixture-write-token".len())
+            .any(|w| w == b"fixture-write-token"));
+        // Without a bearer the bytes are written directly.
+        let mut anon = Body::new(Auth::default());
+        write_guarded(&mut file, &mut anon, b"anon", 32).unwrap();
+        let mut anon_bytes = [0u8; 4];
+        file.read_at(&mut anon_bytes, 32).unwrap();
+        assert_eq!(&anon_bytes, b"anon");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Upstream: `pull_file.zig:314  test "security: nested snapshot links resolve to the verified blob"`.
