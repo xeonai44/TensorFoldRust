@@ -10394,3 +10394,9 @@ qwen27 269 lib +1 ignored + integration 9/2/8, nemotron 143 lib +2 encoder (ADR-
 ## Ported (Phase 3, three-thousand-two-hundred-and-nineteenth tranche of the synced census -- server SystemOne readout seam, stats cache/disk/FSR, template message marks/message_starts, streamed Responses WS turns, video ClipBudget)
 
 Server 1571→1579 on base (+8), lanes prompt_cache_status 4 (ADR-269).
+
+## Gate follow-up to the three-thousand-two-hundred-and-fifteenth through two-hundred-and-nineteenth tranches
+
+T1525–T1529 were merged together on the integration branch and gated as one combined tree. The first full test run hit the known parallel `completions` env flake (passes standalone); the workspace test rerun passed 9167 / 0.
+
+Gate: lanes 970 / 0, core 1736 / 0, engine 70 / 0, server 1588 / 0, CLI/native 528 / 0, workspace 9167 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
