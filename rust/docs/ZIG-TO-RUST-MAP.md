@@ -10446,3 +10446,9 @@ DeepSeek V4.1 196→247 (+51, 17 ignored) (ADR-278).
 ## Ported (Phase 3, three-thousand-two-hundred-and-twenty-ninth tranche of the synced census -- server gap16: prompt_cache_line, video limits/store flags, idle_unload_closer, two-cycle idle deadline)
 
 Server 1603→1607 (+4) (ADR-279).
+
+## Gate follow-up to the three-thousand-two-hundred-and-twenty-fifth through two-hundred-and-twenty-ninth tranches
+
+T1535–T1539 were merged together on the integration branch and gated as one combined tree.
+
+Gate: lanes 970 / 0, core 1736 / 0, engine 70 / 0, server 1607 / 0, CLI/native 528 / 0, workspace 9493 / 0 (19 ignored), strict all-target clippy clean, check clean, doc clean.
