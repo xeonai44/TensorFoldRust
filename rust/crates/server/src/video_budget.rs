@@ -56,6 +56,54 @@ impl Budget {
     }
 }
 
+
+/// A clip grown under the store's byte budget, mirroring the child
+/// allocator's `alloc`/`resize` checks around upstream `j.clip`
+/// (`video_job.zig:162  var budget`, `video_budget.zig:19  alloc`).
+///
+/// Rust's `Allocator` trait is nightly-only, so a host engine's clip growth
+/// goes through these checked appends/resizes; the job's post-run check also
+/// refuses a clip the engine grew past `limits.bytes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipBudget {
+    pub budget: Budget,
+    pub bytes: Vec<u8>,
+}
+
+impl ClipBudget {
+    /// A clip capped at `limit` bytes.
+    pub fn new(limit: usize) -> ClipBudget {
+        ClipBudget {
+            budget: Budget::new(limit),
+            bytes: Vec::new(),
+        }
+    }
+
+    /// Appends one engine chunk if it fits; a refusal marks the budget
+    /// exceeded and leaves the clip as it was (the allocator's null).
+    pub fn append(&mut self, chunk: &[u8]) -> bool {
+        if !self.budget.take(chunk.len()) {
+            return false;
+        }
+        self.bytes.extend_from_slice(chunk);
+        true
+    }
+
+    /// Resizes the clip through the allocator's growth check.
+    pub fn resize(&mut self, new_len: usize) -> bool {
+        if !self.budget.resize(self.bytes.len(), new_len) {
+            return false;
+        }
+        self.bytes.resize(new_len, 0);
+        true
+    }
+
+    /// The clip bytes; the job takes them once the engine reports done.
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,5 +140,33 @@ mod tests {
         assert!(c.take(8));
         assert!(c.resize(8, 2));
         assert_eq!(c.used, 2);
+    }
+
+    /// Port-added: incremental clip growth stays under the budget, a chunk
+    /// past it marks the budget exceeded without changing the bytes, and a
+    /// resize growth/shrink follows the allocator's rules.
+    #[test]
+    fn the_clip_growth_budget_checks_appends_and_resizes() {
+        let mut clip = ClipBudget::new(10);
+        assert!(clip.append(b"abc"));
+        assert!(clip.append(b"defg"));
+        assert_eq!(clip.bytes, b"abcdefg");
+        assert_eq!(clip.budget.used, 7);
+        // a growth past the limit is refused and leaves the clip unchanged
+        assert!(!clip.append(b"hijk"));
+        assert!(clip.budget.exceeded);
+        assert_eq!(clip.bytes, b"abcdefg");
+        // resizing within the room succeeds, shrinking frees room
+        let mut clip = ClipBudget::new(8);
+        assert!(clip.append(b"abcd"));
+        assert!(clip.resize(8));
+        assert_eq!(clip.bytes.len(), 8);
+        assert_eq!(clip.budget.used, 8);
+        assert!(!clip.resize(9));
+        assert_eq!(clip.bytes.len(), 8);
+        assert!(clip.resize(2));
+        assert_eq!(clip.budget.used, 2);
+        assert!(clip.append(b"xyz"));
+        assert_eq!(clip.into_bytes().len(), 5);
     }
 }

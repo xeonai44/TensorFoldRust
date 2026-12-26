@@ -54,6 +54,9 @@ pub struct RenderOptions<'a> {
 /// renders to text; `render_ids` is the two together.
 pub struct ChatTemplate {
     env: Environment<'static>,
+    /// The template's source before the minijinja shim's rewrite, kept for
+    /// the marked renderer (`zig/src/core/template.zig  renderMarked`).
+    raw_source: String,
 }
 
 impl ChatTemplate {
@@ -90,7 +93,8 @@ impl ChatTemplate {
             // it in chat_template.jinja only.
             return Err(TemplateError::NoTemplate);
         }
-        let source = patch_python_string_methods(&source.take().unwrap());
+        let raw_source = source.take().unwrap();
+        let source = patch_python_string_methods(&raw_source);
         let mut env = Environment::new();
         // HF's chat templates call raise_exception(); minijinja errors carry it
         // through as the message the template raised.
@@ -123,7 +127,7 @@ impl ChatTemplate {
         env.set_keep_trailing_newline(false);
         env.add_template_owned("chat", source)
             .map_err(|e| TemplateError::Render(e.to_string()))?;
-        Ok(ChatTemplate { env })
+        Ok(ChatTemplate { env, raw_source })
     }
 
     /// Render `messages` with the options into template text.
@@ -156,8 +160,57 @@ impl ChatTemplate {
             .render(ctx)
             .map_err(|e| TemplateError::Render(template_message(&e)))
     }
-}
 
+    /// Render `messages` into template text and the byte where each message's
+    /// own output starts, using the ported template engine's marks. Falls back
+    /// to no marks when the source cannot compile on that engine or renders
+    /// different text than minijinja.
+    ///
+    /// Upstream: `model_text.zig`'s render with `RenderOptions.message_starts`.
+    pub fn render_with_marks(
+        &self,
+        messages: &[Json],
+        options: RenderOptions<'_>,
+    ) -> Result<(String, Vec<usize>), TemplateError> {
+        let text = self.render(messages, options)?;
+        let mut diag = crate::template::engine::Diag::default();
+        let Ok(compiled) =
+            crate::template::engine::compile(self.raw_source.as_bytes(), Some(&mut diag))
+        else {
+            return Ok((text, Vec::new()));
+        };
+        let messages_json = Json::Array(messages.to_vec());
+        let tools_json = match options.tools {
+            Some(tools) => Json::Array(tools.to_vec()),
+            None => Json::Null,
+        };
+        let mut context = serde_json::Map::new();
+        context.insert(
+            "enable_thinking".into(),
+            Json::Bool(options.enable_thinking),
+        );
+        if let Some(effort) = options.reasoning_effort {
+            context.insert("reasoning_effort".into(), Json::String(effort.to_string()));
+        }
+        let mut starts = Vec::new();
+        let Ok(out) = crate::template::engine::render_marked(
+            &compiled,
+            &messages_json,
+            &tools_json,
+            &Json::Object(context),
+            &Json::Null,
+            options.add_generation_prompt,
+            Some(&mut diag),
+            Some(&mut starts),
+        ) else {
+            return Ok((text, Vec::new()));
+        };
+        if String::from_utf8_lossy(&out.s) != text {
+            return Ok((text, Vec::new()));
+        }
+        Ok((text, starts))
+    }
+}
 
 /// The Python string-method shim: minijinja has no `str.startswith`/`split`/
 /// `lstrip` methods, so the ones the HF templates call become the equivalent
