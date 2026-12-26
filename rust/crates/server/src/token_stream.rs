@@ -187,3 +187,200 @@ mod tests {
         assert_eq!(VERSIONS, [1]);
     }
 }
+
+#[cfg(test)]
+mod stream_route_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request as HttpRequest, StatusCode};
+    use serde_json::Value;
+    use std::sync::Arc;
+    use tower::util::ServiceExt;
+
+    fn byte_tokenizer() -> tensorfold_core::Tokenizer {
+        let mut cs: Vec<char> = Vec::with_capacity(256);
+        let mut bs: Vec<u8> = Vec::with_capacity(256);
+        for b in b'!'..=b'~' {
+            bs.push(b);
+        }
+        for b in 0xA1..=0xACu8 {
+            bs.push(b);
+        }
+        for b in 0xAE..=0xFFu8 {
+            bs.push(b);
+        }
+        let mut n: u32 = 0;
+        for b in 0u8..=255 {
+            if bs.contains(&b) {
+                cs.push(b as char);
+            } else {
+                bs.push(b);
+                cs.push(char::from_u32(256 + n).unwrap());
+                n += 1;
+            }
+        }
+        let mut vocab = ahash::HashMap::<String, u32>::with_capacity_and_hasher(
+            256,
+            ahash::RandomState::default(),
+        );
+        for (b, c) in cs.iter().enumerate() {
+            vocab.insert(c.to_string(), b as u32);
+        }
+        let bpe = tokenizers::models::bpe::BPE::builder()
+            .vocab_and_merges(vocab, Vec::new())
+            .build()
+            .expect("the byte vocab builds");
+        let mut inner = tokenizers::Tokenizer::new(bpe);
+        inner.with_pre_tokenizer(Some(
+            tokenizers::pre_tokenizers::byte_level::ByteLevel::new(false, false, false),
+        ));
+        inner.with_decoder(Some(
+            tokenizers::pre_tokenizers::byte_level::ByteLevel::new(false, false, true),
+        ));
+        tensorfold_core::Tokenizer::for_tests(inner)
+    }
+
+    struct Script;
+
+    impl tensorfold_engine::Engine for Script {
+        fn info(&self) -> tensorfold_engine::engine::Info {
+            tensorfold_engine::engine::Info {
+                context_window: 4096,
+                ..tensorfold_engine::engine::Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: tensorfold_engine::Id,
+            _request: Box<tensorfold_engine::request::Request<'static>>,
+            mut sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
+        ) -> Result<(), tensorfold_engine::engine::SubmitError> {
+            sink.event(id, tensorfold_engine::event::Event::Prefilled(0));
+            sink.event(
+                id,
+                tensorfold_engine::event::Event::Tokens(&[b'O' as u32, b'K' as u32, 0]),
+            );
+            sink.event(id, tensorfold_engine::event::Event::Tokens(&[b'X' as u32]));
+            sink.event(
+                id,
+                tensorfold_engine::event::Event::Finished(tensorfold_engine::event::Finished {
+                    reason: tensorfold_engine::event::Reason::Stop,
+                    stats: tensorfold_engine::event::Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+        fn cancel(&self, _id: tensorfold_engine::Id) {}
+        fn status(&self, _s: &mut [u32]) -> tensorfold_engine::engine::Status {
+            tensorfold_engine::engine::Status::default()
+        }
+        fn memory(&self, _r: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    fn fixture(tag: &str) -> (Arc<crate::AppState>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-token-stream-{tag}-{}-{}",
+            std::process::id(),
+            crate::clock::now_ns()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("chat_template.jinja"),
+            "{% for m in messages %}{{ m.content }}{% endfor %}{% if add_generation_prompt %}<assistant>{% endif %}",
+        )
+        .unwrap();
+        let tokenizer = byte_tokenizer();
+        let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+        let text = Arc::new(crate::Text::read(tokenizer, template, vec![0]));
+        let engine: Arc<dyn tensorfold_engine::Engine> = Arc::new(Script);
+        let mut config = crate::Config::new("m".into());
+        config.model_ids = vec!["m".into()];
+        config.enable_thinking = false;
+        config.use_drafts = false;
+        let state = Arc::new(crate::AppState::new(config).with_engine(engine, text));
+        (state, dir)
+    }
+
+    fn sha256(tokens: &[u32]) -> String {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for (i, t) in tokens.iter().enumerate() {
+            if i > 0 {
+                h.update(b",");
+            }
+            h.update(t.to_string().as_bytes());
+        }
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Upstream: `token_stream_test.zig:190  test "token stream: committed token ids arrive with contiguous offsets and semantic anchors"` (the live chat/completions stream walk).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn token_stream_committed_ids_arrive_with_contiguous_offsets_and_semantic_anchors() {
+        for is_chat in [false, true] {
+            let (state, dir) = fixture(if is_chat { "chat" } else { "completion" });
+            let body = if is_chat {
+                r#"{"model":"m","messages":[{"role":"user","content":"x"}],"stream":true,"max_tokens":512,"return_token_ids":true,"stream_options":{"tensorfold_token_stream_version":1}}"#
+            } else {
+                r#"{"model":"m","prompt":[1],"stream":true,"max_tokens":512,"return_token_ids":true,"stream_options":{"tensorfold_token_stream_version":1}}"#
+            };
+            let app = crate::routes::router(state);
+            let response = app
+                .oneshot(
+                    HttpRequest::builder()
+                        .method("POST")
+                        .uri(if is_chat { "/v1/chat/completions" } else { "/v1/completions" })
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let text = String::from_utf8_lossy(&bytes);
+            let events: Vec<Value> = text
+                .lines()
+                .filter_map(|l| l.strip_prefix("data: ").filter(|d| *d != "[DONE]"))
+                .filter_map(|d| serde_json::from_str(d).ok())
+                .collect();
+            let mut ids: Vec<u32> = Vec::new();
+            let mut final_runtime: Option<Value> = None;
+            let mut usage_completion: Option<u64> = None;
+            for event in &events {
+                if event.get("object").and_then(Value::as_str) == Some("tensorfold.token.chunk") {
+                    assert_eq!(event["version"], json!("1"));
+                    assert_eq!(event["offset"], json!(ids.len()));
+                    for v in event["token_ids"].as_array().unwrap() {
+                        ids.push(v.as_u64().unwrap() as u32);
+                    }
+                } else if event.get("choices").is_some() {
+                    let anchor = event.get("tensorfold_stream").expect("token anchor");
+                    assert_eq!(anchor["version"], json!("1"));
+                    assert_eq!(anchor["token_count"], json!(ids.len()));
+                    if ids.is_empty() {
+                        assert!(anchor["token_id"].is_null());
+                    } else {
+                        assert_eq!(anchor["token_id"], json!(*ids.last().unwrap()));
+                    }
+                }
+                if event.get("usage").is_some() {
+                    usage_completion = event["usage"]["completion_tokens"].as_u64();
+                }
+                if event.get("tensorfold").is_some() {
+                    final_runtime = Some(event["tensorfold"].clone());
+                }
+            }
+            assert_eq!(ids, vec![b'O' as u32, b'K' as u32, 0]);
+            assert_eq!(usage_completion, Some(3));
+            let runtime = final_runtime.expect("final reply runtime");
+            assert_eq!(runtime["token_ids"], json!([b'O' as u32, b'K' as u32, 0]));
+            assert_eq!(runtime["token_sha256"], json!(sha256(&ids)));
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}

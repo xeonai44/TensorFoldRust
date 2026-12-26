@@ -67,6 +67,9 @@ pub struct ServeFlags {
     pub top_k: Option<u32>,
     #[arg(long, overrides_with = "min_p")]
     pub min_p: Option<f64>,
+    /// Thinking-off chats' sampling set: none, card, or name=value pairs.
+    #[arg(long = "instruct-sampling", overrides_with = "instruct_sampling")]
+    pub instruct_sampling: Option<String>,
     /// Choose whether the chat template opens a reasoning block (the default on).
     #[arg(long, conflicts_with = "no_thinking")]
     pub thinking: bool,
@@ -388,7 +391,25 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     server_config.cache_why = std::env::var("TF_CACHE_WHY")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
-    server_config.default_sampling = default_sampling(flags, &dir);
+    let generation_config = std::fs::read_to_string(dir.join("generation_config.json")).ok();
+    server_config.default_sampling = default_sampling(flags, config.model_type.as_str(), generation_config.as_deref());
+    if let Some(text) = &flags.instruct_sampling {
+        let got = tensorfold_server::family_sampling::startup(
+            config.model_type.as_str(),
+            generation_config.as_deref(),
+            sampling_flags(flags),
+            false,
+            text,
+        );
+        if let Some(note) = got.note {
+            eprintln!("tensorfold: {note}");
+        }
+        if let Some(problem) = got.problem {
+            eprintln!("tensorfold: {problem}");
+            return 2;
+        }
+        server_config.instruct_sampling = got.set;
+    }
     if let Ok(log_path) = std::env::var("TENSORFOLD_REQUEST_LOG") {
         server_config.request_log = Some(PathBuf::from(log_path));
     }
@@ -1743,41 +1764,27 @@ fn eos_ids(model_config: &serde_json::Value, dir: &std::path::Path) -> Vec<u32> 
     out
 }
 
-/// The sampling defaults from the flags over the checkpoint's generation_config.json
-/// (the README's precedence: checkpoint defaults, then serve flags).
-fn default_sampling(flags: &ServeFlags, dir: &std::path::Path) -> Option<serde_json::Value> {
-    // generation_config.json's sampling first (``do_sample`` false is
-    // greedy), then the serve flags over it (main.zig:104-119)
-    let mut value = serde_json::Map::new();
-    if let Ok(bytes) = std::fs::read(dir.join("generation_config.json")) {
-        if let Ok(cfg) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-            for k in ["temperature", "top_k", "top_p", "min_p"] {
-                if let Some(v) = cfg.get(k).filter(|v| !v.is_null()) {
-                    value.insert(k.into(), v.clone());
-                }
-            }
-            if let Some(Value::Bool(false)) = cfg.get("do_sample") {
-                value.insert("temperature".into(), serde_json::json!(0));
-            } else if let Some(Value::Bool(true)) = cfg.get("do_sample") {
-                value
-                    .entry("temperature".to_string())
-                    .or_insert_with(|| serde_json::json!(1));
-            }
-        }
+/// The family's defaults, generation_config.json's sampling, then the serve
+/// flags (family_sampling.resolve; main.zig:323-326).
+fn sampling_flags(flags: &ServeFlags) -> tensorfold_server::family_sampling::Flags {
+    tensorfold_server::family_sampling::Flags {
+        temperature: flags.temperature,
+        top_p: flags.top_p,
+        top_k: flags.top_k.map(i64::from),
+        min_p: flags.min_p,
     }
-    if let Some(t) = flags.temperature {
-        value.insert("temperature".into(), serde_json::json!(t));
-    }
-    if let Some(t) = flags.top_p {
-        value.insert("top_p".into(), serde_json::json!(t));
-    }
-    if let Some(t) = flags.top_k {
-        value.insert("top_k".into(), serde_json::json!(t));
-    }
-    if let Some(t) = flags.min_p {
-        value.insert("min_p".into(), serde_json::json!(t));
-    }
-    (!value.is_empty()).then(|| serde_json::Value::Object(value))
+}
+
+fn default_sampling(
+    flags: &ServeFlags,
+    model_type: &str,
+    generation_config: Option<&str>,
+) -> Option<serde_json::Value> {
+    tensorfold_server::family_sampling::resolve(
+        model_type,
+        generation_config,
+        sampling_flags(flags),
+    )
 }
 
 /// The serving line's sampling (serve.zig:178-196): greedy, or each
@@ -2158,4 +2165,36 @@ fn serve_confidential_flag_parses_and_maps_to_the_refusal_inputs() {
         tensorfold_server::confidential::kept(&confidential_args(&learning)),
         Some("--prompt-cache-disk or --learn-conversations")
     );
+}
+
+/// Port-added: --instruct-sampling parses onto ServeFlags, and default_sampling
+/// layers the family's defaults under generation_config.json and the flags.
+#[test]
+fn serve_instruct_sampling_flag_and_default_sampling_use_family_sampling() {
+    use clap::Parser as _;
+    #[derive(clap::Parser)]
+    struct Wrap {
+        #[arg(hide = true)]
+        model: Option<String>,
+        #[command(flatten)]
+        flags: ServeFlags,
+    }
+    let flags = Wrap::parse_from(["serve", "--instruct-sampling", "card", "m"]).flags;
+    assert_eq!(flags.instruct_sampling.as_deref(), Some("card"));
+    let flags = Wrap::parse_from([
+        "serve",
+        "--temperature",
+        "0.3",
+        "--top-k",
+        "20",
+        "m",
+    ])
+    .flags;
+    let sampling =
+        default_sampling(&flags, "deepseek_v41", Some(r#"{"temperature":0.6}"#)).unwrap();
+    assert_eq!(sampling["temperature"], serde_json::json!(0.3));
+    assert_eq!(sampling["top_p"], serde_json::json!(1.0));
+    assert_eq!(sampling["top_k"], serde_json::json!(20));
+    let plain = Wrap::parse_from(["serve", "m"]).flags;
+    assert!(default_sampling(&plain, "glm5_next", None).is_none());
 }

@@ -247,13 +247,13 @@ pub fn translate(body: &Value, count: bool) -> Result<Value, String> {
     let model = string(body.get("model"), "model", false)?;
     let mut chat = Map::new();
     chat.insert("model".into(), Value::String(model));
-    chat.insert(
-        "messages".into(),
-        Value::Array(translate_messages(
-            body.get("messages"),
-            body.get("system"),
-        )?),
-    );
+    let turns = translate_messages(body.get("messages"), body.get("system"))?;
+    let turns_value = Value::Array(turns);
+    let prefill = crate::prefill::continues(&turns_value)?;
+    chat.insert("messages".into(), turns_value);
+    if prefill {
+        chat.insert("continue_final_message".into(), json!(true));
+    }
     if !count {
         let _ = positive_int(body.get("max_tokens"))
             .ok_or_else(|| "max_tokens must be a positive integer".to_string())?;

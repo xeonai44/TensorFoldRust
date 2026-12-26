@@ -76,6 +76,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         );
     router
         .route("/v1/decisions", post(decisions))
+        .route("/v1/systemone", post(crate::systemone::post))
+        .route("/systemone", post(crate::systemone::post))
         .route("/tokenize", post(tokenize))
         .route("/v1/tokenize", post(tokenize))
         .route("/detokenize", post(detokenize))
