@@ -382,6 +382,13 @@ pub async fn auth_and_count(
         )
             .into_response();
     }
+    // Handlers that enforce their own authority (Myelin install) read the
+    // matched key's scopes; a keyless server's calls carry the full scopes.
+    let mut req = req;
+    if state.auth.enabled() {
+        req.extensions_mut()
+            .insert(scopes.unwrap_or(crate::auth_scope::FULL));
+    }
     let response = next.run(req).await;
     state
         .metrics

@@ -1115,6 +1115,12 @@ impl Engine for LaneHost {
         self.info.clone()
     }
 
+    /// The server downcasts to this host for the Myelin control surface
+    /// (upstream `engine_api.zig`'s optional `myelin` slot).
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
     /// Upstream: `engine_api.zig:331  vtable.imprint` — the rows ask queued on
     /// the engine thread; false when the host is closing or has no store.
     fn imprint(&self, ask: Box<dyn std::any::Any + Send + Sync>) -> bool {

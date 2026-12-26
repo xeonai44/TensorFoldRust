@@ -253,6 +253,10 @@ pub fn expand_config_args(args: &[String]) -> Result<Vec<String>, String> {
 
 /// The Phase 0 serve path: everything up to the engine open, then the open's refusal.
 pub fn run(model: &str, flags: &ServeFlags) -> i32 {
+    // serve.zig:307: raise the soft open-file limit when it is low.
+    if let Some([from, to]) = tensorfold_server::serve_setup::raise_open_file_limit() {
+        println!("[tensorfold] open-file limit raised: soft {from} -> {to}");
+    }
     // --confidential checks and hardens before anything loads.
     if flags.confidential {
         let env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
@@ -280,6 +284,43 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
             return 1;
         }
     };
+    // main.zig:192's device check: a current saved profile's certain facts
+    // refuse a model this machine cannot run before it loads.
+    {
+        let version = env!("CARGO_PKG_VERSION");
+        let offer = tensorfold_server::device::support::Offer {
+            version,
+            ..Default::default()
+        };
+        let quick = tensorfold_server::device::read::quick();
+        if let Some(why) = tensorfold_server::device_cli::serve_refusal(
+            Some(&quick),
+            version,
+            Some(&offer),
+            config.model_type.as_str(),
+        ) {
+            eprintln!("tensorfold: {why}");
+            return 1;
+        }
+    }
+    // serve.zig:187-198: the late environment checks.
+    let take_out_check = match tensorfold_server::serve_setup::take_out_check(
+        flags.slide,
+        std::env::var("TF_SLIDE_TAKE_OUT_CHECK").ok().as_deref(),
+    ) {
+        Ok(v) => v,
+        Err(_) => {
+            eprintln!("tensorfold: TF_SLIDE_TAKE_OUT_CHECK: expects 0 or 1");
+            return 1;
+        }
+    };
+    for (name, default) in [("TF_DRAIN_S", 20.0), ("TF_SSE_KEEPALIVE_S", 15.0)] {
+        let raw = std::env::var(name).ok();
+        if tensorfold_server::serve_setup::seconds(raw.as_deref(), default).is_none() {
+            eprintln!("tensorfold: {name}: seconds, a number >= 0");
+            return 1;
+        }
+    }
 
     // The keys (auth.Store in serve.zig:85): the flags, the
     // environment, and the file — the file live in the store, reread on
@@ -399,6 +440,7 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     server_config.metrics_open = flags.metrics_open;
     server_config.thinking_reserve = flags.thinking_reserve;
     server_config.confidential = flags.confidential;
+    server_config.slide_take_out_check = take_out_check;
     server_config.allowed_hosts = flags.allowed_host.clone();
     server_config.allowed_origins = flags.allowed_origin.clone();
     server_config.cors_origins = flags.cors_origin.clone();

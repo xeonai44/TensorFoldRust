@@ -12,6 +12,27 @@ use crate::wait_reason;
 use serde_json::{Map, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+#[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Tests other modules use: confines for its lifetime and releases after.
+#[cfg(test)]
+pub(crate) struct TestGuard;
+
+#[cfg(test)]
+impl Drop for TestGuard {
+    fn drop(&mut self) {
+        release();
+    }
+}
+
+/// Serialises tests that toggle the process-wide confinement flag.
+#[cfg(test)]
+#[allow(clippy::mutex_atomic)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 static ON: AtomicBool = AtomicBool::new(false);
 static SERIALS: AtomicU64 = AtomicU64::new(0);
 
