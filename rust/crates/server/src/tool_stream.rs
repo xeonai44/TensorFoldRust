@@ -613,105 +613,128 @@ fn call_tag(name: &str) -> bool {
     name_like(&name[..colon]) && name[colon + 1..].eq_ignore_ascii_case("tool_call")
 }
 
-/// Hides tool envelopes from streamed prose, holding only a partial tag
-/// between deltas. Upstream: `TextFilter` (tool_stream.zig:207).
+/// Hides tool envelopes from streamed prose, holding only a partial tag or
+/// open code span between deltas. Upstream: `TextFilter` (tool_policy.zig:25).
 #[derive(Clone, Default)]
 pub struct TextFilter {
-    pending: String,
-    hidden: Option<String>,
+    buf: String,
+    sent: usize,
+    scan: usize,
+    hidden: Option<(usize, usize)>,
+    hidden_from: usize,
+    deferred: bool,
+    code: crate::reply_code::Scanner,
 }
 
 impl TextFilter {
-    /// Upstream: `feed` (tool_stream.zig:211) - the close searched case by
-    /// case, the opener held back when it may still come.
+    /// Upstream: `feed` (tool_policy.zig:35).
     pub fn feed(&mut self, text: &str) -> String {
-        self.pending.push_str(text);
-        let mut out = String::new();
-        while !self.pending.is_empty() {
-            let p = self.pending.clone();
-            if let Some(name) = self.hidden.clone() {
-                let close = format!("</{name}>");
-                match find_ci(&p, &close) {
-                    Some(end) => {
-                        self.pending = p[end + close.len()..].to_string();
-                        self.hidden = None;
-                        continue;
-                    }
-                    None => {
-                        // Hold back what may be the start of the closer
-                        let keep = char_count(&close) - 1;
-                        let chars = char_count(&p);
-                        let tail = if chars > keep {
-                            after_chars(&p, chars - keep)
-                        } else {
-                            &p[..]
-                        };
-                        self.pending = tail.to_string();
-                        break;
-                    }
-                }
-            }
-            let Some(start) = p.find('<') else {
-                out.push_str(&p);
-                self.pending.clear();
-                break;
-            };
-            out.push_str(&p[..start]);
-            let rest = &p[start..];
-            let Some(end) = rest.find('>') else {
-                // The tag may still be writing; a shape that cannot be a
-                // call tag emits its `<` and moves on
-                let name = &rest[1..];
-                let colon = name.find(':');
-                let possible = name.is_empty()
-                    || name_like(name)
-                    || (colon.is_some()
-                        && name_like(&name[..colon.unwrap()])
-                        && "tool_call"
-                            .to_ascii_lowercase()
-                            .starts_with(&name[colon.unwrap() + 1..].to_ascii_lowercase()));
-                if possible {
-                    self.pending = rest.to_string();
-                    break;
-                }
-                out.push('<');
-                self.pending = rest[1..].to_string();
-                continue;
-            };
-            let name = &rest[1..end];
-            if call_tag(name) {
-                self.hidden = Some(name.to_ascii_lowercase());
-            } else {
-                out.push_str(&rest[..end + 1]);
-            }
-            self.pending = rest[end + 1..].to_string();
+        if self.deferred {
+            return String::new();
         }
-        out
+        self.buf.push_str(text);
+        self.step(false)
     }
 
-    /// What the filter held back once the reply ends: nothing when a block
-    /// stayed hidden. Upstream: `finish` (tool_stream.zig:264).
+    /// Upstream: `finish` (tool_policy.zig:41).
     pub fn finish(&mut self) -> String {
-        let tail = if self.hidden.is_some() {
+        let tail = if self.hidden.is_some() || self.deferred {
             String::new()
         } else {
-            std::mem::take(&mut self.pending)
+            self.step(true)
         };
-        if self.hidden.is_some() {
-            self.pending.clear();
-        }
+        self.buf.clear();
         tail
+    }
+
+    fn step(&mut self, finished: bool) -> String {
+        let emit_start = self.sent;
+        if let Some(tag) = self.hidden {
+            self.match_closer(tag);
+            return self.buf[emit_start..self.sent].to_string();
+        }
+        while let Some(start) = self.buf[self.scan..].find('<').map(|i| i + self.scan) {
+            let b = self.buf.as_bytes().to_vec();
+            match crate::reply_code::Scanner::check(&mut self.code, &b, start, finished) {
+                crate::reply_code::Status::Skip(to) => {
+                    self.sent = to.min(self.buf.len());
+                    self.scan = self.sent;
+                    continue;
+                }
+                crate::reply_code::Status::Pending => {
+                    self.sent = start;
+                    self.scan = start;
+                    return self.buf[emit_start..self.sent].to_string();
+                }
+                crate::reply_code::Status::Outside => {}
+            }
+            let rest = &self.buf[start..];
+            let Some(end) = rest.find('>') else {
+                if !finished {
+                    let name = &rest[1..];
+                    let colon = name.find(':');
+                    let possible = name.is_empty()
+                        || name_like(name)
+                        || (colon.is_some_and(|c| {
+                            name_like(&name[..c])
+                                && "tool_call".starts_with(
+                                    &name[c + 1..].to_ascii_lowercase(),
+                                )
+                        }));
+                    if possible {
+                        self.sent = start;
+                        self.scan = start;
+                        return self.buf[emit_start..self.sent].to_string();
+                    }
+                }
+                self.sent = start + 1;
+                self.scan = start + 1;
+                continue;
+            };
+            if call_tag(&rest[1..end]) {
+                self.sent = start;
+                self.hidden = Some((start + 1, start + end));
+                self.hidden_from = start + end + 1;
+                let tag = self.hidden.expect("set");
+                self.match_closer(tag);
+                return self.buf[emit_start..self.sent].to_string();
+            }
+            self.sent = start + 1;
+            self.scan = start + 1;
+        }
+        self.sent = self.buf.len();
+        self.scan = self.buf.len();
+        self.buf[emit_start..self.sent].to_string()
+    }
+
+    fn match_closer(&mut self, tag: (usize, usize)) {
+        let Some(name) = self.buf.get(tag.0..tag.1).map(str::to_string) else {
+            return;
+        };
+        let mut at = self.hidden_from;
+        while let Some(i) = self.buf[at..].find('<').map(|x| x + at) {
+            let bytes = self.buf.as_bytes();
+            if i + 3 + name.len() > bytes.len() {
+                self.hidden_from = i;
+                return;
+            }
+            if bytes[i + 1] == b'/'
+                && bytes[i + 2..i + 2 + name.len()].eq_ignore_ascii_case(name.as_bytes())
+                && bytes[i + 2 + name.len()] == b'>'
+            {
+                self.hidden = None;
+                self.deferred = true;
+                return;
+            }
+            at = i + 1;
+        }
+        self.hidden_from = self.buf.len();
     }
 }
 
-/// Upstream: `findCI` (tool_parse.zig:30) - ASCII case-insensitive from 0.
-fn find_ci(hay: &str, needle: &str) -> Option<usize> {
-    hay.to_ascii_lowercase()
-        .find(&needle.to_ascii_lowercase())
-}
 
 /// `parallel_tool_calls: false` keeps one call and hides call markup from
-/// streamed prose. Upstream: `Policy` (tool_stream.zig:279).
+/// streamed prose. Upstream: `Policy` (tool_policy.zig:120).
 #[derive(Clone)]
 pub struct Policy {
     /// The one-call reply: parse takes the first call only.
@@ -727,7 +750,7 @@ impl Policy {
         }
     }
 
-    /// Upstream: `maxCalls` (tool_stream.zig:283).
+    /// Upstream: `maxCalls` (tool_policy.zig:124).
     pub fn max_calls(&self) -> Option<usize> {
         if self.single {
             Some(1)
@@ -738,7 +761,7 @@ impl Policy {
 
     /// Filters a str delta's text (dict deltas lose tool_calls and filter
     /// content), or passes it through. Upstream: `text`
-    /// (tool_stream.zig:288).
+    /// (tool_policy.zig:128).
     pub fn text(&mut self, s: &str) -> String {
         if self.single {
             self.filter.feed(s)
@@ -747,7 +770,7 @@ impl Policy {
         }
     }
 
-    /// Upstream: `flush` (tool_stream.zig:292).
+    /// Upstream: `flush` (tool_policy.zig:132).
     pub fn flush(&mut self) -> String {
         if self.single {
             self.filter.finish()
@@ -757,7 +780,7 @@ impl Policy {
     }
 
     /// A whole string through the fresh filter. Upstream: `content`
-    /// (tool_stream.zig:296).
+    /// (tool_policy.zig:136).
     pub fn content(&self, s: &str) -> String {
         if !self.single {
             return s.to_string();
@@ -768,17 +791,17 @@ impl Policy {
         format!("{head}{tail}")
     }
 
-    /// `parsed_content`: a parsed reply's content, whole envelopes the
-    /// parser left as text kept and the rest filtered, so an unclosed
-    /// envelope stays hidden. Upstream: `parsedContent`
-    /// (tool_stream.zig:303).
+    /// `parsed_content`: parsed reply content; whole envelopes left as text
+    /// kept, rest filtered; unclosed stays hidden. Upstream: `parsedContent`
+    /// (tool_policy.zig:142).
     pub fn parsed_content(&self, s: &str) -> String {
         if !self.single {
             return s.to_string();
         }
         let mut out = String::new();
         let mut cursor: usize = 0;
-        while let Some((start, end)) = whole_envelope(s, cursor) {
+        let mut code = crate::reply_code::Scanner::default();
+        while let Some((start, end)) = whole_envelope(s, cursor, &mut code) {
             out.push_str(&self.content(&s[cursor..start]));
             out.push_str(&s[start..end]);
             cursor = end;
@@ -787,18 +810,22 @@ impl Policy {
         out
     }
 
-    /// What the filter held back that the reply keeps as text (a malformed
-    /// call): `final` past the prose `sent`. Upstream: `kept`
-    /// (tool_stream.zig:316).
+    /// Held-back malformed or unoffered call envelopes kept as reply text:
+    /// `final` past the prose `sent`. Upstream: `kept` (tool_policy.zig:154).
     pub fn kept<'a>(&self, final_text: &'a str, sent: &str) -> Option<&'a str> {
-        if !self.single {
-            return None;
-        }
-        let shown = py_lstrip(sent); // the parsed content starts stripped
+        // Replies without parsed calls retain their leading whitespace; parsed content may be stripped.
+        let shown = if final_text.starts_with(sent) {
+            sent
+        } else {
+            py_lstrip(sent)
+        };
         if !final_text.starts_with(shown) {
             return None;
         }
         let rest = &final_text[shown.len()..];
+        if self.single {
+            return if rest.is_empty() { None } else { Some(rest) };
+        }
         if py_strip(rest).is_empty() {
             None
         } else {
@@ -807,11 +834,21 @@ impl Policy {
     }
 }
 
-/// The first whole envelope from `from` (`<((?:NAME:)?tool_call)>.*?</>`,
-/// any case). Upstream: `wholeEnvelope` (tool_stream.zig:327).
-fn whole_envelope(s: &str, from: usize) -> Option<(usize, usize)> {
+/// The first whole envelope from `from` (`<((?:NAME:)?tool_call)>.*?</\1>`,
+/// any case). Upstream: `wholeEnvelope` (tool_policy.zig:165).
+fn whole_envelope(
+    s: &str,
+    from: usize,
+    code: &mut crate::reply_code::Scanner,
+) -> Option<(usize, usize)> {
     let mut at = from;
-    while let Some(start) = s[at..].find('<').map(|x| x + at) {
+    while let Some(start) = s[at..].find('<').map(|i| i + at) {
+        if let crate::reply_code::Status::Skip(to) =
+            code.check(s.as_bytes(), start, true)
+        {
+            at = to;
+            continue;
+        }
         at = start + 1;
         let close = s[start..].find('>').map(|x| x + start)?;
         if !call_tag(&s[start + 1..close]) {
@@ -821,6 +858,7 @@ fn whole_envelope(s: &str, from: usize) -> Option<(usize, usize)> {
         let Some(end) = find_ci_from(s, &closer, close + 1) else {
             continue;
         };
+        code.jump_to(end + closer.len());
         return Some((start, end + closer.len()));
     }
     None
@@ -929,8 +967,10 @@ mod tests {
         // content
         let r = crate::tool_parse::parse(&text, &tools, single.max_calls());
         assert!(r.calls.is_none());
-        assert_eq!(r.content, "Launching.");
-        assert_eq!(single.parsed_content(&r.content), "Launching.");
+        // an unoffered envelope is retained as content even for a one-call reply
+        assert_eq!(r.content, text);
+        assert_eq!(r.rejected_envelopes, 1);
+        assert_eq!(single.parsed_content(&r.content), text);
         assert_eq!(
             single.parsed_content(&format!("Launching. {OPENER}{{\"name\"")),
             "Launching. "
@@ -940,15 +980,18 @@ mod tests {
         assert_eq!(kept, &text["Launching. ".len()..]);
         assert!(single.kept("Launching.", "Launching. ").is_none());
         let parallel = Policy::new(false);
-        assert!(parallel.kept(&text, "Launching. ").is_none());
+        assert_eq!(
+            parallel.kept(&text, "Launching. "),
+            Some(&text["Launching. ".len()..])
+        );
     }
 
     #[test]
     fn the_filter_hides_the_markup_and_holds_a_partial_tag() {
         let mut f = TextFilter::default();
-        // A whole envelope hides, its close releases the tail
-        assert_eq!(f.feed(&format!("a {OPENER}call text{CLOSER} b")), "a  b");
-        assert_eq!(f.feed(" tail"), " tail");
+        // A whole envelope hides; later prose waits for the final parse
+        assert_eq!(f.feed(&format!("a {OPENER}call text{CLOSER} b")), "a ");
+        assert_eq!(f.feed(" tail"), "");
         // A partial opener stays pending until it cannot be one
         let mut f = TextFilter::default();
         assert_eq!(f.feed("x <to"), "x ");

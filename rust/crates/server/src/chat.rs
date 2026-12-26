@@ -211,11 +211,62 @@ pub fn attach_calls(
     tools: &[Value],
     policy: &crate::tool_stream::Policy,
 ) -> Option<Vec<Value>> {
+    attach_calls_with_metrics(reply, tools, policy, None)
+}
+
+/// The reply's `tensorfold.kept_tool_calls`: both counts, and the unoffered
+/// names the model wrote. Upstream: `openai_calls.zig:84 keptBlock`.
+#[must_use]
+pub fn kept_block(parsed: &crate::tool_parse::Parsed) -> Value {
+    let mut o = serde_json::Map::new();
+    o.insert("unoffered".into(), json!(parsed.kept_unoffered));
+    o.insert("malformed".into(), json!(parsed.kept_malformed));
+    if !parsed.unoffered_names.is_empty() {
+        o.insert(
+            "unoffered_names".into(),
+            Value::Array(
+                parsed
+                    .unoffered_names
+                    .iter()
+                    .map(|n| Value::String(n.clone()))
+                    .collect(),
+            ),
+        );
+    }
+    Value::Object(o)
+}
+
+/// Record a parse's kept envelopes on the reply's runtime and the metrics.
+pub(crate) fn note_kept(
+    runtime: &mut Value,
+    parsed: &crate::tool_parse::Parsed,
+    metrics: Option<&crate::metrics::Metrics>,
+) {
+    if parsed.rejected_envelopes == 0 {
+        return;
+    }
+    if let Some(m) = metrics {
+        m.kept_tool_calls(parsed.kept_unoffered, parsed.kept_malformed);
+    }
+    if let Some(o) = runtime.as_object_mut() {
+        o.insert("kept_tool_calls".into(), kept_block(parsed));
+    }
+}
+
+/// `attach_calls` with the request metrics threaded through, so kept
+/// malformed or unoffered tool envelopes count toward `/metrics`.
+pub fn attach_calls_with_metrics(
+    reply: &mut Reply,
+    tools: &[Value],
+    policy: &crate::tool_stream::Policy,
+    metrics: Option<&crate::metrics::Metrics>,
+) -> Option<Vec<Value>> {
     if tools.is_empty() {
         return None;
     }
     let parsed = crate::tool_parse::parse(&reply.content, tools, policy.max_calls());
-    let Some(calls) = parsed.calls else {
+    note_kept(&mut reply.runtime, &parsed, metrics);
+    let Some(calls) = parsed.calls.clone() else {
         if policy.single {
             reply.content = policy.parsed_content(&parsed.content);
         }
@@ -653,9 +704,13 @@ pub(crate) fn whole_body(
                 "index": 0,
                 "message": {
                     "role": "assistant",
-                    // The content nulls when the reply calls a tool
-                    // (openai.zig:387)
-                    "content": if calls.is_some() { Value::Null } else { Value::String(reply.content.clone()) },
+                    // The content nulls when the reply calls a tool and left no
+                    // prose (openai.zig:387)
+                    "content": if calls.is_some() && reply.content.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::String(reply.content.clone())
+                    },
                     "reasoning_content": if reply.reasoning.is_empty() {
                         Value::Null
                     } else {
@@ -3243,7 +3298,7 @@ pub async fn chat_completions(
             }
         };
         // The client's calls: every call but Cortheon's own (openai_calls.zig)
-        let calls = attach_calls(&mut reply, &input.tools, &policy);
+        let calls = attach_calls_with_metrics(&mut reply, &input.tools, &policy, Some(&state.metrics));
         let calls = crate::cortheon::cortheon::client_calls(calls);
         if calls.is_none() && reply.finish_reason == "tool_calls" {
             reply.finish_reason = "stop";
@@ -3273,7 +3328,7 @@ pub async fn chat_completions(
             }
         };
         // The reply's calls parsed out of its content (openai.zig:309)
-        let calls = attach_calls(&mut reply, &tools, &policy);
+        let calls = attach_calls_with_metrics(&mut reply, &tools, &policy, Some(&state.metrics));
         (reply, calls)
     };
         let mut whole = whole_body(&id, &model, created, &reply, calls.as_deref());
@@ -3566,7 +3621,7 @@ impl Bridge {
         // the trailing whitespace stays unsent, so the stream sends
         // nothing the whole reply's call-parse would not show)
         let shown = if self.has_tools {
-            let hidden = crate::reply_text::hide_tool_calls(&answer, false);
+            let hidden = crate::reply_text::hide_tool_calls_deferred(&answer, false);
             crate::reply_text::held_back(&hidden, true).to_string()
         } else {
             answer.clone()
@@ -3601,6 +3656,7 @@ impl Bridge {
         cached: u32,
         stats: &tensorfold_engine::Stats,
         cache_why: bool,
+        metrics: &crate::metrics::Metrics,
     ) -> Result<(), SendError> {
         let finished = std::time::Instant::now();
         // The eos the model wrote ends the reply: the strip before the
@@ -3682,17 +3738,28 @@ impl Bridge {
             }
         }
         // The end-of-stream calls (openai.zig:495-520)
+        let mut kept_runtime: Option<Value> = None;
         if self.has_tools {
             let parsed =
                 crate::tool_parse::parse(&content, &self.tools, self.policy.max_calls());
-            let calls: Option<Vec<Value>> = parsed.calls.map(|c| {
+            if parsed.rejected_envelopes > 0 {
+                metrics.kept_tool_calls(parsed.kept_unoffered, parsed.kept_malformed);
+                kept_runtime = Some(kept_block(&parsed));
+            }
+            let calls: Option<Vec<Value>> = parsed.calls.clone().map(|c| {
                 if self.policy.single && c.len() > 1 {
                     c.into_iter().take(1).collect()
                 } else {
                     c
                 }
             });
-            let reply_content = self.policy.parsed_content(&parsed.content);
+            // `attach_calls`: the parsed content replaces the reply's only when
+            // calls exist or the one-call policy filters it (openai_calls.zig:37).
+            let reply_content = if calls.is_some() || self.policy.single {
+                self.policy.parsed_content(&parsed.content)
+            } else {
+                content.clone()
+            };
             // The tail the one-call filter held back (openai.zig:500)
             let tail = self.policy.flush();
             if !tail.is_empty() {
@@ -3704,15 +3771,24 @@ impl Bridge {
             if self.policy.single {
                 streamed_calls = false;
             }
-            let opening = calls.as_ref().filter(|_| !streamed_calls);
-            if let Some(c) = opening {
-                // The role before the calls, then each call's deltas
-                self.chunk(json!({"role": "assistant"}), None)?;
-                for d in crate::tool_parse::deltas(c) {
-                    self.chunk(d, None)?;
+            if let Some(c) = calls.as_ref() {
+                if !streamed_calls {
+                    // The role before the calls, then each call's deltas
+                    self.chunk(json!({"role": "assistant"}), None)?;
+                    for d in crate::tool_parse::deltas(c) {
+                        self.chunk(d, None)?;
+                    }
                 }
-                finish_reason = "tool_calls";
-            } else if !reply_content.is_empty() && !self.streamed_prose {
+                if finish_reason == "stop" {
+                    finish_reason = "tool_calls";
+                }
+            }
+            // Replaying calls does not account for envelopes retained as
+            // content (openai.zig:565-570).
+            if !reply_content.is_empty() && self.prose_sent.is_empty() {
+                if calls.is_none() {
+                    self.prose()?;
+                }
                 self.chunk(Value::String(reply_content), None)?;
             } else if let Some(rest) = self.policy.kept(&reply_content, &self.prose_sent) {
                 self.chunk(Value::String(rest.to_string()), None)?;
@@ -3777,6 +3853,9 @@ impl Bridge {
         // The compaction object of the stamp (compact.zig:83's stamp, the
         // streamed shape)
         let mut runtime = runtime;
+        if let Some(kept) = kept_runtime {
+            runtime["kept_tool_calls"] = kept;
+        }
         if self.return_token_ids {
             runtime["token_ids"] = json!(if self.token_stream {
                 self.collected.clone()
@@ -4008,6 +4087,7 @@ fn bridge_inner(
                     cached,
                     &stats,
                     state.config.cache_why,
+                    &state.metrics,
                 )?;
                 return Ok(());
             }

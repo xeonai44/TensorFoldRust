@@ -550,6 +550,8 @@ pub mod family_sampling;
 pub mod structural_tag;
 pub mod tool_json_cut;
 pub mod tool_grammar_lfm2;
+pub mod tool_grammar;
+pub mod tool_grammar_inkling;
 pub mod drafter;
 pub mod ollama;
 pub mod message_starts;
@@ -559,3 +561,5 @@ pub mod myelin;
 pub mod clef_systemone;
 pub mod systemone;
 pub mod completion_prompt;
+#[cfg(test)]
+mod late_system_test;

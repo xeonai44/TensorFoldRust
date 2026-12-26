@@ -374,7 +374,7 @@ pub(crate) fn run_turn_whole(
         });
     let mut reply =
         crate::chat::generate_with_cancel(state, &request.chat, cancel)?;
-    let calls = crate::chat::attach_calls(&mut reply, &tools, policy);
+    let calls = crate::chat::attach_calls_with_metrics(&mut reply, &tools, policy, Some(&state.metrics));
     let id = crate::ids::make("chatcmpl-", 32);
     let model = crate::chat::reply_model(state, &request.chat);
     let whole = crate::chat::whole_body(&id, &model, now, &reply, calls.as_deref());

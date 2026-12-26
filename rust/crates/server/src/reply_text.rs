@@ -43,8 +43,8 @@ pub const CALLS: [(&str, &str); 6] = [
         "</\u{ff5c}DSML\u{ff5c} calls>",
     ),
     (
-        "<\u{2419}function_calls>",
-        "</\u{2419}function_calls>",
+        "<\u{ff5c}DSML\u{ff5c}function_calls>",
+        "</\u{ff5c}DSML\u{ff5c}function_calls>",
     ),
 ];
 
@@ -169,17 +169,59 @@ pub fn split_thinking(full: &str, finished: bool, m: Markers) -> (String, String
     (text[..text.len() - held].to_string(), String::new())
 }
 
-/// Hides tool-call blocks and partial opening tags while streaming, so calls
-/// arrive as deltas instead. Upstream: `hideToolCalls` (reply_text.zig:97).
-pub fn hide_tool_calls(text: &str, finished: bool) -> String {
-    let mut out = String::with_capacity(text.len());
+/// Each call opener's payload lead: Gemma 4's `call:`/`:`, DSML's invoke;
+/// the other openers have none. Upstream: `leads` (reply_text.zig:31).
+const CALL_LEADS: [&[&str]; 6] = [
+    &[],
+    &["call:", ":"],
+    &["<\u{ff5c}DSML\u{ff5c}invoke"],
+    &[],
+    &["<\u{ff5c}DSML\u{ff5c} invoke"],
+    &["<\u{ff5c}DSML\u{ff5c}invoke"],
+];
+
+/// Whether the text after an opener is a call's payload, may still become
+/// one, or is prose that names the opener. Upstream: `payloadOf`
+/// (reply_text.zig:39).
+fn payload_of(rest: &str, which: usize, finished: bool) -> u8 {
+    // 0 call, 1 wait, 2 prose
+    let leads = CALL_LEADS[which];
+    if leads.is_empty() {
+        return 0;
+    }
+    let body = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+    for lead in leads {
+        if body.starts_with(lead) {
+            return 0;
+        }
+    }
+    if !finished {
+        for lead in leads {
+            if lead.starts_with(body) {
+                return 1;
+            }
+        }
+    }
+    2
+}
+
+/// `hideToolCalls` into a fresh string for openers `o`; text without a call
+/// block is a copy of `text`. Upstream: `hideInto` (reply_text.zig:232).
+fn hide_into(text: &str, finished: bool, defer_closed: bool) -> String {
+    let mut out = String::new();
     let mut pos: usize = 0;
+    let mut search: usize = 0;
+    let mut code = crate::reply_code::Scanner::default();
+    let mut next: [Option<usize>; 6] = std::array::from_fn(|i| find_tag(text, 0, CALLS[i].0));
     loop {
         let mut start: Option<usize> = None;
-        let mut which = 0;
+        let mut which = 0usize;
         for (i, &(opener, _)) in CALLS.iter().enumerate() {
-            if let Some(at) = find_tag(text, pos, opener) {
-                if start.is_none_or(|s: usize| at < s) {
+            if next[i].is_some_and(|n| n < search) {
+                next[i] = find_tag(text, search, opener);
+            }
+            if let Some(at) = next[i] {
+                if start.is_none_or(|s| at < s) {
                     start = Some(at);
                     which = i;
                 }
@@ -187,21 +229,47 @@ pub fn hide_tool_calls(text: &str, finished: bool) -> String {
         }
         let Some(start) = start else {
             let tail = &text[pos..];
-            let mut held = 0;
+            let mut held = 0usize;
             if !finished {
+                let scan_at = text.len().min(pos.max(search));
+                let scan = &text[scan_at..];
                 for &(opener, _) in CALLS.iter() {
-                    held = held.max(partial_tag(tail, opener));
+                    held = held.max(partial_tag(scan, opener));
                 }
             }
             if pos == 0 {
-                return tail[..tail.len() - held].to_string();
+                return text[..text.len() - held].to_string();
             }
             out.push_str(&tail[..tail.len() - held]);
             return out;
         };
+        let status = code.check(text.as_bytes(), start, finished);
+        if let crate::reply_code::Status::Skip(skip) = status {
+            search = skip;
+            continue;
+        }
+        let after = start + CALLS[which].0.len();
+        let decision = if matches!(status, crate::reply_code::Status::Pending) {
+            1
+        } else {
+            payload_of(&text[after..], which, finished)
+        };
+        match decision {
+            0 => {}
+            1 => {
+                if pos == 0 {
+                    return text[..start].to_string();
+                }
+                out.push_str(&text[pos..start]);
+                return out;
+            }
+            _ => {
+                search = after;
+                continue;
+            }
+        }
         out.push_str(&text[pos..start]);
-        let opener = CALLS[which].0;
-        let Some(end) = find_tag(text, start + opener.len(), CALLS[which].1) else {
+        let Some(end) = find_tag(text, after, CALLS[which].1) else {
             // a finished reply's envelope that never closed is text, as
             // tool_parse.parse keeps it in the content
             if finished {
@@ -209,16 +277,36 @@ pub fn hide_tool_calls(text: &str, finished: bool) -> String {
             }
             return out;
         };
+        // Final parsing may retain this envelope, so later prose must not
+        // overtake it.
+        if defer_closed {
+            return out;
+        }
         pos = end + CALLS[which].1.len();
+        search = pos;
+        code.jump_to(pos);
     }
 }
 
-/// With tools, a stream holds trailing whitespace back until more text comes.
-/// Upstream: `heldBack` (reply_text.zig:133).
+/// Hides tool-call blocks and partial opening tags while streaming, so calls
+/// arrive as deltas instead. Upstream: `hideToolCalls` (reply_text.zig:226).
+pub fn hide_tool_calls(text: &str, finished: bool) -> String {
+    hide_into(text, finished, false)
+}
+
+/// `hideInto` with `defer_closed`: a streamed reply stops at the first closed
+/// envelope so final parsing decides whether later prose may follow it.
+pub fn hide_tool_calls_deferred(text: &str, finished: bool) -> String {
+    hide_into(text, finished, true)
+}
+
+/// With tools, a stream holds trailing whitespace back until more text
+/// comes: a reply with a call does not show it. Upstream: `heldBack`
+/// (reply_text.zig:294).
 pub fn held_back(text: &str, tools: bool) -> &str {
-    // upstream reply_text.zig:135: a prefix through the rstrip — the
-    // all-whitespace tail holds whole (py_strip's pointer arithmetic
-    // returned it unsent)
+    if tools && py_lstrip(text).len() != text.len() {
+        return &text[..0];
+    }
     if tools {
         &text[..py_rstrip(text).len()]
     } else {
@@ -226,15 +314,25 @@ pub fn held_back(text: &str, tools: bool) -> &str {
     }
 }
 
-/// `hideToolCalls` of a finished reply; once a call is hidden, the prose's
-/// trailing whitespace stays unsent too. Upstream: `finishedProse`
-/// (reply_text.zig:138).
+/// Prose safe to send before final parsing settles the first hidden closed
+/// envelope. Upstream: `finishedProse` (reply_text.zig:301).
 pub fn finished_prose(text: &str) -> String {
-    let prose = hide_tool_calls(text, true);
+    if py_lstrip(text).len() != text.len() {
+        return String::new();
+    }
+    let prose = hide_into(text, true, true);
     if prose.len() != text.len() {
-        // upstream reply_text.zig:141: through the rstrip — the
-        // all-whitespace prose comes back empty (py_strip's pointer
-        // arithmetic returned the spaces)
+        prose[..py_rstrip(&prose).len()].to_string()
+    } else {
+        prose
+    }
+}
+
+/// A reply max_tokens cut inside a call it returns: the open envelope is
+/// that call, not text (#1238). Upstream: `cutProse` (reply_text.zig:310).
+pub fn cut_prose(text: &str) -> String {
+    let prose = hide_tool_calls(text, false);
+    if prose.len() != text.len() {
         prose[..py_rstrip(&prose).len()].to_string()
     } else {
         prose
