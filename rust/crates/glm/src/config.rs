@@ -7,7 +7,9 @@
 
 use serde_json::Value;
 
-pub const MAX_LAYERS: usize = 46;
+pub const MAX_LAYERS: usize = 96;
+/// GLM-5.3-Flash's own layers: parse admits layers up to this (`flash_layers`).
+pub const FLASH_LAYERS: usize = 46;
 
 /// Upstream: `Kind` (glm/config.zig:5).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -23,7 +25,7 @@ pub const ATTN_SPAN: u32 = 128;
 
 /// Upstream: `Config` (glm/config.zig:10) — the defaults are the
 /// exactly-pinned GLM-5.3-Flash shape.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub hidden: u32,
     pub layers: u32,
@@ -31,6 +33,15 @@ pub struct Config {
     /// check that must fit (GLM_LAYERS).
     pub run: u32,
     pub vocab: u32,
+    /// The vocabulary's TP cut in whole units: 128 for EXL3/TFQ, whose
+    /// matrices split at 128 columns (config.zig:17).
+    pub head_unit: u32,
+    /// All-mul1 projections, kept separate from the routed-only mcg
+    /// checkpoints (config.zig:18).
+    pub exl3_mul1: bool,
+    /// 128-aligned TP splits on dense/moe/shared/vocab for TFQ checkpoints
+    /// (config.zig:20).
+    pub tfq_align: bool,
     pub eps: f32,
     pub dense_layers: u32,
     /// This Mac's dense MLP rows: all, or its half in TP2.
@@ -44,7 +55,13 @@ pub struct Config {
     pub inter: [u32; 2],
     pub topk: u32,
     pub moe_inter: u32,
+    /// The shared expert's width: moe_intermediate_size x n_shared_experts
+    /// (config.zig:29).
+    pub shared_inter: u32,
     pub routed_scale: f32,
+    /// norm_topk_prob: the routed weights renormalized over the top-k
+    /// (config.zig:31).
+    pub norm_topk: bool,
     pub swiglu_limit: f32,
     /// This Mac's KDA heads: all, or its share in TP2.
     pub kda_heads: u32,
@@ -60,6 +77,9 @@ pub struct Config {
     /// qk_rope_head_dim: the roped key dims a latent row carries past
     /// kv_lora (none on GLM-5.3-Flash; full GLM-5.3: 64).
     pub rope: u32,
+    /// rope_parameters.rope_theta of the roped dims and the indexer's
+    /// (config.zig:49).
+    pub rope_theta: f64,
     pub i_heads: u32,
     pub i_dim: u32,
     pub i_topk: u32,
@@ -68,6 +88,9 @@ pub struct Config {
     pub hc_eps: f32,
     pub sinkhorn: u32,
     pub mtp: u32,
+    /// The shares every rank count sums in (full GLM-5.3: 3; 0: one a rank)
+    /// (config.zig:58).
+    pub shares: u32,
     /// Tensor parallel: the Macs splitting the attention heads.
     pub tp: u32,
     pub tp_rank: u32,
@@ -79,6 +102,9 @@ pub struct Config {
     pub dsa: bool,
     /// Layer i is MLA (sparse attention) when true; KDA otherwise.
     pub mla: [bool; MAX_LAYERS],
+    /// Layer i reuses the top-k of the last indexed layer before it
+    /// (indexer_types "shared"); none on GLM-5.3-Flash (config.zig:62).
+    pub shared: [bool; MAX_LAYERS],
 }
 
 impl Default for Config {
@@ -88,6 +114,9 @@ impl Default for Config {
             layers: 45,
             run: 45,
             vocab: 154880,
+            head_unit: 64,
+            exl3_mul1: false,
+            tfq_align: false,
             eps: 1e-5,
             dense_layers: 3,
             dense_inter: 12288,
@@ -96,7 +125,9 @@ impl Default for Config {
             inter: [0, 2048],
             topk: 8,
             moe_inter: 2048,
+            shared_inter: 2048,
             routed_scale: 2.5,
+            norm_topk: true,
             swiglu_limit: 10.0,
             kda_heads: 64,
             kda_dim: 128,
@@ -108,6 +139,7 @@ impl Default for Config {
             q_lora: 1536,
             kv_lora: 512,
             rope: 0,
+            rope_theta: 0.0,
             i_heads: 32,
             i_dim: 128,
             i_topk: 2048,
@@ -116,6 +148,7 @@ impl Default for Config {
             hc_eps: 1e-6,
             sinkhorn: 20,
             mtp: 1,
+            shares: 0,
             tp: 1,
             tp_rank: 0,
             eos: [154820, 154827, 154829],
@@ -123,6 +156,7 @@ impl Default for Config {
             exl3: false,
             dsa: false,
             mla: default_mla(),
+            shared: [false; MAX_LAYERS],
         }
     }
 }
@@ -143,6 +177,7 @@ fn default_mla() -> [bool; MAX_LAYERS] {
 pub enum ConfigError {
     BadConfig,
     NotGlm53Flash,
+    UnsupportedActivationDtype,
     BadLayerCount,
     BadExpertSplit,
     BadHeadSplit,
@@ -154,6 +189,9 @@ impl std::fmt::Display for ConfigError {
             ConfigError::BadConfig => write!(f, "config.json does not hold this field"),
             ConfigError::NotGlm53Flash => {
                 write!(f, "the checkpoint is not GLM-5.3-Flash's shape")
+            }
+            ConfigError::UnsupportedActivationDtype => {
+                write!(f, "the native engine serves bfloat16 activations only")
             }
             ConfigError::BadLayerCount => write!(f, "the layer count is out of range"),
             ConfigError::BadExpertSplit => write!(f, "the expert split does not divide the shape"),
@@ -208,6 +246,18 @@ impl Config {
         self.mla_heads * self.nope + self.i_heads * self.i_dim
     }
 
+    /// The layer whose indexer layer `i` reuses: `i` itself when it is full
+    /// (or the MTP layer), else the nearest earlier full layer
+    /// (config.zig:68 indexFrom).
+    #[must_use]
+    pub fn index_from(&self, i: u32) -> u32 {
+        let mut l = i;
+        while l > 0 && (l as usize) < MAX_LAYERS && self.shared[l as usize] {
+            l -= 1;
+        }
+        l
+    }
+
     /// A latent cache row's values: the kv_lora latent, then its roped key
     /// dims. Upstream: `latentRow` (glm/config.zig:102).
     pub fn latent_row(&self) -> usize {
@@ -256,9 +306,54 @@ impl Config {
     }
 }
 
+/// The activation dtype the native engine serves; `tensorfold_activation_dtype`
+/// is refused by name otherwise (`config.zig:168`).
+const SERVED_ACTIVATION: &str = "bfloat16";
+
+/// `tensorfold_activation_dtype` in text_config or at the top level: absent
+/// or bfloat16, else refused by name (`config.zig:177  pub fn activation`).
+///
+/// # Errors
+/// [`ConfigError::UnsupportedActivationDtype`] for any other value.
+pub fn activation(
+    root: &serde_json::Map<String, Value>,
+    t: &serde_json::Map<String, Value>,
+) -> Result<(), ConfigError> {
+    for v in [
+        t.get("tensorfold_activation_dtype"),
+        root.get("tensorfold_activation_dtype"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if v.as_str() != Some(SERVED_ACTIVATION) {
+            return Err(ConfigError::UnsupportedActivationDtype);
+        }
+    }
+    Ok(())
+}
+
+/// quantization_config at the top level, else text_config's: where and in
+/// what order cuda_exl3.zig's `block` reads it (`config.zig:188  pub fn quantBlock`).
+pub fn quant_block(root: &serde_json::Map<String, Value>) -> Option<serde_json::Map<String, Value>> {
+    if let Some(q) = root.get("quantization_config").and_then(Value::as_object) {
+        return Some(q.clone());
+    }
+    root.get("text_config")
+        .and_then(Value::as_object)
+        .and_then(|t| t.get("quantization_config"))
+        .and_then(Value::as_object)
+        .cloned()
+}
+
 /// The checkpoint's text_config, refused unless it is GLM-5.3-Flash's
-/// shape (the kernels are built for it). Upstream: `parse`
-/// (glm/config.zig:138).
+/// shape (the kernels are built for it); smaller synthetic counts pass
+/// (glm/config.zig:196  pub fn parse).
+///
+/// # Errors
+/// [`ConfigError::BadConfig`] for a malformed document,
+/// [`ConfigError::UnsupportedActivationDtype`] for another activation
+/// dtype, or [`ConfigError::NotGlm53Flash`] for another width or shape.
 pub fn parse(json: &str) -> Result<Config, ConfigError> {
     let parsed: Value = serde_json::from_str(json).map_err(|_| ConfigError::BadConfig)?;
     let root = parsed.as_object().ok_or(ConfigError::BadConfig)?;
@@ -266,9 +361,9 @@ pub fn parse(json: &str) -> Result<Config, ConfigError> {
         Some(t) => t,
         None => root,
     };
+    activation(root, t)?;
     let mut c = Config::default();
     let want = c.clone();
-    let mut la_error = false;
     let int = |t: &serde_json::Map<String, Value>, key: &str| -> Result<i64, ConfigError> {
         t.get(key)
             .and_then(|v| v.as_i64())
@@ -283,14 +378,31 @@ pub fn parse(json: &str) -> Result<Config, ConfigError> {
     c.layers = int(t, "num_hidden_layers")? as u32;
     c.run = c.layers;
     c.vocab = int(t, "vocab_size")? as u32;
+    if let Some(q) = quant_block(root) {
+        if q.get("quant_method").and_then(Value::as_str) == Some("exl3") {
+            c.head_unit = 128;
+            c.exl3 = true;
+            if q.get("codebook").and_then(Value::as_str) == Some("mul1") {
+                c.exl3_mul1 = true;
+            }
+        }
+    }
     c.eps = float(t, "rms_norm_eps")? as f32;
     c.dense_layers = int(t, "first_k_dense_replace")? as u32;
     c.dense_inter = int(t, "intermediate_size")? as u32;
     c.experts = int(t, "n_routed_experts")? as u32;
     c.own = [0, c.experts];
-    c.inter = [0, c.moe_inter];
     c.topk = int(t, "num_experts_per_tok")? as u32;
     c.moe_inter = int(t, "moe_intermediate_size")? as u32;
+    c.inter = [0, c.moe_inter];
+    let shared = match t.get("n_shared_experts") {
+        Some(v) => v.as_i64().ok_or(ConfigError::BadConfig)?,
+        None => 1,
+    };
+    c.shared_inter = c.moe_inter * u32::try_from(shared).map_err(|_| ConfigError::BadConfig)?;
+    if let Some(v) = t.get("norm_topk_prob") {
+        c.norm_topk = v.as_bool().unwrap_or(true);
+    }
     c.routed_scale = float(t, "routed_scaling_factor")? as f32;
     c.swiglu_limit = float(t, "swiglu_limit")? as f32;
     c.mla_heads = int(t, "num_attention_heads")? as u32;
@@ -321,12 +433,12 @@ pub fn parse(json: &str) -> Result<Config, ConfigError> {
         .ok_or(ConfigError::BadConfig)?;
     for v in layers {
         let i = v.as_i64().unwrap_or(-1);
-        if !(0..MAX_LAYERS as i64).contains(&i) {
+        if !(0..FLASH_LAYERS as i64).contains(&i) {
             return Err(ConfigError::BadConfig);
         }
         c.mla[i as usize] = true;
     }
-    if c.layers as usize + c.mtp as usize > MAX_LAYERS {
+    if c.layers as usize + c.mtp as usize > FLASH_LAYERS {
         return Err(ConfigError::BadConfig);
     }
     if c.mtp > 0 {
@@ -336,22 +448,24 @@ pub fn parse(json: &str) -> Result<Config, ConfigError> {
         if v.len() <= 3 {
             c.eos_n = v.len() as u32;
             for (i, e) in v.iter().enumerate() {
-                c.eos[i] = e.as_i64().unwrap_or(0) as u32;
+                c.eos[i] = e.as_i64().ok_or(ConfigError::BadConfig)? as u32;
             }
         }
     }
     let rope = t.get("qk_rope_head_dim");
+    if let Some(v) = rope {
+        match v.as_i64() {
+            Some(n) if n >= 0 => c.rope = n as u32,
+            _ => return Err(ConfigError::NotGlm53Flash),
+        }
+    }
     let plain = t.get("n_group").and_then(|v| v.as_i64()).unwrap_or(1) == 1
         && t.get("topk_group").and_then(|v| v.as_i64()).unwrap_or(1) == 1;
-    let _ = &mut la_error;
-    let same = c.hidden == want.hidden
-        && c.layers == want.layers
-        && c.vocab == want.vocab
-        && c.dense_layers == want.dense_layers
+    let widths = c.hidden == want.hidden
         && c.dense_inter == want.dense_inter
-        && c.experts == want.experts
         && c.topk == want.topk
         && c.moe_inter == want.moe_inter
+        && c.shared_inter == want.shared_inter
         && c.mla_heads == want.mla_heads
         && c.nope == want.nope
         && c.v_dim == want.v_dim
@@ -366,10 +480,20 @@ pub fn parse(json: &str) -> Result<Config, ConfigError> {
         && c.kda_heads == want.kda_heads
         && c.kda_dim == want.kda_dim
         && c.conv == want.conv
-        && c.mla == want.mla
         && plain
-        && (rope.is_none() || rope.and_then(|v| v.as_i64()) == Some(0));
-    if !same {
+        && c.rope == want.rope;
+    let eos_in = c.eos[..c.eos_n as usize]
+        .iter()
+        .all(|&id| id < c.vocab);
+    let counts = c.layers >= 1
+        && c.layers <= want.layers
+        && c.dense_layers <= c.layers
+        && c.experts >= c.topk
+        && c.experts <= want.experts
+        && c.vocab <= want.vocab
+        && c.vocab % 128 == 0
+        && eos_in;
+    if !widths || !counts {
         return Err(ConfigError::NotGlm53Flash);
     }
     Ok(c)

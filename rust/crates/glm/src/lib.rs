@@ -108,11 +108,27 @@ mod family_root {
     //! fake-transport tests); the single-Mac path is whole (ep.rs).
 
     use crate::config as _config;
+    use crate::config_dsa as _config_dsa;
+    use crate::dflash as _dflash;
+    use crate::dflash_load as _dflash_load;
+    use crate::dflash_select as _dflash_select;
+    use crate::draft_head_q4 as _draft_head_q4;
+    use crate::eh_check as _eh_check;
     use crate::generated as _generated;
+    use crate::image as _image;
+    use crate::kept as _kept;
     use crate::learned_pair as _learned_pair;
     use crate::load_plan as _load_plan;
     use crate::mirror as _mirror;
+    use crate::names as _names;
+    use crate::pool as _pool;
+    use crate::quant as _quant;
+    use crate::timing as _timing;
+    use crate::video as _video;
+    use crate::vision as _vision;
     use crate::weights_fix as _weights_fix;
+    #[cfg(target_os = "macos")]
+    use crate::page_cache as _page_cache;
     // the core pieces the engine imports by name are Metal-bound upstream
     // too (the macos gates the core crate gates)
     #[cfg(target_os = "macos")]
@@ -137,7 +153,25 @@ mod family_root {
             std::any::type_name::<_generated::KernelDef>(),
             std::any::type_name::<_learned_pair::State>(),
             std::any::type_name::<_weights_fix::Fix>(),
+            std::any::type_name::<_kept::Keep>(),
+            std::any::type_name::<_pool::PoolState>(),
+            std::any::type_name::<_timing::Timed>(),
+            std::any::type_name::<_config_dsa::ConfigDsaError>(),
+            std::any::type_name::<_dflash::Drafter>(),
+            std::any::type_name::<_dflash_load::Ent>(),
+            std::any::type_name::<_dflash_select::Keyed>(),
+            std::any::type_name::<_draft_head_q4::WeightState>(),
+            std::any::type_name::<_quant::Widths>(),
+            std::any::type_name::<_video::Pair>(),
+            std::any::type_name::<_image::Geometry>(),
         );
+        let _ = (
+            _eh_check::limit(1.0),
+            _names::original("lm_head.weight", 45),
+            _vision::value(0),
+        );
+        #[cfg(target_os = "macos")]
+        let _ = std::any::type_name::<_page_cache::Dropped>();
     }
 
     /// The Metal-bound modules (upstream's `_ = state; _ = ep; ...`;
@@ -152,3 +186,19 @@ mod family_root {
     }
 }
 pub mod pool_move;
+pub mod names;
+pub mod quant;
+pub mod vision;
+pub mod eh_check;
+pub mod draft_head_q4;
+pub mod video;
+pub mod image;
+pub mod kept;
+pub mod pool;
+pub mod timing;
+pub mod config_dsa;
+pub mod dflash;
+pub mod dflash_load;
+pub mod dflash_select;
+#[cfg(target_os = "macos")]
+pub mod page_cache;
