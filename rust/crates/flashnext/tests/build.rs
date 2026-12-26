@@ -418,6 +418,7 @@ fn the_build_walks_the_synthetic_checkpoint() {
         &pack_bytes,
         "not the identity",
         "pack.safetensors",
+        model.to_str().unwrap(),
     )
     .unwrap_err();
 

@@ -24,6 +24,8 @@ pub const VALUE_HEADS: usize = 48;
 pub const VOCAB: usize = 248_320;
 /// Upstream: `cuda_prompt_wt.zig:11  pub const wide`.
 pub const WIDE: usize = STREAMS * DIMS;
+/// Upstream: `cuda_prompt_wt.zig:39  pub const index_top`.
+pub const INDEX_TOP: usize = 512;
 /// Upstream: `cuda_prompt_wt.zig:38  pub const index_ratio`.
 pub const INDEX_RATIO: usize = 4;
 /// Upstream: `cuda_prompt_wt.zig:43  pub const dense_keys`.
@@ -32,6 +34,10 @@ pub const DENSE_KEYS: usize = (512 + 1) * INDEX_RATIO - 1;
 pub const WINDOW: usize = 262_144;
 /// Upstream: `cuda_prompt_wt.zig:49  pub const ple_tail_n`.
 pub const PLE_TAIL_N: usize = 9;
+/// Upstream: `cuda_prompt_wt.zig:51  pub const hc_sk`.
+pub const HC_SK: usize = 32;
+/// Upstream: `cuda_prompt_wt.zig:52  pub const out_sk`.
+pub const OUT_SK: usize = 8;
 /// Upstream: `cuda_gdn.zig:9-13  nk/nv/dk/dv/taps`.
 pub const GDN_NK: usize = KEY_HEADS;
 pub const GDN_NV: usize = VALUE_HEADS;

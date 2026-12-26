@@ -909,11 +909,26 @@ pub fn build(
     out_dir: &std::path::Path,
     draft_vocab: Option<&str>,
 ) -> Result<Report, Error> {
+    let root = tensorfold_core::digest_cache::environment_root().map_err(|_| Error::UnexpectedTensor)?;
+    build_with_cache(model_dir, out_dir, draft_vocab, root.as_deref())
+}
 
+/// Build the three packs into `out_dir`, recording source digests under
+/// `root` (upstream pack.zig:337 buildWithCache).
+pub fn build_with_cache(
+    model_dir: &std::path::Path,
+    out_dir: &std::path::Path,
+    draft_vocab: Option<&str>,
+    root: Option<&std::path::Path>,
+) -> Result<Report, Error> {
     let cfg = crate::config::Config::read(model_dir.to_str().ok_or(Error::UnexpectedTensor)?)
         .map_err(|_| Error::UnexpectedTensor)?;
-    let identity = crate::pack_io::source_identity(model_dir.to_str().ok_or(Error::UnexpectedTensor)?)
-        .map_err(|_| Error::UnexpectedTensor)?;
+    let identity = crate::pack_io::identity_with_content(
+        model_dir.to_str().ok_or(Error::UnexpectedTensor)?,
+        root,
+        true,
+    )
+    .map_err(|_| Error::UnexpectedTensor)?;
     // The parsed index is dropped before any output buffer is built
     // (upstream 17476af67). Only the derived source properties survive.
     let (text_root, spelling, ngram_layout, has_mtp, mtp_root) = {

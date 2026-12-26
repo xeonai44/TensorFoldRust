@@ -286,7 +286,10 @@ fn source_ready(dir: &str, model: &str, has_mtp: bool) -> Result<bool, Error> {
         match pack_io::check_known_content_path(&path, model) {
             Ok(()) => {}
             Err(PackError::PackHasNoSource) | Err(PackError::PackSourceMismatch) => return Ok(false),
-            Err(PackError::BadPack) | Err(PackError::Io) | Err(PackError::Json) => return Ok(false),
+            Err(PackError::BadPack)
+            | Err(PackError::Io)
+            | Err(PackError::Json)
+            | Err(PackError::DigestFileChanged) => return Ok(false),
         }
     }
     Ok(true)

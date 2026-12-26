@@ -77,6 +77,33 @@ fn the_pinned_metadata_cannot_be_silently_discarded() {
     }
 }
 
+/// The public index admits the configured text, MTP and PLE tensor names
+/// without claiming headers; bad indices refuse (upstream host_test.zig:37,
+/// adapted to the port's combined `IndexError` variants).
+#[test]
+fn the_index_admits_every_configured_text_mtp_and_ple_tensor_name() {
+    let c = Config::read_bytes(FIXTURE_CONFIG.as_bytes()).unwrap();
+    let inventory = index::admit(FIXTURE_INDEX.as_bytes(), &c).unwrap();
+    assert_eq!(3747, inventory.tensor_names);
+    assert_eq!(30, inventory.shards);
+    assert!(inventory.required_names > 3300 && !inventory.headers_verified);
+    let dotted = FIXTURE_INDEX.replace("ngram_embedding.shard_", "ngram_embedding.shards.");
+    assert_eq!(inventory, index::admit(dotted.as_bytes(), &c).unwrap());
+    for (old, replacement, expected_unsafe) in [
+        ("\"language_model.lm_head.weight\"", "\"missing.weight\"", false),
+        ("\"language_model.model.layers.0.linear_attn.in_proj_qkv.scales\"", "\"missing.scales\"", false),
+        ("model-00001-of-00030.safetensors", "../model-00001-of-00030.safetensors", true),
+        ("ngram_embedding.shard_0.", "ngram_embedding.shards.0.", false),
+    ] {
+        let altered = FIXTURE_INDEX.replace(old, replacement);
+        match index::admit(altered.as_bytes(), &c) {
+            Err(index::IndexError::UnsafeFlashShard) => assert!(expected_unsafe, "{old}"),
+            Err(_) => assert!(!expected_unsafe, "{old}"),
+            Ok(_) => panic!("{old} was admitted"),
+        }
+    }
+}
+
 /// The index's spelling follows its own shard names (upstream's spelling
 /// test).
 #[test]

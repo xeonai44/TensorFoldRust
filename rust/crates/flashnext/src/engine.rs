@@ -214,16 +214,7 @@ impl Engine {
         }
         // A pack from another checkpoint is refused, and every mapping
         // unmaps once the identity text exists.
-        let mut shard_headers: Vec<pack_io::ShardHeader> = Vec::new();
-        for name in &files {
-            shard_headers.push(
-                pack_io::ShardHeader::read(format!("{model_dir}/{name}"), name)
-                    .map_err(|_| Error::OpenFailed)?,
-            );
-        }
-        let index_bytes = std::fs::read(&index_path).map_err(Error::Io)?;
-        let identity = pack_io::identity_from_headers(Some(&index_bytes), &shard_headers)
-            .map_err(|_| Error::OpenFailed)?;
+        let identity = pack_io::source_identity(model_dir).map_err(|_| Error::OpenFailed)?;
         // the pack cache beside the checkpoint is built once and rebuilt
         // when its source no longer matches
         let pack_dir = format!("{model_dir}/zig-pack");
@@ -240,9 +231,7 @@ impl Engine {
         }
         let pack_path = format!("{pack_dir}/pack.safetensors");
         {
-            let header =
-                pack_io::ShardHeader::read(&pack_path, "pack").map_err(|_| Error::OpenFailed)?;
-            pack_io::check_source_mapped(&header.head, &identity, &pack_path)
+            pack_io::check_source_with_cache(&pack_path, model_dir, None)
                 .map_err(|_| Error::OpenFailed)?;
         }
         r.index_file(&pack_path)?;
