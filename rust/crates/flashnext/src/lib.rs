@@ -160,6 +160,21 @@ pub mod widths;
 #[cfg(target_os = "macos")]
 pub mod window_config;
 
+pub mod fsr_layout;
+pub mod replay_buffers;
+pub mod rows_load;
+pub mod sample;
+pub mod session_binding;
+pub mod think;
+pub mod think_check;
+pub mod tp;
+pub mod tp_host_wait;
+pub mod tree;
+pub mod vision_contract;
+pub mod xpu_engine;
+pub mod xpu_ple;
+pub mod xpu_weights;
+
 /// The host clock in mach ticks (upstream's `std.c.mach_absolute_time`;
 /// Apple CPUs tick at 24 MHz — 125/3 ns a tick). A zero stub off macOS.
 pub(crate) fn engine_mach_now() -> u64 {
