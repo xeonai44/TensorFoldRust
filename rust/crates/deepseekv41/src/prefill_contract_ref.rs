@@ -115,16 +115,16 @@ const POSITIONS: [i32; 7] = [0, 5, 126, 127, 128, 300, 1000];
 const LO_BACK: [i32; 8] = [200, 127, 100, 33, 32, 31, 1, 0];
 
 /// A small deterministic PRNG (SplitMix64) for the fixture fills.
-struct Rng64 {
+pub(crate) struct Rng64 {
     state: u64,
 }
 
 impl Rng64 {
-    fn new(seed: u64) -> Rng64 {
+    pub(crate) fn new(seed: u64) -> Rng64 {
         Rng64 { state: seed }
     }
 
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -132,27 +132,27 @@ impl Rng64 {
         z ^ (z >> 31)
     }
 
-    fn less_than_usize(&mut self, n: usize) -> usize {
+    pub(crate) fn less_than_usize(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 
-    fn less_than_u8(&mut self, n: u8) -> u8 {
+    pub(crate) fn less_than_u8(&mut self, n: u8) -> u8 {
         (self.next() % u64::from(n)) as u8
     }
 
-    fn less_than_u32(&mut self, n: u32) -> u32 {
+    pub(crate) fn less_than_u32(&mut self, n: u32) -> u32 {
         (self.next() % u64::from(n)) as u32
     }
 
-    fn int_u8(&mut self) -> u8 {
+    pub(crate) fn int_u8(&mut self) -> u8 {
         self.next() as u8
     }
 
-    fn float_f32(&mut self) -> f32 {
+    pub(crate) fn float_f32(&mut self) -> f32 {
         ((self.next() >> 40) as f32) / (1u64 << 24) as f32
     }
 
-    fn boolean(&mut self) -> bool {
+    pub(crate) fn boolean(&mut self) -> bool {
         self.next() & 1 == 0
     }
 }
@@ -250,7 +250,7 @@ impl Fix {
     }
 
     /// Upstream: `prefill_contract_ref.zig:120  pub fn randomRow`.
-    fn random_row(values: &mut [u8], scales: &mut [u8], rng: &mut Rng64) {
+    pub(crate) fn random_row(values: &mut [u8], scales: &mut [u8], rng: &mut Rng64) {
         for s in &mut scales[..7] {
             // 2^-8 to 2^-6: values to 1.75, 3.5 or 7
             *s = 119 + rng.less_than_u8(3);

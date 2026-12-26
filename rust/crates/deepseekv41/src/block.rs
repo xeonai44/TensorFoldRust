@@ -69,6 +69,38 @@ impl Widths {
     }
 }
 
+/// The decode/prefill block options the host-testable pieces read. Partial
+/// port of `block.zig:38  pub const Options`: the emitter-only fields wait
+/// for `block.emit`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Options {
+    pub image_keep: bool,
+    pub image_rows: i64,
+    pub world: u32,
+    pub rank: u32,
+    pub limit: i64,
+    pub l2pf_budget: u64,
+    pub l2pf_chunk: i64,
+    pub l2pf_pace_gbps: f64,
+    pub l2pf_pace_ctas: i64,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options {
+            image_keep: false,
+            image_rows: 0,
+            world: 2,
+            rank: 0,
+            limit: 4096,
+            l2pf_budget: 12 << 20,
+            l2pf_chunk: 32768,
+            l2pf_pace_gbps: 150.0,
+            l2pf_pace_ctas: 2,
+        }
+    }
+}
+
 /// The paged pool as a window's calls see it: comp rows, index keys, page table
 /// and split table (TF_DSV41_KV_SPLIT) (`block.zig:124  pub const Pool`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
