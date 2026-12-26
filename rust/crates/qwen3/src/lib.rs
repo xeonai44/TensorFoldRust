@@ -5,6 +5,29 @@
 
 pub mod checks;
 pub mod config;
+pub mod engine;
 pub mod head;
+pub mod model;
 pub mod names;
 pub mod score;
+
+/// The family root (upstream `qwen3.zig`, 35 lines): module aggregation and
+/// its tests. `lane`, `forward`, `prompt`, `native` and `engine`'s device
+/// `Engine` / `model`'s HIP `Model` are device follow-ups; the host gates
+/// (`engine::check_batch`, `model::interleave`) are ported.
+#[cfg(test)]
+mod family_root {
+    /// Mirrors `qwen3.zig:24`.
+    #[test]
+    fn the_family_root_aggregates() {
+        let _ = (
+            std::any::type_name::<crate::config::Spec>(),
+            std::any::type_name::<crate::names::Error>(),
+            std::any::type_name::<crate::head::Rerank>(),
+            std::any::type_name::<crate::score::Heads>(),
+            std::any::type_name::<crate::checks::InputPin>(),
+            std::any::type_name::<crate::engine::Error>(),
+            std::any::type_name::<crate::model::Layout>(),
+        );
+    }
+}

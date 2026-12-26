@@ -53,6 +53,7 @@ pub mod qwen27_served;
 #[cfg(target_os = "macos")]
 pub mod qwen27_witness;
 pub mod checkpoint;
+pub mod disk;
 pub mod config;
 pub mod projection;
 pub mod prompt_glue;
@@ -110,7 +111,7 @@ mod family_root {
     //! loop (its host bits ride loop_affine/config), gguf, state's GPU
     //! launches, gpu_draw, async_step, mtp's launches, sn_mtp, image_rows,
     //! moe_gpu, tap_ring, stage_planes, myelin_open. Still missing host
-    //! modules from upstream: gguf/gguf_config, disk (needs kernel_sources),
+    //! modules from upstream: gguf/gguf_config, disk's sourceHash (needs kernel_sources; its texts rule is ported),
     //! image_rows (needs qwen_vl rope), sn_mtp, kv_pages/kv_slots, loop's
     //! remainder, partial_tap, quant_qk; geometry's safetensors-header test
     //! half and loop_affine's SenseNova admit test need the SenseNova config
@@ -132,6 +133,7 @@ mod family_root {
             std::any::type_name::<crate::prompt_memory::Warning>(),
             std::any::type_name::<crate::gpu_draw::SampleRule>(),
             std::any::type_name::<crate::geometry::Shape>(),
+            std::any::type_name::<crate::disk::Decl<'_>>(),
         );
     }
 
