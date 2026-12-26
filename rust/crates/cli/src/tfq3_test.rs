@@ -40,6 +40,7 @@ struct Capture {
     converter: Option<String>,
     argv: Vec<String>,
     spawns: usize,
+    spawn_env: Option<HashMap<String, String>>,
 }
 
 impl Capture {
@@ -95,8 +96,9 @@ impl Host for Capture {
         self.converter.clone()
     }
 
-    fn spawn(&mut self, argv: &[String]) -> i32 {
+    fn spawn(&mut self, env: Option<&EnvMap>, argv: &[String]) -> i32 {
         self.argv = argv.to_vec();
+        self.spawn_env = env.cloned();
         self.spawns += 1;
         0
     }
@@ -594,4 +596,192 @@ fn tfq3_reads_the_official_qwen4_moe_model_type_as_flash_next() {
     let model_type = detect_model_type(&dir);
     assert_eq!(model_type, "qwen4_exp");
     assert_eq!(Family::from_model_type(&model_type), Some(Family::Flashnext));
+}
+
+/// Port-added: the host's spawn hook receives the explicit environment map
+/// so the real host can clear the child environment to it.
+#[test]
+fn tfq3_spawn_receives_the_explicit_environment_map() {
+    let tmp = TempDir::new("spawn-env");
+    let cache_root = tmp.0.join("hub").to_string_lossy().into_owned();
+    let env: HashMap<String, String> = [
+        ("PATH".to_string(), "/fake/bin".to_string()),
+        ("HF_TOKEN".to_string(), "fixture-token".to_string()),
+    ]
+    .into_iter()
+    .collect();
+    let mut cap = Capture::with_converter(Some("/fake/bin/tfq3"));
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = run_capture(&mut out, &mut err, &env, &cache_root, &mut cap, &["doctor"]);
+    assert_eq!(code, 0);
+    assert_eq!(cap.spawn_env.as_ref(), Some(&env));
+}
+
+/// Port-added: the real converter command clears the child environment to the
+/// map and the exit-code mapping matches upstream's `defaultSpawn`.
+#[test]
+#[cfg(unix)]
+fn tfq3_real_spawn_command_clears_env_and_maps_exit_codes() {
+    let map: EnvMap = [("ONLY_THIS".to_string(), "yes".to_string())]
+        .into_iter()
+        .collect();
+    let mut cmd = command_for_spawn(
+        &[
+            "/bin/sh".into(),
+            "-c".into(),
+            "printf '%s:%s' \"$ONLY_THIS\" \"${HOME-unset}\"".into(),
+        ],
+        Some(&map),
+    )
+    .unwrap();
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "yes:unset",
+        "child env should be exactly the map"
+    );
+    assert_eq!(status_code(Some(7), None), 7);
+    assert_eq!(status_code(Some(300), None), 255);
+    assert_eq!(status_code(None, Some(9)), 137);
+    assert_eq!(status_code(None, Some(200)), 255);
+    assert_eq!(status_code(None, None), 1);
+    assert!(command_for_spawn(&[], Some(&map)).is_none());
+}
+
+/// Port-added: the real host's converter lookup reads the passed
+/// environment map (`HOME`, `PATH`) rather than the process environment.
+#[test]
+fn tfq3_real_host_find_converter_reads_passed_environment() {
+    let tmp = TempDir::new("find-conv");
+    let home = tmp.0.join("home");
+    let bin = tmp.0.join("bin");
+    std::fs::create_dir_all(home.join(".local/bin")).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(home.join(".local/bin/tfq3"), b"#!/bin/sh\n").unwrap();
+    let on_path = bin.join("tfq3-custom");
+    std::fs::write(&on_path, b"#!/bin/sh\n").unwrap();
+    let env: EnvMap = [
+        ("HOME".to_string(), home.to_string_lossy().into_owned()),
+        ("PATH".to_string(), bin.to_string_lossy().into_owned()),
+    ]
+    .into_iter()
+    .collect();
+    let mut host = RealHost;
+    assert_eq!(host.find_converter(Some(&env), Some("~/missing/tfq3")), None);
+    assert_eq!(
+        host.find_converter(Some(&env), Some("tfq3-custom")),
+        Some(on_path.to_string_lossy().into_owned())
+    );
+    assert!(host
+        .find_converter(Some(&env), Some("~/.local/bin/tfq3"))
+        .is_some());
+}
+
+/// Port-added: `RealHost::pull` consumes the passed environment and cache
+/// override rather than the process environment.
+#[test]
+fn tfq3_real_host_pull_uses_passed_cache_override_and_environment() {
+    use sha1::Digest as _;
+    let tmp = TempDir::new("real-pull");
+    let cache_root = tmp.0.join("explicit-cache");
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    let config = br#"{"model_type":"qwen3_5"}"#;
+    let weight: Vec<u8> = b"hello weights".to_vec();
+    let weight_expected = weight.clone();
+    let mut git = sha1::Sha1::new();
+    git.update(format!("blob {}\0", config.len()).as_bytes());
+    git.update(config);
+    let config_sha1 = format!("{:x}", git.finalize());
+    let weight_sha = format!("{:x}", sha2::Sha256::digest(&weight));
+    let tree = format!(
+        "[{{\"type\":\"file\",\"path\":\"config.json\",\"size\":{},\"oid\":\"{config_sha1}\"}},{{\"type\":\"file\",\"path\":\"w.bin\",\"size\":{},\"lfs\":{{\"oid\":\"{weight_sha}\",\"size\":{}}}}}]",
+        config.len(),
+        weight.len(),
+        weight.len()
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        let mut served = 0usize;
+        let mut idle_ms = 0u32;
+        loop {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    idle_ms = 0;
+                    served += 1;
+                    let _ = stream.set_nonblocking(false);
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).is_err() {
+                        continue;
+                    }
+                    loop {
+                        let mut h = String::new();
+                        if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
+                            break;
+                        }
+                    }
+                    let target = line.split_whitespace().nth(1).unwrap_or("");
+                    let (status, body): (&str, Vec<u8>) = if target
+                        .starts_with("/api/models/Org/Tiny/revision/main")
+                    {
+                        ("200 OK", format!("{{\"sha\":\"{sha}\"}}").into_bytes())
+                    } else if target.contains("/api/models/Org/Tiny/tree/") {
+                        ("200 OK", tree.clone().into_bytes())
+                    } else if target.ends_with("/config.json") {
+                        ("200 OK", config.to_vec())
+                    } else if target.ends_with("/w.bin") {
+                        ("200 OK", weight.clone())
+                    } else {
+                        ("404 Not Found", Vec::new())
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(&body);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    idle_ms += 10;
+                    if served >= 4 && idle_ms > 300 {
+                        break;
+                    }
+                    if idle_ms > 10_000 {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let env: EnvMap = [(
+        "HF_ENDPOINT".to_string(),
+        format!("http://127.0.0.1:{port}"),
+    )]
+    .into_iter()
+    .collect();
+    let mut host = RealHost;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = host.pull(
+        Some(&env),
+        Some(cache_root.to_str().unwrap()),
+        &mut out,
+        &mut err,
+        "Org/Tiny",
+    );
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&out));
+    let snap = cache_root
+        .join("models--Org--Tiny")
+        .join("snapshots")
+        .join(sha);
+    assert_eq!(std::fs::read(snap.join("config.json")).unwrap(), config);
+    assert_eq!(std::fs::read(snap.join("w.bin")).unwrap(), weight_expected);
+    let _ = server.join();
 }

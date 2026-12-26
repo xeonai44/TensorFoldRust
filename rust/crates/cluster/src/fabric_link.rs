@@ -43,15 +43,15 @@ impl Layout {
         // the generic types)
         l.words = (2 * ranks as usize
             * (8 + step_bytes.div_ceil(64) * 64))
-            .div_ceil(tensorfold_fabric::rdma::PAGE)
-            * tensorfold_fabric::rdma::PAGE;
-        l.pipes = l.words + (ranks as usize * 8).next_multiple_of(tensorfold_fabric::rdma::PAGE);
+            .div_ceil(tensorfold_fabric::rdma::LAYOUT_ALIGN)
+            * tensorfold_fabric::rdma::LAYOUT_ALIGN;
+        l.pipes = l.words + (ranks as usize * 8).next_multiple_of(tensorfold_fabric::rdma::LAYOUT_ALIGN);
         l.total = l.pipes
             + ranks as usize
                 * ranks as usize
                 * ((64 + 2 * message_bytes.div_ceil(64) * 64)
-                    .div_ceil(tensorfold_fabric::rdma::PAGE)
-                    * tensorfold_fabric::rdma::PAGE);
+                    .div_ceil(tensorfold_fabric::rdma::LAYOUT_ALIGN)
+                    * tensorfold_fabric::rdma::LAYOUT_ALIGN);
         l
     }
 
@@ -60,8 +60,8 @@ impl Layout {
     /// pipe).
     fn pipe(&self, src: usize, dst: usize) -> usize {
         let pipe_bytes = (64 + 2 * self.message_bytes.div_ceil(64) * 64)
-            .div_ceil(tensorfold_fabric::rdma::PAGE)
-            * tensorfold_fabric::rdma::PAGE;
+            .div_ceil(tensorfold_fabric::rdma::LAYOUT_ALIGN)
+            * tensorfold_fabric::rdma::LAYOUT_ALIGN;
         self.pipes + (src * self.ranks as usize + dst) * pipe_bytes
     }
 }

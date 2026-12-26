@@ -8,6 +8,8 @@
 use crate::node;
 use crate::plan;
 use serde_json::Value;
+use tensorfold_fabric::rdma::LinkKind;
+use tensorfold_fabric::{mcdma, verbs};
 
 pub const SCHEMA: &str = "tensorfold-cluster/1";
 
@@ -27,6 +29,66 @@ pub struct Port {
     pub gbps: u32,
 }
 
+/// One end of an MCDMA link: its node, RDMA device, meeting interface and
+/// peer address, exchange port, GID index (upstream config.zig:34 End).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct End {
+    pub node: String,
+    /// One device, or Thunderbolt members joined with "+".
+    pub device: String,
+    /// The interface, a slash, then the other end's address on the same
+    /// segment ("en7/192.0.2.10").
+    pub via: String,
+    /// This end's exchange port; the other end's `peer_port`.
+    pub port: u16,
+    /// None: MCDMA's default (1, or -1 to scan for a bond of more than two
+    /// devices); a ConnectX end always gives it.
+    pub gid: Option<i32>,
+}
+
+impl End {
+    /// The GID index MCDMA opens this end with (upstream config.zig:50
+    /// gidIndex).
+    pub fn gid_index(&self) -> i32 {
+        self.gid.unwrap_or_else(|| {
+            if self.device.matches('+').count() + 1 > 2 {
+                -1
+            } else {
+                1
+            }
+        })
+    }
+}
+
+/// An MCDMA link, declared once: both ends read one name, kind and path MTU;
+/// each end's peer port is the other's port (upstream config.zig:56 Link).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Link {
+    pub name: String,
+    /// None takes whichever kind connects; Tb5 or Cx5 refuses the other.
+    pub kind: Option<LinkKind>,
+    /// The RC path MTU, the same on both ends and at most each port's
+    /// active MTU.
+    pub mtu: i32,
+    pub ends: [End; 2],
+}
+
+impl Link {
+    /// Which end is `name`'s, if either (upstream config.zig:68 endOf).
+    pub fn end_of(&self, name: &str) -> Option<usize> {
+        self.ends.iter().position(|e| e.node == name)
+    }
+
+    /// Whether the link joins nodes `a` and `b`, in either order
+    /// (upstream config.zig:73 joins).
+    pub fn joins(&self, a: &str, b: &str) -> bool {
+        let Some(i) = self.end_of(a) else {
+            return false;
+        };
+        self.ends[1 - i].node == b
+    }
+}
+
 /// One node's declaration (upstream config.zig:16 Node — the port's
 /// owned Strings).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,6 +106,11 @@ pub struct Node {
     /// None means discover the ports from the hardware.
     pub ports: Option<Vec<Port>>,
     pub root: Option<String>,
+    /// libmcdma-fabric on this node: an absolute path (MCDMA's library is
+    /// loaded from no other place).
+    pub library: Option<String>,
+    /// This node's tensorfold by absolute path; None: `tensorfold` from PATH.
+    pub bin: Option<String>,
 }
 
 /// The drafter's declaration (upstream config.zig:31 Drafter).
@@ -124,12 +191,21 @@ pub struct Config {
     pub name: String,
     pub ssh: Ssh,
     pub nodes: Vec<Node>,
+    /// The MCDMA links of the data plane, each declared once; none for fake
+    /// hosts and planning.
+    pub links: Vec<Link>,
     pub models: Vec<Model>,
 }
 
 impl Config {
     pub fn find(&self, name: &str) -> Option<usize> {
         self.nodes.iter().position(|n| n.name == name)
+    }
+
+    /// The link between nodes `a` and `b`, if one is declared (upstream
+    /// config.zig:131 linkBetween).
+    pub fn link_between(&self, a: &str, b: &str) -> Option<&Link> {
+        self.links.iter().find(|l| l.joins(a, b))
     }
 
     pub fn model(&self, id: &str) -> Option<&Model> {
@@ -200,6 +276,7 @@ pub fn parse(text: &str, probs: &mut Problems) -> Result<Config, ConfigError> {
         };
     }
     c.nodes = parse_nodes(o.get("nodes"), probs);
+    c.links = parse_links(o.get("links"), probs);
     c.models = parse_models(o.get("models"), probs);
     let every: Vec<String> = c.nodes.iter().map(|n| n.name.clone()).collect();
     for m in &mut c.models {
@@ -264,6 +341,12 @@ fn parse_nodes(v: Option<&Value>, probs: &mut Problems) -> Vec<Node> {
             root: str_field(x.get("model_root")).map(|s| s.to_string()),
             ..Node::default()
         };
+        if let Some(l) = x.get("library") {
+            n.library = Some(str_field(Some(l)).unwrap_or("").to_string());
+        }
+        if let Some(b) = x.get("bin") {
+            n.bin = Some(str_field(Some(b)).unwrap_or("").to_string());
+        }
         if let Some(g) = num_field(x.get("memory_gb")) {
             n.memory = Some((g * node::GIB as f64) as u64);
         }
@@ -293,6 +376,96 @@ fn parse_nodes(v: Option<&Value>, probs: &mut Problems) -> Vec<Node> {
             }
         }
         out.push(n);
+    }
+    out
+}
+
+fn parse_links(v: Option<&Value>, probs: &mut Problems) -> Vec<Link> {
+    let Some(arr) = v else {
+        return Vec::new();
+    };
+    let Some(arr) = arr.as_array() else {
+        probs.add("links: must be an array, one entry per MCDMA link".to_string());
+        return Vec::new();
+    };
+    let mut out: Vec<Link> = Vec::new();
+    for (i, item) in arr.iter().enumerate() {
+        let Some(x) = item.as_object() else {
+            probs.add(format!("links[{i}]: must be an object"));
+            continue;
+        };
+        let name = str_field(x.get("name")).unwrap_or("").to_string();
+        let mut l = Link {
+            name: name.clone(),
+            kind: None,
+            mtu: 4096,
+            ends: [End::default(), End::default()],
+        };
+        if let Some(k) = x.get("kind") {
+            let kind = str_field(Some(k)).and_then(|s| match s {
+                "tb5" => Some(LinkKind::Tb5),
+                "cx5" => Some(LinkKind::Cx5),
+                _ => None,
+            });
+            if matches!(kind, Some(LinkKind::Tb5) | Some(LinkKind::Cx5)) {
+                l.kind = kind;
+            } else {
+                probs.add(format!("links[{i}] ({name}).kind: \"tb5\" or \"cx5\""));
+            }
+        }
+        if let Some(m) = x.get("mtu") {
+            l.mtu = m
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or_default();
+        }
+        let ends = x.get("ends");
+        let good = ends
+            .and_then(|e| e.as_array())
+            .filter(|a| a.len() == 2 && a[0].is_object() && a[1].is_object());
+        let Some(ends) = good else {
+            probs.add(format!(
+                "links[{i}] ({name}).ends: two objects, one per node the link joins"
+            ));
+            continue;
+        };
+        let mut whole = true;
+        for (k, ev) in ends.iter().enumerate() {
+            let y = ev.as_object().expect("the ends object");
+            let mut e = End {
+                node: str_field(y.get("node")).unwrap_or("").to_string(),
+                device: str_field(y.get("device")).unwrap_or("").to_string(),
+                via: str_field(y.get("via")).unwrap_or("").to_string(),
+                port: 0,
+                gid: None,
+            };
+            if let Some(p) = y.get("port") {
+                match p.as_i64() {
+                    Some(v) if (1..=65535).contains(&v) => e.port = v as u16,
+                    _ => {
+                        probs.add(format!(
+                            "links[{i}] ({name}).ends[{k}].port: an exchange port from 1 to 65535"
+                        ));
+                        whole = false;
+                    }
+                }
+            }
+            if let Some(g) = y.get("gid") {
+                match g.as_i64() {
+                    Some(v) if (-1..=255).contains(&v) => e.gid = Some(v as i32),
+                    _ => {
+                        probs.add(format!(
+                            "links[{i}] ({name}).ends[{k}].gid: a GID index from 0 to 255, or -1 to scan (Thunderbolt only)"
+                        ));
+                        whole = false;
+                    }
+                }
+            }
+            l.ends[k] = e;
+        }
+        if whole {
+            out.push(l);
+        }
     }
     out
 }
@@ -520,10 +693,158 @@ pub fn validate(c: &Config, probs: &mut Problems) {
                 }
             }
         }
+        if let Some(lib) = &n.library {
+            if !std::path::Path::new(lib).is_absolute() || lib.contains('\0') {
+                probs.add(format!(
+                    "nodes[{i}] ({}).library: libmcdma-fabric's absolute path (MCDMA's library is loaded from no other place)",
+                    n.name
+                ));
+            }
+        }
+        if let Some(bin) = &n.bin {
+            if !bin_ok(bin) {
+                probs.add(format!(
+                    "nodes[{i}] ({}).bin: the absolute path of that node's tensorfold, in [A-Za-z0-9_./+-] (it goes into the launch's remote command)",
+                    n.name
+                ));
+            }
+        }
+    }
+    for (i, l) in c.links.iter().enumerate() {
+        check_link(c, l, i, probs);
     }
     for m in &c.models {
         check_model(c, m, probs);
     }
+}
+
+/// A link as MCDMA's endpoint checks it (upstream config.zig:394 checkLink).
+fn check_link(c: &Config, l: &Link, i: usize, probs: &mut Problems) {
+    let name = &l.name;
+    if !valid_name(name) {
+        probs.add(format!(
+            "links[{i}].name: 1-20 characters of [A-Za-z0-9_-] (both ends give MCDMA this name)"
+        ));
+    }
+    for old in &c.links[..i] {
+        if old.name == *name {
+            probs.add(format!("links[{i}].name: \"{name}\" is used twice"));
+        }
+    }
+    if !mcdma::PATH_MTUS.contains(&l.mtu) {
+        probs.add(format!(
+            "links[{i}] ({name}).mtu: 1024, 2048 or 4096, the same on both ends and at most each port's active MTU (MCDMA runs any other value at 1024)"
+        ));
+    }
+    if l.ends[0].node == l.ends[1].node {
+        probs.add(format!(
+            "links[{i}] ({name}).ends: a link joins two different nodes"
+        ));
+    }
+    // mcdma.Endpoint takes one link per peer and one link per device
+    let (a, b) = (&l.ends[0].node, &l.ends[1].node);
+    if let Some(old) = c.links[..i].iter().find(|old| old.joins(a, b)) {
+        probs.add(format!(
+            "links[{i}] ({name}): {a} and {b} are already joined by link \"{}\"; MCDMA takes one link per pair of nodes",
+            old.name
+        ));
+    }
+    for (k, e) in l.ends.iter().enumerate() {
+        let Some(at) = c.find(&e.node) else {
+            probs.add(format!(
+                "links[{i}] ({name}).ends[{k}].node: no node is named \"{}\"",
+                e.node
+            ));
+            continue;
+        };
+        let backend = c.nodes[at].backend;
+        let members = match verbs::device_parts(&e.device) {
+            Ok(parts) => parts.len(),
+            Err(_) => {
+                probs.add(format!(
+                    "links[{i}] ({name}).ends[{k}].device: an RDMA device, or up to 8 distinct Thunderbolt devices joined with \"+\""
+                ));
+                1
+            }
+        };
+        if !via_ok(&e.via, members) {
+            probs.add(format!(
+                "links[{i}] ({name}).ends[{k}].via: the interface, a slash and the other end's address (\"en7/192.0.2.10\"), one per device or one for all"
+            ));
+        }
+        if e.port == 0 {
+            probs.add(format!(
+                "links[{i}] ({name}).ends[{k}].port: required, the exchange port this end listens on"
+            ));
+        } else if e.port as usize + members > 65536 {
+            probs.add(format!(
+                "links[{i}] ({name}).ends[{k}].port: {members} devices take ports {} and up, past 65535",
+                e.port
+            ));
+        }
+        if l.kind == Some(LinkKind::Cx5) {
+            if members > 1 {
+                probs.add(format!(
+                    "links[{i}] ({name}).ends[{k}].device: a ConnectX link takes one device, no bond"
+                ));
+            }
+            if e.gid.is_none_or(|g| g < 0) {
+                probs.add(format!(
+                    "links[{i}] ({name}).ends[{k}].gid: a ConnectX link needs its RoCE v2 GID index (-1 scans Thunderbolt only)"
+                ));
+            } else if backend == node::Backend::Metal && e.gid != Some(0) {
+                probs.add(format!(
+                    "links[{i}] ({name}).ends[{k}].gid: {} on a Mac; the MCDMA kext has GID index 0 only",
+                    e.gid.unwrap_or_default()
+                ));
+            }
+        }
+        if l.kind == Some(LinkKind::Tb5) && backend == node::Backend::Cuda {
+            probs.add(format!(
+                "links[{i}] ({name}): {} is a CUDA host; Thunderbolt links join Macs, a CUDA host takes a ConnectX link (\"kind\": \"cx5\")",
+                e.node
+            ));
+        }
+        for old in &c.links[..i] {
+            if let Some(j) = old.end_of(&e.node) {
+                if old.ends[j].device == e.device {
+                    probs.add(format!(
+                        "links[{i}] ({name}).ends[{k}].device: {}'s {} already carries link \"{}\"; one link per device",
+                        e.node, e.device, old.name
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// An absolute path the launch can put in its remote shell command as it is:
+/// no spaces, quotes or other shell syntax (upstream config.zig:462 binOk).
+fn bin_ok(path: &str) -> bool {
+    if path.len() < 2 || !path.starts_with('/') {
+        return false;
+    }
+    path.bytes()
+        .all(|ch| ch.is_ascii_alphanumeric() || b"_./+-".contains(&ch))
+}
+
+/// MCDMA's via: one interface/address for every member, or one per member,
+/// none empty or with spaces (upstream config.zig:469 viaOk).
+fn via_ok(via: &str, members: usize) -> bool {
+    if via.is_empty() {
+        return false;
+    }
+    let mut count = 0usize;
+    for part in via.split('+') {
+        if part.is_empty() {
+            return false;
+        }
+        if part.bytes().any(|ch| ch <= b' ' || ch == 127) {
+            return false;
+        }
+        count += 1;
+    }
+    count == 1 || count == members
 }
 
 fn check_model(c: &Config, m: &Model, probs: &mut Problems) {

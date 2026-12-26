@@ -83,10 +83,34 @@ pub async fn completions(
         }
     }
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    if let Err(refused) = crate::token_stream::requested(&body, stream, false) {
+        let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
+        return (
+            code,
+            Json(crate::errors::wrap_error(crate::errors::error_body(
+                &refused, "prompt",
+            ))),
+        )
+            .into_response();
+    }
     let separate_usage = body
         .get("stream_options")
         .and_then(Value::as_object)
         .is_some_and(|o| o.get("include_usage").is_some_and(crate::pyrepr::truthy));
+    let id = crate::ids::make("cmpl-", 32);
+    // The request's trace: reply-log line, journal start and quarantine.
+    let key_label = state.auth.match_headers(&headers).unwrap_or_default();
+    let (mut trace, quarantined) =
+        crate::request_trace::begin_request(&state.config, &id, &body, false, &key_label);
+    if quarantined {
+        let (status, body) = trace.refuse(&id);
+        trace.finish();
+        return (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST),
+            Json(body),
+        )
+            .into_response();
+    }
     // The completion's plan: the prompt as the model reads it, the same
     // shared tail the chat plan runs
     let prepared = match tokio::task::block_in_place(|| crate::chat::prepare_completion(&state, &body))
@@ -94,16 +118,15 @@ pub async fn completions(
         Ok(p) => p,
         Err(refused) => {
             let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
-            return (
-                code,
-                Json(crate::errors::wrap_error(crate::errors::error_body(
-                    &refused, "prompt",
-                ))),
-            )
+            let body = crate::errors::wrap_error(crate::errors::error_body(
+                &refused, "prompt",
+            ));
+            trace.reply(code.as_u16(), &body);
+            trace.finish();
+            return (code, Json(body))
                 .into_response();
         }
     };
-    let id = crate::ids::make("cmpl-", 32);
     let owner = state.auth.key_digest(&headers);
     let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
     let cancel_entry = cancellation.entry();
@@ -126,16 +149,23 @@ pub async fn completions(
         }) {
             Ok(start) => start,
             Err(refused) if refused.kind == crate::errors::Kind::ContextLength => {
+                trace.open();
+                let error = crate::errors::wrap_error(crate::errors::error_body(
+                    &refused, "prompt",
+                ));
+                trace.event(Some(&error));
+                trace.event(None);
+                trace.finish();
                 return context_refused_stream(refused);
             }
             Err(refused) => {
                 let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
-                return (
-                    code,
-                    Json(crate::errors::wrap_error(crate::errors::error_body(
-                        &refused, "prompt",
-                    ))),
-                )
+                let body = crate::errors::wrap_error(crate::errors::error_body(
+                    &refused, "prompt",
+                ));
+                trace.reply(code.as_u16(), &body);
+                trace.finish();
+                return (code, Json(body))
                     .into_response();
             }
         };
@@ -165,18 +195,26 @@ pub async fn completions(
         let (sse_tx, sse_rx) =
             tokio::sync::mpsc::channel::<Result<SseEvent, std::convert::Infallible>>(16);
         std::thread::spawn(move || {
+            trace.open();
+            let request_id = format!("req-{}", crate::confidential_output::next_serial());
             while let Some(out) = chunk_rx.blocking_recv() {
                 let done = matches!(out, crate::chat::ChunkOut::Done);
                 let event = match out {
                     crate::chat::ChunkOut::Chunk(body) => {
-                        SseEvent::default().data(crate::json_write::dumps(&body))
+                        let shown = crate::confidential_output::event(body, &request_id);
+                        trace.event(Some(&shown));
+                        SseEvent::default().data(crate::json_write::dumps(&shown))
                     }
-                    crate::chat::ChunkOut::Done => SseEvent::default().data("[DONE]"),
+                    crate::chat::ChunkOut::Done => {
+                        trace.event(None);
+                        SseEvent::default().data("[DONE]")
+                    }
                 };
                 if sse_tx.blocking_send(Ok(event)).is_err() || done {
                     break;
                 }
             }
+            trace.finish();
         });
         return Sse::new(tokio_stream::wrappers::ReceiverStream::new(sse_rx))
             .keep_alive(KeepAlive::default())
@@ -189,12 +227,12 @@ pub async fn completions(
     });
     if let Some(refused) = &reply.failed {
         let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
-        return (
-            code,
-            Json(crate::errors::wrap_error(crate::errors::error_body(
-                refused, "prompt",
-            ))),
-        )
+        let body = crate::errors::wrap_error(crate::errors::error_body(
+            refused, "prompt",
+        ));
+        trace.reply(code.as_u16(), &body);
+        trace.finish();
+        return (code, Json(body))
             .into_response();
     }
     // wholeBody's else branch (openai.zig:389-392): the choice carries the
@@ -224,6 +262,8 @@ pub async fn completions(
         &reply.runtime,
         &reply.speculative,
     );
+    trace.reply(StatusCode::OK.as_u16(), &whole);
+    trace.finish();
     (StatusCode::OK, Json(whole)).into_response()
 }
 

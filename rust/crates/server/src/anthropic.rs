@@ -175,8 +175,10 @@ fn stream_messages(
     let (sse_tx, sse_rx) =
         tokio::sync::mpsc::channel::<Result<SseEvent, std::convert::Infallible>>(16);
     std::thread::spawn(move || {
+        let request_id = format!("req-{}", crate::confidential_output::next_serial());
         while let Some(te) = event_rx.blocking_recv() {
-            let event = SseEvent::default().event(te.kind).data(crate::json_write::dumps(&te.body));
+            let body = crate::confidential_output::event(te.body, &request_id);
+            let event = SseEvent::default().event(te.kind).data(crate::json_write::dumps(&body));
             if sse_tx.blocking_send(Ok(event)).is_err() {
                 break;
             }

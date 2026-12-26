@@ -4,6 +4,13 @@
 //! docs/ZIG-TO-RUST-MAP.md for status.
 
 pub mod checkpoint_metadata;
+pub mod kv_state;
+pub mod graphs;
+pub mod knob_types;
+pub mod longpf;
+pub mod serve_knobs;
+pub mod session_budget;
+pub mod config;
 pub mod block;
 pub mod block_calls;
 pub mod ced;
@@ -20,6 +27,7 @@ pub mod engram_discovery;
 pub mod greedy;
 pub mod kernels_shapes;
 pub mod lockstep;
+pub mod prefill_contract_ref;
 pub mod draft_costs;
 pub mod round_prof;
 pub mod rowtab;

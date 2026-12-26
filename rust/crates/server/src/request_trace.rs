@@ -103,6 +103,38 @@ pub struct Trace {
     pub completion_tokens: Option<i64>,
 }
 
+
+/// Builds a request's trace (reply log and journal), writes its typed request
+/// line when `request_log_replies` is on, and starts the journal record.
+/// Returns the trace and whether the request was quarantined.
+///
+/// Upstream: `openai.zig:211-216` (`runNamed`'s Trace and `begin`).
+#[must_use]
+pub fn begin_request(
+    config: &crate::Config,
+    id: &str,
+    body: &Value,
+    chat: bool,
+    key: &str,
+) -> (Trace, bool) {
+    let reply_log = if config.request_log_replies {
+        config.request_log.clone()
+    } else {
+        None
+    };
+    #[cfg(unix)]
+    let mut trace = Trace::with_journal(id, reply_log, config.journal.clone());
+    #[cfg(not(unix))]
+    let mut trace = Trace::new(id, reply_log);
+    let quarantined = trace.begin(body, chat, key);
+    if config.request_log_replies {
+        if let Some(path) = &config.request_log {
+            request_log::append_request(path, Some(id), body, request_log::FILE_LIMIT);
+        }
+    }
+    (trace, quarantined)
+}
+
 impl Trace {
     /// A trace for `id`, writing its reply record to `reply_log` when on.
     #[must_use]

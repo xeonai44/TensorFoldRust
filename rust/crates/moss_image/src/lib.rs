@@ -4,6 +4,7 @@ pub mod config;
 pub mod encoder_config;
 pub mod generate;
 pub mod host;
+pub mod lora;
 pub mod noise;
 pub mod png;
 pub mod reference;

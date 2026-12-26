@@ -30,7 +30,31 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/stats", get(stats))
         .route("/memory", get(memory))
         .route("/v1/memory", get(memory))
-        .route("/v1/chat/completions", post(crate::chat::chat_completions));
+        .route("/v1/chat/completions", post(crate::chat::chat_completions))
+        .route("/myelin", get(crate::myelin::view))
+        .route("/v1/myelin/status", get(crate::myelin::status))
+        .route("/v1/myelin/source", get(crate::myelin::source))
+        .route("/v1/myelin/receipts", get(crate::myelin::receipts))
+        .route("/v1/myelin/install", post(crate::myelin::install))
+        .route("/v1/myelin/uninstall", post(crate::myelin::uninstall))
+        .route("/v1/myelin/check", post(crate::myelin::check))
+        .route("/v1/myelin/profile", post(crate::myelin::profile))
+        .route("/v1/myelin/graph", get(crate::myelin::graph))
+        .route("/v1/myelin/graph/inspect", post(crate::myelin::inspect_graph))
+        .route("/v1/myelin/graph/fuse", post(crate::myelin::fuse_graph))
+        .route("/v1/myelin/export-pckg", get(crate::myelin::export_pckg))
+        .route("/v1/myelin/events", get(crate::myelin::events))
+        .route("/v1/myelin/mode", post(crate::myelin::mode))
+        .route("/v1/myelin/step", post(crate::myelin::step))
+        .route("/v1/myelin/reset", post(crate::myelin::reset))
+        .route("/api/chat", post(crate::ollama::chat))
+        .route("/api/generate", post(crate::ollama::generate))
+        .route("/api/embed", post(crate::ollama::embed))
+        .route("/api/embeddings", post(crate::ollama::embeddings_legacy))
+        .route("/api/tags", get(crate::ollama::tags))
+        .route("/api/ps", get(crate::ollama::ps))
+        .route("/api/version", get(crate::ollama::version))
+        .route("/api/show", get(crate::ollama::show).post(crate::ollama::show));
     #[cfg(target_os = "macos")]
     let router = router
         .route("/slide", get(crate::slide::view))
@@ -52,6 +76,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         );
     router
         .route("/v1/decisions", post(decisions))
+        .route("/v1/systemone", post(crate::systemone::post))
+        .route("/systemone", post(crate::systemone::post))
         .route("/tokenize", post(tokenize))
         .route("/v1/tokenize", post(tokenize))
         .route("/detokenize", post(detokenize))
@@ -3931,4 +3957,101 @@ mod tests {
             1
         );
     }
+    /// Port-added: chat and completions write typed request/reply log lines
+    /// paired by id (whole and streamed), and unsupported token-stream
+    /// versions refuse before submission.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn request_log_replies_pairs_chat_and_completion_records_and_token_stream_refusals() {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-reply-log-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("requests.jsonl");
+        let template = tensorfold_core::ChatTemplate::open(&fixture_dir("reply-log"))
+            .expect("the fixture template");
+        let text = std::sync::Arc::new(crate::Text::read(
+            byte_tokenizer(),
+            template,
+            vec![301],
+        ));
+        let mut config = Config::new("local-model".to_string());
+        config.request_log = Some(log.clone());
+        config.request_log_replies = true;
+        config.enable_thinking = false;
+        config.use_drafts = false;
+        let state = Arc::new(AppState::new(config).with_engine(FakeEngine::hi_wide(), text));
+        let app = router(state);
+        let chat = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&serde_json::json!({
+                        "model": "local-model", "max_tokens": 8,
+                        "messages": [{"role": "user", "content": "H"}]
+                    })).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(chat.status(), StatusCode::OK);
+        let _ = axum::body::to_bytes(chat.into_body(), usize::MAX).await.unwrap();
+        let completion = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&serde_json::json!({
+                        "model": "local-model", "max_tokens": 8, "prompt": "H", "stream": true
+                    })).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(completion.status(), StatusCode::OK);
+        let _ = axum::body::to_bytes(completion.into_body(), usize::MAX).await.unwrap();
+        let refused = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(serde_json::to_vec(&serde_json::json!({
+                        "model": "local-model", "max_tokens": 8, "stream": true,
+                        "stream_options": {"tensorfold_token_stream_version": 0},
+                        "messages": [{"role": "user", "content": "H"}]
+                    })).unwrap()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        let text = std::fs::read_to_string(&log).unwrap();
+        let values: Vec<Value> = text
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let requests: Vec<&Value> = values.iter().filter(|v| v["type"] == "request").collect();
+        let replies: Vec<&Value> = values.iter().filter(|v| v["type"] == "reply").collect();
+        assert_eq!(requests.len(), 2, "{values:?}");
+        assert_eq!(replies.len(), 2, "{values:?}");
+        for i in 0..2 {
+            assert_eq!(requests[i]["id"], replies[i]["id"]);
+        }
+        assert_eq!(replies[0]["text"], "hi");
+        assert_eq!(replies[1]["text"], "hi");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
+

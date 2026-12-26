@@ -10,6 +10,11 @@
 /// The host's page size (upstream rdma.zig:5 page).
 pub const PAGE: usize = 4096;
 
+/// Window layouts align to this on every host, unlike `page`, so Mac and
+/// Linux ranks place them at the same offsets (upstream rdma.zig:6
+/// layout_align).
+pub const LAYOUT_ALIGN: usize = 16384;
+
 /// Which link a rank pair uses; the cost model prices each (upstream
 /// rdma.zig:7 LinkKind).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

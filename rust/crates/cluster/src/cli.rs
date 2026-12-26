@@ -171,6 +171,7 @@ fn init_cmd(env: &mut Env, args: &[&str], runner: &mut dyn launch::Runner) -> u8
             key: flag(args, "--ssh-key").map(|s| s.to_string()),
         },
         nodes,
+        links: Vec::new(),
         models: Vec::new(),
     };
     let mut probs = config::Problems::default();

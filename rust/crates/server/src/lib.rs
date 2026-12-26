@@ -45,6 +45,7 @@ pub mod drama_allow;
 pub mod drama_cfg;
 pub mod drama_prompt;
 pub mod drama_voice;
+pub mod drama_voice_tool;
 pub mod drama_voice_routes;
 pub mod drama_voice_store;
 pub mod zonos_speech;
@@ -295,6 +296,8 @@ pub struct Config {
     /// Sampling when a request names none (generation_config.json and the serve
     /// flags), or None for greedy. Kept as JSON, the way upstream keeps its `Value`.
     pub default_sampling: Option<serde_json::Value>,
+    /// --instruct-sampling's set for sampled chats with thinking off.
+    pub instruct_sampling: Option<serde_json::Value>,
     pub use_drafts: bool,
     pub seed_salt: i64,
     /// Where chat and completion bodies are appended; None: nowhere.
@@ -404,6 +407,7 @@ impl Config {
             keep_warm_s: 900,
             dashboard: false,
             default_sampling: None,
+            instruct_sampling: None,
             use_drafts: true,
             seed_salt: 0,
             request_log: None,
@@ -534,3 +538,17 @@ pub mod cli_fsr;
 pub mod identity;
 pub mod hf_eos_fixture;
 pub mod chat_delta;
+pub mod ws_cache;
+pub mod ws_upgrade;
+pub mod family_sampling;
+pub mod structural_tag;
+pub mod tool_json_cut;
+pub mod tool_grammar_lfm2;
+pub mod drafter;
+pub mod ollama;
+pub mod message_starts;
+pub mod prompt;
+pub mod myelin;
+pub mod clef_systemone;
+pub mod systemone;
+pub mod completion_prompt;

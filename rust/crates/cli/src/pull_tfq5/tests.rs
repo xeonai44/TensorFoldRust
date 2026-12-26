@@ -687,3 +687,192 @@ fn pull_tfq5_xxh64_corruption_rejection_on_weights_and_tables() {
         Some(Error::ChecksumMismatch)
     );
 }
+
+/// Port-added: TP byte-range planning covers Col/Row TP, scales/su/sv, mixed
+/// row-block rates and run coalescing limits.
+#[test]
+fn pull_tfq5_range_planning_offsets_totals_and_coalescing() {
+    let fx = build_fixture_repo();
+    let raw = std::fs::read(fx.root.join("tfq_profiles.json")).unwrap();
+    let m = Manifest::parse(&raw).unwrap();
+    let q = &m.tensors[0];
+    let re = q.find_rate(6).unwrap();
+
+    // Col-TP q_proj on rank 1/2: second row-block, both column blocks.
+    let rp = plan_tensor_ranges(q, re, NodeSpec { rank: 1, world: 2 }).unwrap();
+    assert_eq!(rp.slice.r_local, 128);
+    assert_eq!(rp.slice.c_local, 256);
+    assert_eq!(rp.words_total, 2 * 256 * 6 * 4);
+    assert_eq!(rp.scales_total, 2 * 2);
+    assert_eq!(rp.words.len(), 1);
+    assert_eq!(rp.scales.len(), 1);
+    assert_eq!(rp.scales[0].len, 4);
+    assert_eq!(
+        rp.words[0].off,
+        re.words_byte_off + 2 * 256 * 6 * 4
+    );
+    assert_eq!(
+        rp.su.as_ref().unwrap().off,
+        re.su_byte_off.unwrap()
+    );
+    assert_eq!(rp.su.as_ref().unwrap().len, 256 * 2);
+    assert_eq!(
+        rp.sv.as_ref().unwrap().off,
+        re.sv_byte_off.unwrap() + 128 * 2
+    );
+    assert_eq!(rp.sv.as_ref().unwrap().len, 128 * 2);
+
+    // Row-TP down_proj on rank 1/2: one column-block per row-block, so the
+    // two row-blocks are not contiguous.
+    let down = &m.tensors[1];
+    let re_d = down.find_rate(6).unwrap();
+    let rpd = plan_tensor_ranges(down, re_d, NodeSpec { rank: 1, world: 2 }).unwrap();
+    assert_eq!(rpd.slice.r_local, 256);
+    assert_eq!(rpd.slice.c_local, 128);
+    assert_eq!(rpd.words_total, 2 * 256 * 6 * 4);
+    assert_eq!(rpd.words.len(), 2);
+    assert_eq!(rpd.scales.len(), 2);
+    let blk = 256 * 6 * 4;
+    assert_eq!(rpd.words[0].off, re_d.words_byte_off + blk);
+    assert_eq!(rpd.words[1].off, re_d.words_byte_off + 3 * blk);
+    assert_eq!(rpd.scales[0].off, re_d.scales_byte_off + 2);
+    assert_eq!(rpd.scales[1].off, re_d.scales_byte_off + 6);
+    assert_eq!(rpd.su.as_ref().unwrap().off, re_d.su_byte_off.unwrap() + 256);
+    assert_eq!(rpd.su.as_ref().unwrap().len, 128 * 2);
+    assert_eq!(rpd.sv.as_ref().unwrap().off, re_d.sv_byte_off.unwrap());
+    assert_eq!(rpd.sv.as_ref().unwrap().len, 256 * 2);
+
+    // Full slice coalesces all adjacent row-blocks into one range.
+    let full = plan_tensor_ranges(q, re, NodeSpec { rank: 0, world: 1 }).unwrap();
+    assert!(full.slice.is_full());
+    assert_eq!(full.words.len(), 1);
+    assert_eq!(full.words[0].len, 4 * 256 * 6 * 4);
+    assert_eq!(full.scales.len(), 1);
+    assert_eq!(full.scales[0].len, 8);
+
+    // Mixed row-block rate (4, 8) uses each block's own byte length and offset.
+    let re_m = q.find_rate(0).unwrap();
+    let rpm = plan_tensor_ranges(q, re_m, NodeSpec { rank: 0, world: 1 }).unwrap();
+    let mixed_total = 2 * 256 * 4 * 4 + 2 * 256 * 8 * 4;
+    assert_eq!(rpm.words_total, mixed_total);
+    assert_eq!(
+        rpm.words.iter().map(|r| r.len).sum::<u64>(),
+        mixed_total
+    );
+    assert_eq!(rpm.words[0].off, re_m.words_byte_off);
+    assert_eq!(rpm.scales_total, 8);
+    assert_eq!(
+        rpm.su.as_ref().unwrap().off,
+        re_m.su_byte_off.unwrap()
+    );
+    assert_eq!(
+        rpm.sv.as_ref().unwrap().off,
+        re_m.sv_byte_off.unwrap()
+    );
+
+    // Coalescing drops empty ranges, joins adjacent ones within the cap, and
+    // splits a run larger than the 16 MiB cap.
+    let br = |off: u64, len: u64| plan::ByteRange { off, len };
+    let input = [
+        br(0, 10),
+        br(10, 0),
+        br(10, 10),
+        br(25, 5),
+    ];
+    assert_eq!(
+        plan::coalesce_ranges(&input, 100),
+        vec![br(0, 20), br(25, 5)]
+    );
+    let cap = plan::MAX_RUN_BYTES;
+    let big = [br(0, cap), br(cap, cap)];
+    assert_eq!(
+        plan::coalesce_ranges(&big, cap),
+        vec![br(0, cap), br(cap, cap)]
+    );
+}
+
+/// Port-added: a resumed valid weight part is counted and not refetched; the
+/// parts directory is removed and the receipt records the node.
+#[test]
+fn pull_tfq5_executor_resumes_parts_and_writes_receipt() {
+    let fx = build_fixture_repo();
+    let out_dir = fx.root.join("out_resume");
+    let parts = out_dir.join(".tfq_pull_parts");
+    std::fs::create_dir_all(&parts).unwrap();
+    let q_part = parts.join("layers.0.self_attn.q_proj_r6_n0of1.part");
+    std::fs::write(&q_part, &fx.q_r6_words).unwrap();
+    let o = Options {
+        profile: "3.0b".into(),
+        node: NodeSpec::default(),
+        dir: out_dir.to_string_lossy().into_owned(),
+    };
+    let stats = execute_pull(None, Source::Local(fx.root.clone()), &o).unwrap();
+    // The pre-seeded q_proj part is verified and reused, so its bytes count as
+    // resumed and no range request fetches them again.
+    let cfg_len = b"{\"model_type\":\"llama\",\"hidden_size\":256}\n".len() as u64;
+    assert_eq!(stats.resumed_bytes, fx.q_r6_words.len() as u64);
+    assert_eq!(stats.full_requests, 3, "manifest + tables + config");
+    assert_eq!(stats.tensor_count, 3);
+    assert_eq!(stats.avg_bpw, 3.0);
+    assert!(stats.shard_bytes > 0);
+    assert!(!parts.exists(), "parts directory removed after success");
+    let receipt = std::fs::read_to_string(out_dir.join("pull_receipt.json")).unwrap();
+    assert!(receipt.contains("\"profile\":\"3.0b\""), "{receipt}");
+    assert!(receipt.contains("\"node\":\"0/1\""), "{receipt}");
+    assert!(receipt.contains("\"tensors\":3"), "{receipt}");
+    assert!(receipt.contains(&format!("\"shard_bytes\":{}", stats.shard_bytes)));
+
+    // A corrupted part is discarded and refetched; a second run reuses the
+    // tables/config and re-fetches weights (their part dir was cleaned).
+    let parts2 = out_dir.join(".tfq_pull_parts");
+    std::fs::create_dir_all(&parts2).unwrap();
+    let mut bad = fx.q_r6_words.clone();
+    bad[0] ^= 0xFF;
+    std::fs::write(parts2.join("layers.0.self_attn.q_proj_r6_n0of1.part"), &bad).unwrap();
+    let again = execute_pull(None, Source::Local(fx.root.clone()), &o).unwrap();
+    assert_eq!(again.resumed_bytes, 512 + cfg_len);
+    assert_eq!(again.full_requests, 1, "manifest only; tables/config resumed");
+    assert!(!parts2.exists());
+    let _ = &fx.d_r6_words;
+    let _ = &fx.m_words;
+}
+
+/// Port-added: manifest/table refusals surface as the named errors before any
+/// output shard is written.
+#[test]
+fn pull_tfq5_refuses_unsafe_snapshot_paths_and_bad_schema() {
+    let fx = build_fixture_repo();
+    let o = Options {
+        profile: "3.0b".into(),
+        node: NodeSpec::default(),
+        dir: fx.root.join("out_refuse").to_string_lossy().into_owned(),
+    };
+    let safe_manifest = std::fs::read(fx.root.join("tfq_profiles.json")).unwrap();
+
+    let unsafe_manifest = String::from_utf8_lossy(&safe_manifest).replace(
+        "\"filename\":\"pw_v5_tables.bin\"",
+        "\"filename\":\"../pw_v5_tables.bin\"",
+    );
+    std::fs::write(fx.root.join("tfq_profiles.json"), unsafe_manifest.as_bytes()).unwrap();
+    assert_eq!(
+        execute_pull(None, Source::Local(fx.root.clone()), &o).err(),
+        Some(Error::SnapshotPath)
+    );
+
+    let bad_schema = String::from_utf8_lossy(&safe_manifest).replace(
+        "\"schema\":\"tfq-profiles-v1\"",
+        "\"schema\":\"tfq-profiles-v999\"",
+    );
+    std::fs::write(fx.root.join("tfq_profiles.json"), bad_schema.as_bytes()).unwrap();
+    assert_eq!(
+        execute_pull(None, Source::Local(fx.root.clone()), &o).err(),
+        Some(Error::UnsupportedTfq5Schema)
+    );
+
+    std::fs::write(fx.root.join("tfq_profiles.json"), b"not json").unwrap();
+    assert_eq!(
+        execute_pull(None, Source::Local(fx.root.clone()), &o).err(),
+        Some(Error::InvalidTfq5Manifest)
+    );
+    assert!(!Path::new(&o.dir).join("weights.tffp5").exists());
+}
