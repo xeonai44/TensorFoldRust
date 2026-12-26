@@ -2549,3 +2549,43 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add/extend flashnext host modules, pack v5 identity and byte-identical kernel fixtures with safe owned Rust; workspace deps only; no unsafe; clippy clean.
 
 **Consequences:** FlashNext rotary cache host/shader patch, prefill helpers, scratch sizes, KV lane pool layout, window graph keys, MTP draw helpers, pack v5 source identity and kernel texts are gated.
+
+## ADR-260: Server reply_stops, draft_line, request_limits, recall_routes, copy_codec, jpeg_out, spark_wire, startup_receipt, speech_register_log, std_options, process_resident, rank_secret_config_probe and Responses WS read/store pieces are ported
+
+**Context:** T1520 added server `draft_line` (with `cli.rs` drafter_name precedence fix), `request_limits`, `recall_routes` (over lanes recall_store), `copy_codec` (bridge server Text to engine CopyCodec; no piece for concrete Text), `jpeg_out` (TurboJPEG 3 dynamic loader with SAFETY-commented dlopen/dlsym; signature/SOF test via pdf::jpeg_size), `spark_wire`, `startup_receipt` (process_memory gains disk_io_bytes_read + ABI layout test), `speech_register_log` (speech_route wired), `std_options`, `process_resident` aliases, `rank_secret_config_probe` (single NATIVE_SERVES empty adaptation), `reply_stops` re-export of reply_text Stops/Scan, `prompt_cache_line` alias in prompt.rs; extended `responses_ws` with store_flag, bodyDenial test and read-deadline test adaptation. Server 1555→1571 on base (+16); clippy clean. Gaps: reply_stops resumable SplitScan; concrete Text copy piece None; JPEG lib runtime only dynamically loaded; rank probe native-serve advertisement empty; WS production pump per-message read-deadline budget.
+
+**Decision:** Add/extend server host modules with safe owned Rust, SAFETY-commented dlopen only where required; workspace deps only; mirror/adapt tests; clippy clean.
+
+**Consequences:** Request limits/recall routes/copy codec/JPEG output loader/spark wire/startup receipt/speech register log/std options/process resident/rank probe and WS read/store tests are gated.
+
+## ADR-261: MiniMax-M3 host budget, prefill_steps, state, snapshot, vision, weights, residency and root are ported
+
+**Context:** T1521 added minimax_m3 `budget` (caches/longest/DEFAULT_SHARE/MARGIN; mirrored test + port-added), `state` (cache/scratch constants/SHARES/FIELDS/layout/scratch sizes; mirrored + port-added), `snapshot` (Snap/Piece/MAX_PIECES/pieces/bytes/restore_len/copy_plan; mirrored + port-added), `prefill_steps` (chunk_end/Fill/Runner/step/cancel/Held; mirrored 3 tests + port-added), `vision` (constants/ImageConfig/prepare/moved/place/check_grid/tables/scratch_plan; mirrored + port-added), `weights` (dtype/tensor validation/module_dims/expectation/shape specs/load_specs; port-added), `residency` (inventory/Warm planning; port-added), root check. Added internal core path dep; fixtures cmp-verified. MiniMax-M3 33/0; clippy clean. Gaps: Metal Vision load/pipelines/encode/inject/layer; Metal state buffers/residency hooks; snapshot blits; weights checkpoint reads/MLX dequant; Resident hold/follow/target; two lane/drafter integration prefill tests; Model/forward/backend/drafter re-exports.
+
+**Decision:** Add/extend minimax_m3 host modules with safe owned Rust; internal deps only; no unsafe; clippy clean.
+
+**Consequences:** MiniMax-M3 host budget/state/snapshot/prefill steps/vision preparation/weights validation/residency planning are gated.
+
+## ADR-262: Qwen4 host vulkan_gdn/qsa/hc/ple/tfp6/storage/project, metal_tfq6_layout and root re-exports are ported
+
+**Context:** T1522 added qwen4 `vulkan_storage` (allocation_bytes/scratch_alignment; mirrored test), `vulkan_gdn` (Push ABI/geometry/plan/call_params; mirrored), `vulkan_qsa` (geometry/descriptors/Push ABI/plan_call/call_push/groups/scratch; mirrored), `vulkan_hc` (op table/Push ABI/writeback/activation/mix/swiglu shape gates; mirrored), `vulkan_ple` (Push ABI/Plan init geometry/state/frame gates/gate+conv groups; mirrored), `vulkan_tfp6` (Role/Descriptor offsets/format gate/prepare/project/pair/shard size+path/room/rank gate/inventory; mirrored), `vulkan_project` (format/shape gate to qwen4_dense::Params; mirrored), `metal_tfq6_layout` (ExpertDesc 40-byte ABI/gate/shard name/bytes/offsets/budget; mirrored), root re-exports/Config aliases + check. qwen4 adds internal vulkan dep. qwen4 153 lib + 18 integration; clippy clean. Gaps: Vulkan pipelines/shaders/device buffers/submission/local-size checks/Provider Layer uploads/launch loops; Metal TFP6 device/mmap load/deinit; metal_plan; device-only model/state/snapshot/engine/native_host/lanes_adapter/GPU drivers.
+
+**Decision:** Add/extend qwen4 host modules with safe owned Rust; internal workspace deps only; no unsafe; clippy clean.
+
+**Consequences:** Qwen4 Vulkan host ABI/geometry/planning, TFP6 descriptor/inventory, Metal TFP6 layout and root re-exports are gated.
+
+## ADR-263: Gemma4 xpu_config/backend/vision_unified/snapshot/prefill_steps/model/model_parts/contracts/residency/xpu_ple_check and Llama weights/model/memory_adapter/residency host are ported
+
+**Context:** T1523 added gemma4 `xpu_config` (all 3 upstream walks), `snapshot` (bytes/pieces walk), `model` (failed-tower retention walk adapted to host seam + port-added tower/taps), `model_parts` (all 6 unwind walks), `prefill_steps` (chunk/cut/mark walk + cancel/held), `backend` (capability/facts walks + opening/resume/image-span), `vision_unified` (size-fit walk + grid/projection), `xpu_ple_check` (port-added host checks), `contracts` (roll-call/table), `residency` (inventory order); gemma4 adds internal lanes dep. Llama added `weights` (dense/int4/TFQ5 layout/refusal), `model` (glue-slot mapping/resident bytes/queue/TFQ5/safetensors scan), `memory_adapter` (arch spec/capacity/chunk/stage/KV transpose), `residency` (inventory order), root. Gemma4 87/0, Llama 34/0; fixtures cmp-verified; clippy clean. Gaps: Gemma4 Metal backend/vision embedder/snapshot/prefill encode/model weights/kernels/XPU runner-reads/real Ops/resident sets; Llama Metal weights/model pipelines/memory adapter blits/forward/Resident hold/CPU forward; stepped-pass shared replay deferred.
+
+**Decision:** Add/extend gemma4/llama host modules with safe owned Rust; internal deps only; no unsafe; clippy clean.
+
+**Consequences:** Gemma4 XPU config/snapshot/model parts/prefill/backend capability/vision fit/contracts/residency; Llama weights/model/memory adapter/residency host are gated.
+
+## ADR-264: Nemotron xpu/prefill_w/prefill_steps/root/xpu_host extensions, Qwen27 submission/prompt_tail/attention_prepare/yarn/quant_source/loop_affine/sn_mtp_scratch/prompt_memory/gpu_draw/geometry and Dory schedule/memory/ref/rope are ported
+
+**Context:** T1524 added nemotron `xpu` root/index/planning reexports, `nemotron` root/index + aggregate, `prefill_w` gather descriptors/missing/of, `prefill_steps` host stream/Steps/forget/absorbed/cut_rows/chunk/whole/step/cancel/retain (11 adapted host tests), and xpu_host extensions for pure planning formulas from xpu_model/xpu_win/xpu_mtp/xpu_engine (focused test). Qwen27 added `submission` (3 tests), `prompt_tail` (3), `attention_prepare` (2), `yarn` (SenseNova 512K + port-added), `quant_source` (upstream+port-added), `loop_affine` (lifecycle+port-added), `sn_mtp_scratch` (sizing+fallback), `prompt_memory` (tap+policy), `gpu_draw` (record+port-added), `geometry` (host projections/supported tests), root aggregate. Dory added `schedule` (2 tests), `memory` (2), `ref` (float64 forward/SplitMix64/KV modes/rounding/taps; 5 upstream tests + refusal), `rope_test` pinned RoPE words test adapted for f32 powf, root aggregate. Tests: Dory 22/0, Nemotron 140/0, Qwen27 252/0 +1 ignored (pre-existing), integration 21; clippy clean. Gaps: Metal/XPU device launches/runtime, train_forward launch sequencing, prefill_w compile, GPU Ops, sn_mtp_scratch Metal context/encode, loop_affine loaders; Qwen27 gguf/disk/image_rows/sn_mtp/kv_pages/kv_slots/remainder loop/partial_tap/quant_qk and safetensors-header/model.supported geometry halves; SenseNova admit/widths admit.
+
+**Decision:** Add/extend nemotron/qwen27/dory host modules with safe owned Rust; internal deps only; no unsafe; clippy clean.
+
+**Consequences:** Nemotron XPU/prefill host steps, Qwen27 submission/prompt/attention/YaRN/quant-source/loop-affine/MTP-scratch/prompt-memory/GPU-draw/geometry host and Dory schedule/memory/reference/rope are gated.

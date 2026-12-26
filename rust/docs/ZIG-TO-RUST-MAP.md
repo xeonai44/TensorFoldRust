@@ -10348,3 +10348,23 @@ FlashNext lib 291→318 (+27), pack_source 8, host 14, kernels cmp-verified (ADR
 T1515–T1519 were merged together on the integration branch and gated as one combined tree.
 
 Gate: lanes 967 / 0, core 1736 / 0, engine 70 / 0, server 1555 / 0, CLI/native 528 / 0, workspace 8922 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-tenth tranche of the synced census -- server gap12: reply_stops, draft_line, request_limits, recall_routes, copy_codec, jpeg_out, spark_wire, startup_receipt, speech_register_log, std_options, resident, rank probe, WS read/store)
+
+Server host modules; server 1555→1571 on base (+16) (ADR-260).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eleventh tranche of the synced census -- MiniMax-M3 budget/prefill steps/state/snapshot/vision/weights/residency/root)
+
+MiniMax-M3 33/0 (ADR-261).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twelfth tranche of the synced census -- Qwen4 vulkan gdn/qsa/hc/ple/tfp6/storage/project, metal tfq6 layout and root)
+
+Qwen4 153 lib + 18 integration (ADR-262).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirteenth tranche of the synced census -- Gemma4 xpu_config/backend/vision/snapshot/prefill/model parts/contracts/residency and Llama weights/model/memory/residency host)
+
+Gemma4 87/0, Llama 34/0 (ADR-263).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fourteenth tranche of the synced census -- Nemotron xpu/prefill host, Qwen27 submission/prompt/attention/yarn/quant/loop/scratch/draw/geometry, Dory schedule/memory/ref/rope)
+
+Dory 22, Nemotron 140, Qwen27 252 +1 ignored, integration 21 (ADR-264).
