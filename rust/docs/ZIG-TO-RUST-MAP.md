@@ -10374,3 +10374,23 @@ Dory 22, Nemotron 140, Qwen27 252 +1 ignored, integration 21 (ADR-264).
 T1520–T1524 were merged together on the integration branch and gated as one combined tree.
 
 Gate: lanes 967 / 0, core 1736 / 0, engine 70 / 0, server 1571 / 0, CLI/native 528 / 0, workspace 9064 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifteenth tranche of the synced census -- server serve_setup signal/sampling/instruct, root surface, start_cli consent/GiB/tail/writers, reply_stops SplitScan)
+
+Server host helpers/root/start_cli/reply_stops test; server 1571→1580 on base (+9) (ADR-265).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixteenth tranche of the synced census -- small family sweep: Qwen3-ASR config/chunks/case/forced/lm/mel, LFM3 state/backend host, Spark25 pages, Step5 vision rope, Radio root)
+
+qwen3_asr 21, lfm3 45, radio 19, spark25 13, step5 13, lfm2 15, ergo 7 (ADR-266).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventeenth tranche of the synced census -- medium family sweep: Muse-Spark forward/native, Ricursive tp2 draft/native, Kolibri1 drafter/names/native/rounds, LFM2-MoE backend/segments)
+
+kolibri1 46, lfm2_moe 16, muse_spark 29, ricursive 52 (ADR-267).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighteenth tranche of the synced census -- Qwen27 residual GGUF/image/kv/loop/tap/sn-mtp/geometry and Nemotron xpu host/prefill_w)
+
+qwen27 269 lib +1 ignored + integration 9/2/8, nemotron 143 lib +2 encoder (ADR-268).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-nineteenth tranche of the synced census -- server SystemOne readout seam, stats cache/disk/FSR, template message marks/message_starts, streamed Responses WS turns, video ClipBudget)
+
+Server 1571→1579 on base (+8), lanes prompt_cache_status 4 (ADR-269).
