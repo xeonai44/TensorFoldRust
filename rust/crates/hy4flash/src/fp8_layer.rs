@@ -8,7 +8,7 @@
 //! shapes are complete. Because `cuda_cache.LayerView` belongs to group A,
 //! [`CacheView`] is the port's host trait for it.
 
-use crate::fp8_partition::{Attention, Fp8Config, MAX_LAYERS};
+use crate::fp8_config::{Attention, Config as Fp8Config, max_layers as MAX_LAYERS};
 
 /// Upstream: `layer.zig:487  pub const max_segs`.
 pub const MAX_SEGS: usize = 32;

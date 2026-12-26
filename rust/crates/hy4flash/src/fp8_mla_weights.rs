@@ -6,7 +6,8 @@
 //! packing (`pack`, `load`, `loadEx`) and uploads stay gaps; [`block`] and
 //! [`geometry`] are complete.
 
-use crate::fp8_partition::{Error as PartitionError, Fp8Config, Share, Attention};
+use crate::fp8_config::{Attention, Config as Fp8Config};
+use crate::fp8_partition::Share;
 
 /// Upstream: `mla_weights.zig:14  pub const latent`.
 pub const LATENT: usize = 512;
@@ -140,9 +141,8 @@ pub fn weight_shape(
     shard_replicated: bool,
 ) -> Result<WeightShape, Error> {
     geometry(c, layer, world)?;
-    let share = crate::fp8_partition::Attn::of(c, layer, rank, world).map_err(|e| match e {
-        PartitionError::UnsupportedWorld | PartitionError::SplitNotOnBlocks => Error::MlaGeometry,
-    })?;
+    let share =
+        crate::fp8_partition::Attn::of(c, layer, rank, world).map_err(|_| Error::MlaGeometry)?;
     let mut qkv = qkv_shards(c, world);
     if !shard_replicated {
         qkv = 1;
@@ -163,6 +163,7 @@ pub fn weight_shape(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fp8_config::Heads;
 
     /// Mirrors `mla_weights.zig:209` "block: a rank's rows and input columns of
     /// a row-major matrix, in order".
@@ -216,21 +217,21 @@ mod tests {
     fn geometry_hy4_flashs_heads_split_in_whole_tiles_at_worlds_1_2_and_4() {
         let mut c = Fp8Config {
             kv_lora: LATENT,
-            indexed: crate::fp8_partition::Heads {
+            indexed: Heads {
                 count: 32,
                 nope: NOPE,
                 rope: ROPE,
                 v: V_WIDTH,
                 theta: 1e7,
             },
-            sliding: crate::fp8_partition::Heads {
+            sliding: Heads {
                 count: 64,
                 nope: NOPE,
                 rope: ROPE,
                 v: V_WIDTH,
                 theta: 1e4,
             },
-            kind: [Attention::Sliding; crate::fp8_partition::MAX_LAYERS],
+            kind: [Attention::Sliding; crate::fp8_config::max_layers],
             ..Fp8Config::default()
         };
         c.kind[0] = Attention::Indexed;

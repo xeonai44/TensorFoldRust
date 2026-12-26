@@ -42,7 +42,7 @@ mod tests {
     /// touching every host module this tranche ported from `fp8/`.
     #[test]
     fn port_added_group_b_root_walk() {
-        let _ = crate::fp8_partition::MAX_WORLD;
+        let _ = crate::fp8_partition::max_world;
         let _ = crate::fp8_index_weights::HEADS;
         let _ = crate::fp8_mla_weights::LATENT;
         let _ = crate::fp8_weights::FP8_EXPERTS_BLOCK;

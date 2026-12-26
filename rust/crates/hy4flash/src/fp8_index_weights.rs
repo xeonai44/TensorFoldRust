@@ -5,7 +5,7 @@
 //! `zig/src/families/hy4_flash/fp8/index_weights.zig` (123 lines). Device
 //! loading (`Weights.load`/`deinit`) is a CUDA gap.
 
-use crate::fp8_partition::Fp8Config;
+use crate::fp8_config::Config as Fp8Config;
 
 /// Upstream: `index_weights.zig:13  pub const heads`.
 pub const HEADS: usize = 16;
@@ -83,7 +83,7 @@ mod tests {
             index_dim: DIM,
             index_ratio: RATIO,
             index_groups: GROUPS,
-            indexed: crate::fp8_partition::Heads {
+            indexed: crate::fp8_config::Heads {
                 count: 32,
                 nope: 192,
                 rope: ROPE,

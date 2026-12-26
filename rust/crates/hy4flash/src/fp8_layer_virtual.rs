@@ -7,7 +7,8 @@
 //! stay CUDA gaps; the refusal checks it performs before launching are
 //! complete here.
 
-use crate::fp8_partition::{Fp8Config, MAX_WORLD};
+use crate::fp8_config::Config as Fp8Config;
+use crate::fp8_partition::max_world as MAX_WORLD;
 
 /// The virtual-rank refusals (upstream's error names).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

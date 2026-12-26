@@ -12,7 +12,7 @@ use tensorfold_core::environment::Error as EnvError;
 use tensorfold_core::environment_read;
 
 use crate::fp8_engram_reader::{Mode, DEFAULT_CACHE_ROWS};
-use crate::fp8_partition::ENGRAM_ORDERS;
+use crate::fp8_config::engram_orders as ENGRAM_ORDERS;
 
 /// Upstream: `model.zig:28  pub const prompt_rows`.
 pub const PROMPT_ROWS: usize = 4096;
