@@ -2381,3 +2381,51 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add/extend server/cli modules and wiring; safe owned Rust/threads, no new external deps/unsafe; mirror/port-added tests; clippy clean.
 
 **Consequences:** SystemOne route/goldens, drama voice-tool CLI, assistant-prefill route behavior, live token-stream events/anchors, instruct-sampling and tool JSON-cut finish fallback are gated; readout execution/Kimi/late-system/WS/idle-unload gaps tracked.
+
+## ADR-239: Server Responses WebSocket session/route, swappable-engine idle-state adapter, serve-setup helpers, completion echo/prompt-logprobs routes, grammar nesting/vocab/budget, OCR prompt-id/SDK tests and Cortheon linear deterministic fuzz are ported
+
+**Context:** T1499 added server `responses_ws` (HTTP upgrade request adaptation, connection session loop, frame assembly, lane limits, connection-local response cache, turn bridge emitting whole response events; event streamed deltas/live key-label mirror remain gaps), `idle_state` (`SwappableEngine` proxy + `StateHost` over `idle_unload::Host`, close/park/reopen), wired request-gate idle begin/end/wake/cache-flush parked 503 and `--idle-unload` serve flag, `serve_setup` (file-limit `fill_targets`/`raise_open_file_limit` with SAFETY-commented rlimit, `named_backgrounds` resolution, `seconds`, `take_out_check`, `resolve_backgrounds`, `close_idle`; 6 tests), completion echo and prompt-logprobs routes, `grammar` nesting/vocab checks + `grammar_budget::plan` (5/3 tests), `logprobs::value_opts` (1), OCR prompt-id/SDK tests + legacy prompt rows, Cortheon linear-time/deterministic fuzz (4 tests), chat route wiring. Server 1396→1424 (+28); clippy clean. Gaps: streamed WS delta events/live key-label mirror, completion prompt-logprob live capture, live PDF/readout, remaining route integration.
+
+**Decision:** Add/extend server/CLI modules with safe owned Rust; raise rlimit helpers SAFETY-commented; no new external deps beyond workspace lock; clippy clean.
+
+**Consequences:** Responses WS session/route, swappable idle-unload adapter/wiring, serve-setup helpers, completion echo/prompt-logprobs, grammar nesting/vocab/budget plan, OCR prompt-id parity and Cortheon linear fuzz are gated; streamed WS deltas and live capture gaps tracked.
+
+## ADR-240: Family batch twelve adds FlashNext shape_sources/shape_roles, DeepSeek draft lookup/depth/joint, DotsMOCR cuda_tower host, Qwen3.5 cuda_sm110/cuda_drafter, GLM cuda_snapshot_layout/cuda_latent host, core fsr_cache and fabric stage_ring tests/bug fixes
+
+**Context:** T1500 added flashnext `shape_sources` (125B Metal source retargeting with checked constant swaps; 8 tests), `shape_roles` (dispatch grids/threadgroups at another shape; generated_sources/roles_gen integration), deepseekv41 `draft_lookup` (suffix index, planner, copy-drafter offers, stream proposer + golden fixture; 8), `draft_depth` (cost-derived DSpark depth + rate ring; 1), `draft_joint` (compensated sum/marginal gain helpers; 2), dots_mocr `cuda_tower` host slice (constants, scratch geometry, patch rows, rotary inv_freq fixture, refusals, weight bytes; 9), qwen35 `cuda_sm110` (serving-mode admission/refusals, startup guard host rule, dense 27B geometry gate; 10) and `cuda_drafter` (pure drafter selection/loop route; 3), glm `cuda_snapshot_layout` (live sequence prefix/layout plan; 8) and `cuda_latent` host planning/tiling (3); core `fsr_cache` +8 tests with generation-preservation bug fix on abort, fabric `stage_ring` +11 tests with OutOfOrder ring-broken bug fix. ~71 tests; clippy clean on all touched crates. Gaps: device launches/kernels, Twin/Lanes draft integration, directory loading/MTP memory sizing, dot.mocr device tower/shard walks.
+
+**Decision:** Add/extend listed family/core/fabric modules with safe owned Rust, internal deps only, fixtures cmp-verified, no unsafe; clippy clean.
+
+**Consequences:** FlashNext shape retargeting, DeepSeek lookup/depth/joint host, DotsMOCR tower host, Qwen3.5 SM110/drafter selection, GLM snapshot layout/latent host planning and fsr_cache/stage_ring bug fixes are gated.
+
+## ADR-241: CLI host modules hub/info/models/plan and CUDA host checks/kl/main/segments/lanes/dory/ricursive/precision, xpu_main host command, main subcommand wiring and core npy truncated-header guard are ported
+
+**Context:** T1501 added CLI `hub` (HF cache layout/family/size resolution; 8 tests), `info` (family/format/context/weights size/memory floor or startup budget, `--context`/`--parallel`; 15), `models` (chat catalog fit with machine facts, cache resolution, JSON schema 1; 7), `plan` (startup memory arithmetic per RAM class/refusals; 12), CUDA host modules `cuda_checks` (2), `cuda_dory` (1), `cuda_kl` (3), `cuda_lanes` (1), `cuda_main` (2), `cuda_precision` (3), `cuda_ricursive` (1), `cuda_segments` (2); `xpu_main::host_command` (+7), `resident` extension (+1); wired `main` subcommands `tune`/`resident`/`merge`/`plan`/`setup`/`xpu-main`/`models --all`/`info --context --parallel`; core `npy` truncated-header guard +3 tests. CLI lib 327, bin 163; clippy clean. Gaps: Metal pre-load plan reader, live device checks/kl runs, boot/OS integration.
+
+**Decision:** Extend CLI/core modules with safe owned Rust, existing deps only, mirror/port-added tests; clippy clean.
+
+**Consequences:** CLI hub/info/models/plan, CUDA host check modules, xpu host command and main wiring plus npy header guard are gated.
+
+## ADR-242: Family batch thirteen adds Ernie5.5 HCA, H3 geometry/picture/picture-prompt/schedule, Qwen3.5 cuda_modelopt/draft_config/drafter_open/mtp dense-file-weights, FlashNext cuda_kv_arena Lazy/Ahead and CUDA modelopt/nvfp4/fp8 weight views
+
+**Context:** T1502 extended ernie55 `hca` (+21 tests), h3 `geometry` (+28), `picture` (+15), `picture_prompt` (+13), `schedule` (+11); added qwen35 `cuda_modelopt` (recipe kinds, index detection, NVFP4 admission, packed/raw bytes; 7), `cuda_draft_config` (DFlash2 config/widths/validations/dir reader; 5), `cuda_drafter_open` (directory/safetensors selection; 4), `cuda_mtp_dense`/`cuda_mtp_dense_file`/`cuda_mtp_weights` (pure host planning/sizing/admission), extended `cuda_sm110` (+10); flashnext `cuda_kv_arena` (Lazy piece table, Ahead background mapper state machine, Arena/Pieces VMM hooks; 6); CUDA `modelopt` (padded/fp8/bf16 weight views; 1), `nvfp4` (host packing/view; 1), `fp8` (+3). ~106 tests; clippy clean. Gaps: device packers/kernels/launches, MTP device memory, live checkpoint loads.
+
+**Decision:** Add/extend listed family/cuda modules with safe owned Rust, internal deps only, no unsafe; clippy clean.
+
+**Consequences:** Ernie5.5 HCA, H3 geometry/picture/prompt/schedule, Qwen3.5 modelopt/draft config/MTP host planning, FlashNext KV arena Lazy/Ahead and CUDA weight views are gated.
+
+## ADR-243: Server gap eight wires live Myelin routes, device/read quick live scan and device CLI live scan/serve refusal, kept-probs route, confidential log hooks/auth scope, prompt-progress put and Engine::as_any/LaneHost::with_myelin_api seams
+
+**Context:** T1503 added engine `as_any` type-erasure seam and lanes `LaneHost::with_myelin_api` + learn audit forwarding so server can reach live `/v1/myelin/*` routes; server `device/read::quick` live scan, `device_cli::run_with`/`serve_refusal` + CLI device live scan subcommand; `serve_setup` wiring; `kept_probs` route integration with `logprobs::value_opts`; `confidential_output` log hooks/auth scope extension; `prompt_progress::put` (1 test); census of 130 ≥4-test server modules documented. Server 1424→1432 (+8); clippy clean on server/engine/lanes/CLI. Gaps: live device/FFI, remaining route wiring.
+
+**Decision:** Extend engine/lanes/server/CLI with safe owned Rust/traits; existing deps only; clippy clean.
+
+**Consequences:** Live Myelin routes, device live scan/refusal, kept-probs route, confidential log hooks and prompt-progress updates are gated.
+
+## ADR-244: Family batch fourteen adds Qwen3.5 cuda_geometry/cuda_rope/modelopt geometry, Ling full config parse/synth/cpu_rows/cpu_mla/cpu_state/cpu_forward, Inkling2 names/weights/modelopt/hip_weights/native/native_exl3 and FlashNext cuda_kv_arena remaining tests
+
+**Context:** T1504 added qwen35 `cuda_geometry` (widths/config parser/kind-width detection + sm110/modelopt geometry; 4), `cuda_rope` (plain/static YaRN resolve/scaling/config forms; 2), `cuda_modelopt` geometry (+7); ling `config` + `config_tests` (16 with fixtures), `synth` (2), `cpu_rows` (3), `cpu_mla` (causal MLA host mixer), `cpu_state` (1), `cpu_forward` (7 synthetic-source tests); inkling2 `names` dtype/unfold extension (+11), `weights` (checkpoint header/byte view over mockable device buffer trait), `modelopt` (routed-expert stored projections host loader slice), `hip_weights` (8 fixture tests over mock HIP device seam), `native_inkling2` (host opener admission/state-budget/longest-context/cache hooks; 7), `native_inkling2_exl3` (host admission/profile/state-size policy; 10); flashnext `cuda_kv_arena` remaining 2 via ArenaDevice/Pieces; internal Cargo deps only; ~80 tests; clippy clean. Gaps: Ling JSON `parse` builder/Metal, live Inkling2 checkpoint loads/GPU, device launches.
+
+**Decision:** Add/extend listed crates with safe owned Rust/mockable traits, internal deps only, fixtures cmp-verified, no unsafe; clippy clean.
+
+**Consequences:** Qwen3.5 geometry/rope, Ling config/CPU forward/MLA/state, Inkling2 weights/modelopt/HIP loader/native host policies and FlashNext KV arena hooks are gated.

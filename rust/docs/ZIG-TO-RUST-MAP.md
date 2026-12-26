@@ -10246,3 +10246,27 @@ Server `systemone` routes, `drama_voice_tool`, prefill route wiring/tests, live 
 T1494–T1498 were merged together on the integration branch and gated as one combined tree.
 
 Gate: lanes 967 / 0, core 1727 / 0 (1 ignored), engine 70 / 0, server 1396 / 0, CLI/native 418 / 0, workspace 8056 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighty-eighth tranche of the synced census -- server Responses WebSocket session/route, swappable-engine idle state adapter, serve setup helpers, completion echo/prompt-logprobs, grammar nesting/vocab/budget, OCR prompt-ids/SDK, Cortheon linear fuzz)
+
+Server `responses_ws`, `idle_state` (`SwappableEngine`/`StateHost`) + request-gate idle wiring/`--idle-unload`, `serve_setup`, completion echo/prompt-logprobs routes, `grammar` nesting/vocab + `grammar_budget::plan`, `logprobs::value_opts`, OCR prompt-id/SDK tests, Cortheon linear-time deterministic fuzz; server 1424 (+28) (ADR-239).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighty-ninth tranche of the synced census -- family batch twelve: FlashNext shape_sources/shape_roles, DeepSeek draft lookup/depth/joint, DotsMOCR cuda_tower, Qwen3.5 cuda_sm110/cuda_drafter, GLM cuda_snapshot_layout/cuda_latent, core fsr_cache and fabric stage_ring fixes)
+
+FlashNext shape retargeting, DeepSeek lookup/depth/joint host, DotsMOCR tower host, Qwen3.5 SM110/drafter selection, GLM snapshot layout/latent planning; core fsr_cache and fabric stage_ring tests + bug fixes; ~71 tests (ADR-240).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninety-first tranche of the synced census -- CLI hub/info/models/plan, CUDA host checks, xpu host command, main wiring, core npy header guard)
+
+CLI `hub`/`info`/`models`/`plan`, `cuda_checks`/`cuda_dory`/`cuda_kl`/`cuda_lanes`/`cuda_main`/`cuda_precision`/`cuda_ricursive`/`cuda_segments`, `xpu_main::host_command`, `resident`, main subcommand wiring; core `npy` guard; CLI lib 327, bin 163 (ADR-241).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninety-second tranche of the synced census -- family batch thirteen: Ernie5.5 HCA, H3 geometry/picture/prompt/schedule, Qwen3.5 modelopt/draft config/MTP host, FlashNext KV arena, CUDA modelopt/nvfp4 views)
+
+Ernie5.5 HCA, H3 geometry/picture/picture-prompt/schedule, Qwen3.5 `cuda_modelopt`/`cuda_draft_config`/`cuda_drafter_open`/`cuda_mtp_*`, FlashNext `cuda_kv_arena`, CUDA `modelopt`/`nvfp4`/`fp8`; ~106 tests (ADR-242).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninety-third tranche of the synced census -- server gap eight: live Myelin routes, device live scan, serve setup, kept-probs, confidential log hooks, prompt progress, Engine::as_any/LaneHost::with_myelin_api)
+
+Server live `/v1/myelin/*` wiring, `device/read::quick` live scan, `device_cli` live scan/serve refusal, `kept_probs` route, confidential log hooks/auth scope, `prompt_progress::put`; server 1432 (+8) (ADR-243).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninety-fourth tranche of the synced census -- family batch fourteen: Qwen3.5 geometry/rope/modelopt, Ling config/CPU forward/MLA/state, Inkling2 weights/modelopt/HIP loader/native policies, FlashNext arena tests)
+
+Qwen3.5 `cuda_geometry`/`cuda_rope`/modelopt geometry, Ling `config`/`synth`/`cpu_rows`/`cpu_mla`/`cpu_state`/`cpu_forward`, Inkling2 `names`/`weights`/`modelopt`/`hip_weights`/`native_inkling2`/`native_inkling2_exl3`, FlashNext `cuda_kv_arena` remaining; ~80 tests (ADR-244).
