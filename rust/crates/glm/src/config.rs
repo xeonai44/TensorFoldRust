@@ -73,6 +73,10 @@ pub struct Config {
     pub tp_rank: u32,
     pub eos: [u32; 3],
     pub eos_n: u32,
+    /// EXL3 routed experts (config.zig's `exl3`): false for bf16/nvfp4.
+    pub exl3: bool,
+    /// Full GLM-5.3 (glm_moe_dsa): every layer MLA and no KDA.
+    pub dsa: bool,
     /// Layer i is MLA (sparse attention) when true; KDA otherwise.
     pub mla: [bool; MAX_LAYERS],
 }
@@ -116,6 +120,8 @@ impl Default for Config {
             tp_rank: 0,
             eos: [154820, 154827, 154829],
             eos_n: 3,
+            exl3: false,
+            dsa: false,
             mla: default_mla(),
         }
     }
