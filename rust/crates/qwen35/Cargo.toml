@@ -12,6 +12,7 @@ tensorfold-engine = { path = "../engine" }
 tensorfold-lanes = { path = "../lanes" }
 tensorfold-core = { path = "../core" }
 tensorfold-metal = { path = "../metal" }
+tensorfold-cuda = { path = "../cuda" }
 tensorfold-safetensors = { path = "../safetensors" }
 serde_json.workspace = true
 

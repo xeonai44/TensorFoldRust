@@ -611,3 +611,652 @@ pub fn step_range(from: usize, steps: usize) -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tensorfold_safetensors::{DType, Entry, Header};
+
+    struct Fixture {
+        names: Header,
+        data: Vec<u8>,
+        q: Entry,
+        fc2: Entry,
+        layers: usize,
+        base: bool,
+    }
+
+    fn weight(shape: &[usize]) -> Entry {
+        Entry {
+            dtype: DType::BF16,
+            shape: shape.to_vec(),
+            start: 0,
+            end: 0,
+        }
+    }
+
+    impl Fixture {
+        fn add(&mut self, name: &str, dtype: DType, shape: &[usize]) {
+            let mut e = weight(shape);
+            e.dtype = dtype;
+            e.start = self.data.len();
+            let mut n = dtype.size();
+            for v in shape {
+                n *= *v;
+            }
+            self.data.resize(self.data.len() + n, 0);
+            e.end = self.data.len();
+            self.names.insert(name.to_owned(), e);
+        }
+
+        fn set(&mut self, name: &str, i: usize, v: i32) {
+            let e = self.names.get(name).unwrap();
+            let at = e.start + i * 4;
+            self.data[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        }
+
+        fn read(&self) -> Result<Geometry, Error> {
+            let case = Case {
+                names: self.names.clone(),
+                data: &self.data,
+            };
+            read(&case, &self.q, &self.fc2, self.layers, self.base)
+        }
+    }
+
+    fn fixture() -> Fixture {
+        let mut f = Fixture {
+            names: Header::new(),
+            data: Vec::new(),
+            q: weight(&[256, 256]),
+            fc2: weight(&[256, 256]),
+            layers: 1,
+            base: false,
+        };
+        f.add("geometry", DType::I32, &[8]);
+        for (i, n) in [1, 1, 1, 1, 2, 1, 1, 1].iter().enumerate() {
+            f.set("geometry", i, *n);
+        }
+        f.add("text", DType::BF16, &[1, 256]);
+        f.add("final", DType::BF16, &[2, 512]);
+        f.add("final_norm.weight", DType::BF16, &[256]);
+        for kind in ["video", "audio"] {
+            let n = if kind == "video" { 1 } else { 2 };
+            f.add(&format!("{kind}_in.weight"), DType::F32, &[256, 4]);
+            f.add(&format!("{kind}_in.bias"), DType::F32, &[256]);
+            f.add(&format!("{kind}_out.weight"), DType::F32, &[4, 256]);
+            f.add(&format!("{kind}_out.bias"), DType::F32, &[4]);
+            f.add(kind, DType::F32, &[n, 4]);
+            f.add(&format!("{kind}_velocity"), DType::F32, &[n, 4]);
+            f.add(&format!("{kind}_step"), DType::F32, &[2, 2]);
+        }
+        f.add("condition", DType::F32, &[1, 4]);
+        f.add("cos", DType::F32, &[5, 2]);
+        f.add("sin", DType::F32, &[5, 2]);
+        f.add("adaln", DType::I32, &[2, 5]);
+        f.add("times", DType::I32, &[2, 5]);
+        f.add("tables.0", DType::BF16, &[6, 6, 256]);
+        f.add("tile_slot", DType::I32, &[5]);
+        for (i, n) in [0, 1, 2, 3, 64].iter().enumerate() {
+            f.set("tile_slot", i, *n);
+        }
+        f.add("tile_sizes", DType::I32, &[2]);
+        f.set("tile_sizes", 0, 4);
+        f.set("tile_sizes", 1, 1);
+        f
+    }
+
+    /// Mirrors `geometry_test.zig:92  test "H3 counts length and optional first-frame fields"`.
+    #[test]
+    fn h3_counts_length_and_optional_first_frame_fields() {
+        for len in 0..10 {
+            let v = [1i32, 1, 1, 0, 1, 1, 0, 0, 0];
+            if (6..=8).contains(&len) {
+                let r = counts(&v[..len]).unwrap();
+                assert_eq!(2, r.rows);
+            } else {
+                assert_eq!(Err(Error::H3BadCounts), counts(&v[..len]));
+            }
+        }
+    }
+
+    /// Mirrors `geometry_test.zig:102  test "H3 negative counts every position including held frames and audio"`.
+    #[test]
+    fn h3_negative_counts_every_position_including_held_frames_and_audio() {
+        for i in 0..8 {
+            let mut v = [1i32, 1, 1, 1, 2, 1, 1, 1];
+            v[i] = -1;
+            assert_eq!(Err(Error::H3NegativeCount), counts(&v));
+            v[i] = i32::MIN;
+            assert_eq!(Err(Error::H3NegativeCount), counts(&v));
+        }
+    }
+
+    /// Mirrors `geometry_test.zig:112  test "H3 held audio zero equal and one beyond total"`.
+    #[test]
+    fn h3_held_audio_zero_equal_and_one_beyond_total() {
+        let mut f = fixture();
+        for held in [0i32, 2] {
+            f.set("geometry", 7, held);
+            f.read().unwrap();
+        }
+        f.set("geometry", 7, 3);
+        assert_eq!(Err(Error::H3HeldAudioExceedsTotal), f.read());
+    }
+
+    /// Mirrors `geometry_test.zig:124  test "H3 empty media refusal"`.
+    #[test]
+    fn h3_empty_media_refusal() {
+        for i in [4usize, 5] {
+            let mut v = [1i32, 1, 1, 0, 1, 1];
+            v[i] = 0;
+            assert_eq!(Err(Error::H3EmptyMedia), counts(&v));
+        }
+    }
+
+    /// Mirrors `geometry_test.zig:132  test "H3 tile limits and capacities"`.
+    #[test]
+    fn h3_tile_limits_and_capacities() {
+        assert_eq!(Err(Error::H3BadTiles), counts(&[0, 1, 1, 0, 1, 1]));
+        assert_eq!(Err(Error::H3BadTiles), counts(&[1, 0, 0, 0, 1, 1]));
+        assert_eq!(
+            Err(Error::H3BadTiles),
+            counts(&[1, 32768, 1, 0, 1, 32768])
+        );
+        counts(&[1, 32767, 32767, 0, 64, 32767 * 64]).unwrap();
+        assert_eq!(
+            Err(Error::H3TileCapacity),
+            counts(&[2, 1, 1, 0, 1, 1])
+        );
+        assert_eq!(
+            Err(Error::H3TileCapacity),
+            counts(&[1, 2, 1, 0, 1, 1])
+        );
+        assert_eq!(
+            Err(Error::H3TileCapacity),
+            counts(&[1, 1, 1, 0, 65, 1])
+        );
+        assert_eq!(
+            Err(Error::H3TileCapacity),
+            counts(&[1, 1, 1, 0, 1, 65])
+        );
+        counts(&[1, 1, 1, 0, 64, 64]).unwrap();
+    }
+
+    /// Mirrors `geometry_test.zig:144  test "H3 keep zero all and beyond video tiles"`.
+    #[test]
+    fn h3_keep_zero_all_and_beyond_video_tiles() {
+        counts(&[1, 1, 0, 0, 1, 1]).unwrap();
+        counts(&[1, 1, 1, 0, 1, 1]).unwrap();
+        assert_eq!(Err(Error::H3BadKeep), counts(&[1, 1, 2, 0, 1, 1]));
+    }
+
+    /// Mirrors `geometry_test.zig:150  test "H3 row and tile count sums refuse before narrowing"`.
+    #[test]
+    fn h3_row_and_tile_count_sums_refuse_before_narrowing() {
+        assert_eq!(
+            Err(Error::H3RowCountOverflow),
+            counts(&[2147483647, 1, 1, 0, 1, 1])
+        );
+        assert_eq!(
+            Err(Error::H3RowCountOverflow),
+            counts(&[1, 1, 1, 2147483647, 1, 1])
+        );
+        assert_eq!(
+            Err(Error::H3RowCountOverflow),
+            sum(&[usize::MAX, 1])
+        );
+        assert_eq!(
+            Ok(SCALAR_MAX as usize),
+            sum(&[SCALAR_MAX as usize - 1, 1])
+        );
+    }
+
+    /// Mirrors `geometry_test.zig:157  test "H3 serialized geometry rank type and length"`.
+    #[test]
+    fn h3_serialized_geometry_rank_type_and_length() {
+        for shape in [&[][..], &[1, 8][..], &[5][..], &[9][..]] {
+            let mut f = fixture();
+            f.add("geometry", DType::I32, shape);
+            assert_eq!(Err(Error::H3BadCounts), f.read());
+        }
+        let mut f = fixture();
+        f.add("geometry", DType::F32, &[8]);
+        assert_eq!(Err(Error::H3BadCounts), f.read());
+    }
+
+    /// Mirrors `geometry_test.zig:170  test "H3 checkpoint rank alignment fused layout and layer count"`.
+    #[test]
+    fn h3_checkpoint_rank_alignment_fused_layout_and_layer_count() {
+        for shape in [&[256][..], &[255, 256][..], &[256, 255][..], &[0, 256][..]] {
+            let mut f = fixture();
+            f.q = weight(shape);
+            assert_eq!(Err(Error::H3BadCheckpointShape), f.read());
+        }
+        let mut f = fixture();
+        f.fc2 = weight(&[255, 256]);
+        assert_eq!(Err(Error::H3BadCheckpointShape), f.read());
+        f.fc2 = weight(&[256, 255]);
+        assert_eq!(Err(Error::H3BadCheckpointShape), f.read());
+        f.fc2 = weight(&[256, 256]);
+        f.layers = 0;
+        assert_eq!(Err(Error::H3BadCheckpointShape), f.read());
+        f.layers = 1;
+        f.base = true;
+        assert_eq!(Err(Error::H3BadCheckpointShape), f.read());
+        f.q = weight(&[768, 256]);
+        f.read().unwrap();
+    }
+
+    /// Mirrors `geometry_test.zig:193  test "H3 shader dimensions scalar endpoints"`.
+    #[test]
+    fn h3_shader_dimensions_scalar_endpoints() {
+        assert_eq!(Err(Error::H3BadDimension), dimension(0));
+        assert_eq!(
+            Err(Error::H3BadDimension),
+            dimension(SCALAR_MAX as usize + 1)
+        );
+        dimension(1).unwrap();
+        dimension(SCALAR_MAX as usize).unwrap();
+    }
+
+    /// Mirrors `geometry_test.zig:200  test "H3 every dimension-bearing tensor has required rank"`.
+    #[test]
+    fn h3_every_dimension_bearing_tensor_has_required_rank() {
+        for name in [
+            "video_in.weight",
+            "audio_in.weight",
+            "tables.0",
+            "cos",
+            "final",
+            "adaln",
+        ] {
+            let mut f = fixture();
+            f.add(name, DType::F32, &[1]);
+            assert_eq!(Err(Error::H3BadTensorShape), f.read(), "{name}");
+        }
+    }
+
+    /// Mirrors `geometry_test.zig:210  test "H3 zero dimensions in widths tables times and steps"`.
+    #[test]
+    fn h3_zero_dimensions_in_widths_tables_times_and_steps() {
+        let names = [
+            "video_in.weight",
+            "audio_in.weight",
+            "tables.0",
+            "final",
+            "adaln",
+        ];
+        for (i, name) in names.iter().enumerate() {
+            let mut f = fixture();
+            let shape: &[usize] = if i < 2 {
+                &[256, 0]
+            } else if i == 2 {
+                &[6, 0, 256]
+            } else {
+                &[0, 512]
+            };
+            let dtype = if i < 2 {
+                DType::F32
+            } else if i == 4 {
+                DType::I32
+            } else {
+                DType::BF16
+            };
+            f.add(name, dtype, shape);
+            assert_eq!(Err(Error::H3BadDimension), f.read(), "{name}");
+        }
+    }
+
+    /// Mirrors `geometry_test.zig:222  test "H3 rotary even nonzero and within head"`.
+    #[test]
+    fn h3_rotary_even_nonzero_and_within_head() {
+        for rot in [0usize, 1, 127, 130] {
+            let mut f = fixture();
+            f.add("cos", DType::F32, &[5, rot]);
+            assert_eq!(Err(Error::H3BadRotary), f.read(), "{rot}");
+        }
+        for rot in [2usize, 128] {
+            let mut f = fixture();
+            f.add("cos", DType::F32, &[5, rot]);
+            f.add("sin", DType::F32, &[5, rot]);
+            f.read().unwrap();
+        }
+    }
+
+    /// Mirrors `geometry_test.zig:238  test "H3 all consumed case tensors require exact shape"`.
+    #[test]
+    fn h3_all_consumed_case_tensors_require_exact_shape() {
+        let original = fixture();
+        let names: Vec<String> = original
+            .names
+            .keys()
+            .filter(|n| n.as_str() != "geometry")
+            .cloned()
+            .collect();
+        for name in names {
+            let mut f = fixture();
+            let old = f.names.get(&name).unwrap().clone();
+            let mut shape = old.shape.clone();
+            shape.push(1);
+            f.add(&name, old.dtype, &shape);
+            assert_eq!(Err(Error::H3BadTensorShape), f.read(), "{name}");
+        }
+    }
+
+    /// Mirrors `geometry_test.zig:253  test "H3 table indices negative upper bound and last valid"`.
+    #[test]
+    fn h3_table_indices_negative_upper_bound_and_last_valid() {
+        for name in ["adaln", "times"] {
+            let limit: i32 = if name == "adaln" { 6 } else { 2 };
+            let err = if limit == 6 {
+                Error::H3BadModulationIndex
+            } else {
+                Error::H3BadTimeIndex
+            };
+            let mut f = fixture();
+            f.set(name, 9, limit - 1);
+            f.read().unwrap();
+            for v in [-1, limit] {
+                f.set(name, 9, v);
+                assert_eq!(Err(err), f.read(), "{name} {v}");
+            }
+        }
+    }
+
+    /// Mirrors `geometry_test.zig:269  test "H3 tile sizes zero above64 and mismatched sum"`.
+    #[test]
+    fn h3_tile_sizes_zero_above64_and_mismatched_sum() {
+        let mut f = fixture();
+        for n in [-1, 0, 65] {
+            f.set("tile_sizes", 0, n);
+            assert_eq!(Err(Error::H3BadTileSize), f.read(), "{n}");
+        }
+        f.set("tile_sizes", 0, 3);
+        assert_eq!(Err(Error::H3TileSizeMismatch), f.read());
+    }
+
+    /// Mirrors `geometry_test.zig:281  test "H3 tile slots negative capacity padding and duplicate"`.
+    #[test]
+    fn h3_tile_slots_negative_capacity_padding_and_duplicate() {
+        let mut f = fixture();
+        for n in [-1, 128, 4] {
+            f.set("tile_slot", 0, n);
+            assert_eq!(Err(Error::H3BadTileSlot), f.read(), "{n}");
+        }
+        f.set("tile_slot", 0, 1);
+        assert_eq!(Err(Error::H3DuplicateTileSlot), f.read());
+    }
+
+    /// Mirrors `geometry_test.zig:293  test "H3 tile partition separates held frames audio and generated video"`.
+    #[test]
+    fn h3_tile_partition_separates_held_frames_audio_and_generated_video() {
+        let mut f = fixture();
+        f.set("tile_slot", 0, 64);
+        f.set("tile_slot", 4, 0);
+        assert_eq!(Err(Error::H3BadTilePartition), f.read());
+    }
+
+    /// Mirrors `geometry_test.zig:302  test "H3 buffer arithmetic refuses usize and signed shader offset overflow"`.
+    #[test]
+    fn h3_buffer_arithmetic_refuses_usize_and_signed_shader_offset_overflow() {
+        let max = isize::MAX as usize;
+        assert_eq!(Ok(max), product(&[max, 1]));
+        assert_eq!(Err(Error::H3BufferSizeOverflow), product(&[max, 2]));
+        assert_eq!(
+            Err(Error::H3BufferSizeOverflow),
+            product(&[usize::MAX, 2])
+        );
+        let f = fixture();
+        let mut geometry = f.read().unwrap();
+        geometry.lines = SCALAR_MAX as usize;
+        geometry.hidden = SCALAR_MAX as usize;
+        assert_eq!(Err(Error::H3BufferSizeOverflow), geometry.buffers(false));
+    }
+
+    /// Mirrors `geometry_test.zig:316  test "H3 reader checks tensor ranges even for direct callers"`.
+    #[test]
+    fn h3_reader_checks_tensor_ranges_even_for_direct_callers() {
+        let mut f = fixture();
+        let mut e = f.names.get("geometry").unwrap().clone();
+        e.end = f.data.len() + 1;
+        f.names.insert("geometry".to_owned(), e);
+        let c = Case {
+            names: f.names.clone(),
+            data: &f.data,
+        };
+        assert_eq!(Err(Error::H3BadTensorRange), c.bytes("geometry"));
+    }
+
+    /// Mirrors `geometry_test.zig:327  test "H3 forward checks step and all four latent slices"`.
+    #[test]
+    fn h3_forward_checks_step_and_all_four_latent_slices() {
+        forward(5, 4, 8, 10, 10, 1, 4, 8, 4, 8).unwrap();
+        assert_eq!(
+            Err(Error::H3BadStep),
+            forward(5, 4, 8, 10, 10, 2, 4, 8, 4, 8)
+        );
+        assert_eq!(
+            Err(Error::H3BadStep),
+            forward(5, 4, 8, 10, 9, 0, 4, 8, 4, 8)
+        );
+        for i in 0..4 {
+            let mut lens = [4usize, 8, 4, 8];
+            lens[i] += 1;
+            assert_eq!(
+                Err(Error::H3BadLatentLength),
+                forward(5, 4, 8, 10, 10, 0, lens[0], lens[1], lens[2], lens[3])
+            );
+        }
+        step_range(0, 1).unwrap();
+        assert_eq!(Err(Error::H3BadStep), step_range(1, 1));
+    }
+
+    /// Mirrors `geometry_test.zig:345  test "H3 serialized legacy six and seven count cases remain admitted"`.
+    #[test]
+    fn h3_serialized_legacy_six_and_seven_count_cases_remain_admitted() {
+        for len in [6usize, 7] {
+            let mut f = fixture();
+            let v = [1i32, 1, 1, 1, 2, 1, 1];
+            f.add("geometry", DType::I32, &[len]);
+            for (i, n) in v[..len].iter().enumerate() {
+                f.set("geometry", i, *n);
+            }
+            if len == 6 {
+                f.add("cos", DType::F32, &[4, 2]);
+                f.add("sin", DType::F32, &[4, 2]);
+                f.add("adaln", DType::I32, &[2, 4]);
+                f.add("times", DType::I32, &[2, 4]);
+                f.add("tile_slot", DType::I32, &[4]);
+                for (i, n) in [0, 1, 2, 64].iter().enumerate() {
+                    f.set("tile_slot", i, *n);
+                }
+                f.set("tile_sizes", 0, 3);
+            }
+            let got = f.read().unwrap();
+            assert_eq!(0, got.layout.held_audio);
+            assert_eq!(if len == 6 { 0 } else { 1 }, got.layout.condition);
+        }
+    }
+
+    /// Mirrors `geometry_test.zig:368  test "H3 serialized full64 tiles no text or held frame and last valid slots"`.
+    #[test]
+    fn h3_serialized_full64_tiles_no_text_or_held_frame_and_last_valid_slots() {
+        let mut f = fixture();
+        let v = [1i32, 1, 0, 0, 64, 64, 0, 64];
+        for (i, n) in v.iter().enumerate() {
+            f.set("geometry", i, *n);
+        }
+        f.add("text", DType::BF16, &[0, 256]);
+        for kind in ["video", "audio"] {
+            f.add(kind, DType::F32, &[64, 4]);
+            f.add(&format!("{kind}_velocity"), DType::F32, &[64, 4]);
+        }
+        f.add("cos", DType::F32, &[128, 2]);
+        f.add("sin", DType::F32, &[128, 2]);
+        f.add("adaln", DType::I32, &[2, 128]);
+        f.add("times", DType::I32, &[2, 128]);
+        f.add("tile_slot", DType::I32, &[128]);
+        for i in 0..128 {
+            f.set("tile_slot", i, i as i32);
+        }
+        f.set("tile_sizes", 0, 64);
+        f.set("tile_sizes", 1, 64);
+        f.read().unwrap();
+    }
+
+    /// MiniMax-H3-Image's case: text and picture rows only, no audio tensor, two rows in two tiles.
+    fn picture_fixture() -> Fixture {
+        let mut f = Fixture {
+            names: Header::new(),
+            data: Vec::new(),
+            q: weight(&[768, 256]),
+            fc2: weight(&[256, 256]),
+            layers: 1,
+            base: true,
+        };
+        f.add("geometry", DType::I32, &[6]);
+        for (i, n) in [1, 1, 1, 1, 0, 1].iter().enumerate() {
+            f.set("geometry", i, *n);
+        }
+        f.add("text", DType::BF16, &[1, 256]);
+        f.add("final", DType::BF16, &[2, 512]);
+        f.add("final_norm.weight", DType::BF16, &[256]);
+        f.add("video_in.weight", DType::F32, &[256, 96]);
+        f.add("video_in.bias", DType::F32, &[256]);
+        f.add("video_out.weight", DType::F32, &[96, 256]);
+        f.add("video_out.bias", DType::F32, &[96]);
+        f.add("video", DType::F32, &[1, 96]);
+        f.add("video_velocity", DType::F32, &[1, 96]);
+        f.add("video_step", DType::F32, &[2, 2]);
+        f.add("cos", DType::F32, &[2, 2]);
+        f.add("sin", DType::F32, &[2, 2]);
+        f.add("adaln", DType::I32, &[2, 2]);
+        f.add("times", DType::I32, &[2, 2]);
+        f.add("tables.0", DType::BF16, &[6, 6, 256]);
+        f.add("tile_slot", DType::I32, &[2]);
+        f.set("tile_slot", 1, 64);
+        f.add("tile_sizes", DType::I32, &[2]);
+        f.set("tile_sizes", 0, 1);
+        f.set("tile_sizes", 1, 1);
+        f
+    }
+
+    /// Mirrors `geometry_test.zig:426  test "H3 picture case without audio rows or tensors is admitted"`.
+    #[test]
+    fn h3_picture_case_without_audio_rows_or_tensors_is_admitted() {
+        let mut f = picture_fixture();
+        let got = f.read().unwrap();
+        assert_eq!(0, got.layout.audio);
+        assert_eq!(0, got.audio_in);
+        assert_eq!(96, got.video_in);
+        assert_eq!(2, got.layout.rows);
+        f.add("geometry", DType::I32, &[7]);
+        for (i, n) in [1, 1, 1, 1, 0, 1, 1].iter().enumerate() {
+            f.set("geometry", i, *n);
+        }
+        f.add("condition", DType::F32, &[1, 96]);
+        for name in ["cos", "sin"] {
+            f.add(name, DType::F32, &[3, 2]);
+        }
+        for name in ["adaln", "times"] {
+            f.add(name, DType::I32, &[2, 3]);
+        }
+        f.add("tile_slot", DType::I32, &[3]);
+        for (i, n) in [0, 1, 64].iter().enumerate() {
+            f.set("tile_slot", i, *n);
+        }
+        f.set("tile_sizes", 0, 2);
+        assert_eq!(1, f.read().unwrap().layout.condition);
+    }
+
+    /// Mirrors `geometry_test.zig:447  test "H3 picture case refuses audio rows and every audio tensor"`.
+    #[test]
+    fn h3_picture_case_refuses_audio_rows_and_every_audio_tensor() {
+        let mut f = picture_fixture();
+        f.set("geometry", 4, 1);
+        assert_eq!(Err(Error::H3PictureHasAudio), f.read());
+        for name in &AUDIO_TENSORS[1..] {
+            let mut h = picture_fixture();
+            h.add(name, DType::F32, &[1, 4]);
+            assert_eq!(Err(Error::H3PictureHasAudio), h.read(), "{name}");
+        }
+        // with audio's input projection it is a clip's case, which needs
+        // audio rows and all of audio's tensors as before
+        let mut h = picture_fixture();
+        h.add("audio_in.weight", DType::F32, &[256, 4]);
+        assert_eq!(Err(Error::H3EmptyMedia), h.read());
+        h.set("geometry", 4, 1);
+        assert_eq!(Err(Error::MissingTensor), h.read());
+    }
+
+    /// Mirrors `geometry_test.zig:466  test "H3 picture counts: no audio, held or generated, and a picture still needs its rows"`.
+    #[test]
+    fn h3_picture_counts_no_audio_held_or_generated_and_a_picture_still_needs_its_rows() {
+        counts_for(&[1, 1, 1, 1, 0, 1], false).unwrap();
+        assert_eq!(
+            Err(Error::H3PictureHasAudio),
+            counts_for(&[1, 1, 1, 1, 1, 1], false)
+        );
+        assert_eq!(
+            Err(Error::H3HeldAudioExceedsTotal),
+            counts_for(&[1, 1, 1, 1, 0, 1, 0, 1], false)
+        );
+        assert_eq!(
+            Err(Error::H3EmptyMedia),
+            counts_for(&[1, 1, 1, 1, 0, 0], false)
+        );
+        assert_eq!(
+            Err(Error::H3EmptyMedia),
+            counts_for(&[1, 1, 1, 1, 0, 1], true)
+        );
+        assert_eq!(
+            Err(Error::H3EmptyMedia),
+            counts(&[1, 1, 1, 1, 0, 1])
+        );
+    }
+
+    /// Mirrors `geometry_test.zig:476  test "H3 picture step heads: one per step, read at its step, never in a clip"`.
+    #[test]
+    fn h3_picture_step_heads_one_per_step_read_at_its_step_never_in_a_clip() {
+        let mut f = picture_fixture();
+        assert!(!f.read().unwrap().step_heads);
+        f.add("video_out.weight", DType::F32, &[2, 96, 256]);
+        assert_eq!(Err(Error::H3BadTensorShape), f.read());
+        f.add("video_out.bias", DType::F32, &[2, 96]);
+        assert!(f.read().unwrap().step_heads);
+        f.add("video_out.weight", DType::F32, &[3, 96, 256]);
+        f.add("video_out.bias", DType::F32, &[3, 96]);
+        assert_eq!(Err(Error::H3StepHeadCount), f.read());
+        // a clip's case keeps its single head
+        let mut clip = fixture();
+        clip.add("video_out.weight", DType::F32, &[2, 4, 256]);
+        clip.add("video_out.bias", DType::F32, &[2, 4]);
+        assert_eq!(Err(Error::H3BadTensorShape), clip.read());
+        let plain = fixture();
+        assert!(!plain.read().unwrap().step_heads);
+    }
+
+    /// Mirrors `geometry_test.zig:498  test "H3 step head offsets: step i reads head i, one head reads 0, a rescheduled run is refused"`.
+    #[test]
+    fn h3_step_head_offsets_step_i_reads_head_i_one_head_reads_0_rescheduled_refused() {
+        assert_eq!(Ok([0, 0]), head_offsets(0, 5, 8, 96, 5376));
+        assert_eq!(Ok([0, 0]), head_offsets(6, 0, 6, 96, 5376));
+        assert_eq!(
+            Ok([5 * 96 * 5376 * 4, 5 * 96 * 4]),
+            head_offsets(6, 5, 6, 96, 5376)
+        );
+        assert_eq!(
+            Err(Error::H3BadStep),
+            head_offsets(6, 6, 6, 96, 5376)
+        );
+        assert_eq!(
+            Err(Error::H3StepHeadCount),
+            head_offsets(6, 0, 8, 96, 5376)
+        );
+        assert_eq!(
+            Err(Error::H3StepHeadCount),
+            head_offsets(6, 0, 4, 96, 5376)
+        );
+    }
+}

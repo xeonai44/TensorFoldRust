@@ -547,3 +547,413 @@ pub fn front_tensors(g: Refiner) -> [(&'static str, &'static str, Shape); 3] {
         ),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::qwen_copy;
+    use tensorfold_core::picture::Rgb;
+    use tensorfold_core::picture_resample::{self, Filter, Kind, View};
+
+    const MARKS: Marks = Marks {
+        start: 151652,
+        image: 151655,
+        end: 151653,
+    };
+
+    fn wy_hash(text: &str) -> u32 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in text.bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x1000_0000_01b3);
+        }
+        h as u32
+    }
+
+    /// One id per segment: a hash of the whole text, so a segment merged with
+    /// its neighbour would show.
+    struct Whole;
+
+    impl Tokenizer for Whole {
+        fn encode(&mut self, text: &str) -> Result<Vec<u32>, Error> {
+            Ok(vec![wy_hash(text)])
+        }
+    }
+
+    /// One id per byte.
+    struct Bytes;
+
+    impl Tokenizer for Bytes {
+        fn encode(&mut self, text: &str) -> Result<Vec<u32>, Error> {
+            Ok(text.bytes().map(u32::from).collect())
+        }
+    }
+
+    /// Mirrors `picture_prompt_test.zig:31  test "h3 prompt: t2i's ids are the prompt's alone, every row tagged text"`.
+    #[test]
+    fn h3_prompt_t2is_ids_are_the_prompts_alone_every_row_tagged_text() {
+        let p = present(&mut Bytes, MARKS, &[], "A red fox").unwrap();
+        assert_eq!(
+            b"A red fox".iter().map(|c| u32::from(*c)).collect::<Vec<_>>(),
+            p.ids
+        );
+        for t in &p.tags {
+            assert_eq!(TAG_TEXT, *t);
+        }
+        assert_eq!(
+            Err(Error::H3EmptyPrompt),
+            present(&mut Bytes, MARKS, &[], "")
+        );
+    }
+
+    /// Mirrors `picture_prompt_test.zig:40  test "h3 prompt: each reference's label and the prompt tokenised alone, vision blocks between, tags 0 inside"`.
+    #[test]
+    fn h3_prompt_each_references_label_and_prompt_tokenised_alone_vision_blocks_between() {
+        let p = present(&mut Whole, MARKS, &[2, 3], "Put <Picture 1> on <Picture 2>").unwrap();
+        let s = MARKS.start;
+        let i = MARKS.image;
+        let e = MARKS.end;
+        assert_eq!(
+            vec![
+                wy_hash("Picture 1: "),
+                s,
+                i,
+                i,
+                e,
+                wy_hash("Picture 2: "),
+                s,
+                i,
+                i,
+                i,
+                e,
+                wy_hash("Put <Picture 1> on <Picture 2>")
+            ],
+            p.ids
+        );
+        assert_eq!(vec![1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1], p.tags);
+        assert_eq!(vec![2, 7], p.at);
+        assert_eq!(
+            Err(Error::H3BadVisionGrid),
+            present(&mut Whole, MARKS, &[0], "x")
+        );
+    }
+
+    /// Mirrors `picture_prompt_test.zig:53  test "h3 prompt: the image pads' rows, each reference's run in order"`.
+    #[test]
+    fn h3_prompt_image_pads_rows_each_references_run_in_order() {
+        let p = present(&mut Whole, MARKS, &[2, 3], "x").unwrap();
+        let rows = pads(&p, MARKS, &[2, 3]).unwrap();
+        assert_eq!(vec![2, 3, 7, 8, 9], rows);
+        assert_eq!(Err(Error::H3BadVisionGrid), pads(&p, MARKS, &[3, 3]));
+    }
+
+    /// Mirrors `picture_prompt_test.zig:63  test "h3 prompt: each segment cut to its first 4,096 tokens on its own"`.
+    #[test]
+    fn h3_prompt_each_segment_cut_to_first_4096_tokens_on_its_own() {
+        let long: String = (0..5000).map(|k| (b'a' + (k % 26) as u8) as char).collect();
+        let p = present(&mut Bytes, MARKS, &[1], &long).unwrap();
+        let label = "Picture 1: ".len();
+        assert_eq!(label + 3 + 4096, p.ids.len());
+        assert_eq!(
+            vec![u32::from(b'P'), u32::from(b'i'), u32::from(b'c')],
+            p.ids[..3]
+        );
+        assert_eq!(u32::from(b'a' + (4095 % 26) as u8), p.ids[p.ids.len() - 1]);
+        assert_eq!(p.ids.len(), p.tags.len());
+    }
+
+    /// Mirrors `picture_prompt_test.zig:77  test "h3 prompt: a reference's vision tokens are grid_h x grid_w / 4"`.
+    #[test]
+    fn h3_prompt_a_references_vision_tokens_are_grid_h_x_grid_w_over_4() {
+        assert_eq!(1024, vision_tokens(64, 64).unwrap());
+        assert_eq!(6, vision_tokens(4, 6).unwrap());
+        assert_eq!(2 * 51, vision_tokens(4, 102).unwrap());
+        assert_eq!(Err(Error::H3BadVisionGrid), vision_tokens(3, 4));
+        assert_eq!(Err(Error::H3BadVisionGrid), vision_tokens(0, 4));
+    }
+
+    /// Mirrors `picture_prompt_test.zig:85  test "h3 prompt: positions count up through text and sit on a reference's merged grid"`.
+    #[test]
+    fn h3_prompt_positions_count_up_through_text_and_sit_on_a_references_merged_grid() {
+        let t2i = present(&mut Bytes, MARKS, &[], "abc").unwrap();
+        let flat = positions(&t2i, MARKS, &[]).unwrap();
+        assert_eq!(
+            vec![[0, 0, 0], [1, 1, 1], [2, 2, 2]],
+            flat
+        );
+        let edit = present(&mut Whole, MARKS, &[6], "x").unwrap();
+        let pos = positions(&edit, MARKS, &[[4, 6]]).unwrap();
+        let want = [
+            [0, 0, 0],
+            [1, 1, 1],
+            [2, 2, 2],
+            [2, 2, 3],
+            [2, 2, 4],
+            [2, 3, 2],
+            [2, 3, 3],
+            [2, 3, 4],
+            [5, 5, 5],
+            [6, 6, 6],
+        ];
+        assert_eq!(&want[..], pos.as_slice());
+        assert_eq!(Err(Error::H3BadVisionGrid), positions(&edit, MARKS, &[[4, 4]]));
+    }
+
+    /// Mirrors `picture_prompt_test.zig:102  test "h3 prompt: rotary frequency i turns by its interleaved axis' position, rounded to bf16"`.
+    #[test]
+    fn h3_prompt_rotary_frequency_i_turns_by_its_interleaved_axis_position() {
+        let pos = [[3, 3, 3], [5, 7, 9]];
+        let mut cos = vec![0f32; 2 * 64];
+        let mut sin = vec![0f32; 2 * 64];
+        rotary(&mut cos, &mut sin, &pos, 5e6, [24, 20, 20]);
+        let want = |p: i32, i: usize, s: bool| -> f32 {
+            let freq: f32 = 1.0 / 5e6f32.powf((2 * i) as f32 / 128.0);
+            let angle: f64 = f64::from(p as f32 * freq);
+            bf16_round::round32((if s { angle.sin() } else { angle.cos() }) as f32)
+        };
+        for (i, v) in cos[..64].iter().enumerate() {
+            assert_eq!(want(3, i, false), *v, "cos {i}");
+        }
+        let axis = [
+            (0, 5),
+            (1, 7),
+            (2, 9),
+            (3, 5),
+            (58, 7),
+            (59, 9),
+            (60, 5),
+            (61, 5),
+            (62, 5),
+            (63, 5),
+        ];
+        for (i, p) in axis {
+            assert_eq!(want(p, i, false), cos[64 + i], "cos {i}");
+            assert_eq!(want(p, i, true), sin[64 + i], "sin {i}");
+        }
+        assert_ne!(cos[64 + 1], want(5, 1, false));
+        for v in &cos {
+            assert_eq!(*v, bf16_round::round32(*v));
+        }
+    }
+
+    /// Mirrors `picture_prompt_test.zig:128  test "h3 prompt: the Qwen bound keeps a 1,024 short edge and snaps scaled sides to 32, ties to even"`.
+    #[test]
+    fn h3_prompt_qwen_bound_keeps_1024_short_edge_and_snaps_to_32() {
+        assert_eq!(
+            Size {
+                width: 1024,
+                height: 1536
+            },
+            qwen_bound(512, 768).unwrap()
+        );
+        assert_eq!(
+            Size {
+                width: 1376,
+                height: 1024
+            },
+            qwen_bound(2048, 1536).unwrap()
+        );
+        assert_eq!(
+            Size {
+                width: 1024,
+                height: 1050
+            },
+            qwen_bound(1024, 1050).unwrap()
+        );
+        assert_eq!(
+            Size {
+                width: 1024,
+                height: 1024
+            },
+            qwen_bound(2048, 2080).unwrap()
+        );
+        assert_eq!(
+            Size {
+                width: 1088,
+                height: 1024
+            },
+            qwen_bound(2144, 2048).unwrap()
+        );
+        assert_eq!(
+            Err(qwen_copy::Error::H3ReferenceTooSmall),
+            qwen_bound(31, 1024)
+        );
+        assert_eq!(
+            Size {
+                width: 1024,
+                height: 1056
+            },
+            qwen_processed(
+                Size {
+                    width: 1024,
+                    height: 1050
+                },
+                65536,
+                16777216
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            Size {
+                width: 1376,
+                height: 1024
+            },
+            qwen_processed(
+                Size {
+                    width: 1376,
+                    height: 1024
+                },
+                65536,
+                16777216
+            )
+            .unwrap()
+        );
+    }
+
+    /// Mirrors `picture_prompt_test.zig:142  test "h3 prompt: the Qwen copy keeps a 1,024 short edge's pixels and resamples others with Pillow's LANCZOS"`.
+    #[test]
+    fn h3_prompt_qwen_copy_keeps_1024_short_edge_pixels_and_resamples_others() {
+        let kept_len = 1024 * 1040 * 3;
+        let kept_px: Vec<u8> = (0..kept_len).map(|i| (i * 37 + 11) as u8).collect();
+        let kept = qwen_copy(&Rgb {
+            width: 1040,
+            height: 1024,
+            pixels: kept_px.clone(),
+        })
+        .unwrap();
+        assert_eq!(1040, kept.width);
+        assert_eq!(kept_px, kept.pixels);
+        let small: Vec<u8> = (0..40 * 48 * 3).map(|i| (i * 53 + 7) as u8).collect();
+        let grown = qwen_copy(&Rgb {
+            width: 40,
+            height: 48,
+            pixels: small.clone(),
+        })
+        .unwrap();
+        assert_eq!(
+            Size {
+                width: 1024,
+                height: 1216
+            },
+            Size {
+                width: grown.width,
+                height: grown.height
+            }
+        );
+        let view = View::of(&small, 40, 48);
+        let lanczos = picture_resample::resize_with(Kind::Pillow, Filter::Lanczos, view, 1024, 1216);
+        let cubic = picture_resample::resize_with(Kind::Pillow, Filter::Bicubic, view, 1024, 1216);
+        assert_eq!(lanczos, grown.pixels);
+        assert_ne!(cubic, grown.pixels);
+    }
+
+    const ENCODER_CONFIG: &str = r#"{"model_type": "qwen3_vl", "image_token_id": 151655, "vision_start_token_id": 151652, "vision_end_token_id": 151653,
+ "text_config": {"attention_bias": false, "head_dim": 128, "hidden_act": "silu", "hidden_size": 5120,
+  "intermediate_size": 25600, "num_attention_heads": 64, "num_hidden_layers": 64, "num_key_value_heads": 8,
+  "rms_norm_eps": 1e-06, "rope_scaling": {"mrope_interleaved": true, "mrope_section": [24, 20, 20],
+  "rope_type": "default"}, "rope_theta": 5000000, "vocab_size": 151936},
+ "vision_config": {"out_hidden_size": 5120, "patch_size": 16, "spatial_merge_size": 2, "temporal_patch_size": 2}}"#;
+
+    fn refused(
+        want: Error,
+        json: &str,
+        from: &str,
+        to: &str,
+        check: fn(&str) -> Result<(), Error>,
+    ) {
+        let changed = json.replace(from, to);
+        assert_ne!(changed, json);
+        let got = check(&changed);
+        assert_eq!(Err(want), got, "{changed}");
+    }
+
+    /// Mirrors `picture_prompt_test.zig:185  test "h3 prompt: only the released Qwen3-VL text encoder's config passes"`.
+    #[test]
+    fn h3_prompt_only_released_qwen3_vl_text_encoder_config_passes() {
+        let e = check_encoder(ENCODER_CONFIG).unwrap();
+        assert_eq!(RELEASED_TEXT, e.text);
+        assert_eq!(MARKS, e.marks);
+        let no = Error::H3UnsupportedPromptModel;
+        refused(no, ENCODER_CONFIG, "\"qwen3_vl\"", "\"qwen3_5\"", |s| check_encoder(s).map(|_| ()));
+        refused(no, ENCODER_CONFIG, "\"num_key_value_heads\": 8", "\"num_key_value_heads\": 4", |s| check_encoder(s).map(|_| ()));
+        refused(no, ENCODER_CONFIG, "1e-06", "1e-05", |s| check_encoder(s).map(|_| ()));
+        refused(no, ENCODER_CONFIG, "5000000", "1000000", |s| check_encoder(s).map(|_| ()));
+        refused(no, ENCODER_CONFIG, "[24, 20, 20]", "[16, 24, 24]", |s| check_encoder(s).map(|_| ()));
+        refused(no, ENCODER_CONFIG, "\"mrope_interleaved\": true", "\"mrope_interleaved\": false", |s| check_encoder(s).map(|_| ()));
+        refused(no, ENCODER_CONFIG, "\"attention_bias\": false", "\"attention_bias\": true", |s| check_encoder(s).map(|_| ()));
+        refused(no, ENCODER_CONFIG, "\"spatial_merge_size\": 2", "\"spatial_merge_size\": 4", |s| check_encoder(s).map(|_| ()));
+        refused(Error::H3BadPromptConfig, ENCODER_CONFIG, "\"image_token_id\"", "\"video_token_id\"", |s| check_encoder(s).map(|_| ()));
+    }
+
+    const TRANSFORMER_CONFIG: &str = r#"{"hidden_size": 5376, "num_layers": 50, "token_refiner_num_layers": 2, "num_attention_heads": 56,
+ "attention_head_dim": 128, "ffn_hidden_size": 14336, "text_dim": 5120, "norm_eps": 1e-05,
+ "qk_norm_eps": 1e-05, "final_norm_eps": 1e-05, "audio_enabled": false}"#;
+
+    /// Mirrors `picture_prompt_test.zig:212  test "h3 prompt: the transformer's text front end at the released geometry, its epsilons read"`.
+    #[test]
+    fn h3_prompt_transformers_text_front_end_at_released_geometry() {
+        assert_eq!(RELEASED_REFINER, check_refiner(TRANSFORMER_CONFIG).unwrap());
+        let other = TRANSFORMER_CONFIG.replace(
+            "\"qk_norm_eps\": 1e-05",
+            "\"qk_norm_eps\": 1e-06",
+        );
+        assert_eq!(1e-6, check_refiner(&other).unwrap().qk_eps);
+        let no = Error::H3UnsupportedPromptModel;
+        refused(no, TRANSFORMER_CONFIG, "\"text_dim\": 5120", "\"text_dim\": 4096", |s| check_refiner(s).map(|_| ()));
+        refused(no, TRANSFORMER_CONFIG, "\"token_refiner_num_layers\": 2", "\"token_refiner_num_layers\": 3", |s| check_refiner(s).map(|_| ()));
+        refused(no, TRANSFORMER_CONFIG, "\"ffn_hidden_size\": 14336", "\"ffn_hidden_size\": 14335", |s| check_refiner(s).map(|_| ()));
+        refused(Error::H3BadPromptConfig, TRANSFORMER_CONFIG, "\"final_norm_eps\": 1e-05", "\"final_norm_eps\": 0", |s| check_refiner(s).map(|_| ()));
+    }
+
+    /// Mirrors `picture_prompt_test.zig:228  test "h3 prompt: the text model's tensor prefix, the vision tower's names left out"`.
+    #[test]
+    fn h3_prompt_text_models_tensor_prefix_vision_names_left_out() {
+        let names = [
+            "model.visual.blocks.0.norm1.weight",
+            "model.visual.layers.0.input_layernorm.weight",
+            "lm_head.weight",
+            "model.language_model.layers.0.input_layernorm.weight",
+            "model.language_model.layers.1.input_layernorm.weight",
+        ];
+        assert_eq!("model.language_model.", text_prefix(&names).unwrap());
+        assert_eq!("", text_prefix(&["layers.0.input_layernorm.weight"]).unwrap());
+        assert_eq!(Err(Error::H3NoTextModel), text_prefix(&names[..3]));
+        assert_eq!(
+            Err(Error::H3AmbiguousTextModel),
+            text_prefix(&[
+                "a.layers.0.input_layernorm.weight",
+                "b.layers.0.input_layernorm.weight"
+            ])
+        );
+    }
+
+    /// Mirrors `picture_prompt_test.zig:236  test "h3 prompt: the tensor tables follow their structs' fields, at the released shapes"`.
+    #[test]
+    fn h3_prompt_tensor_tables_follow_their_structs_fields_at_released_shapes() {
+        let layer = layer_tensors(RELEASED_TEXT);
+        for (i, name) in [
+            "norm1", "norm2", "q", "k", "v", "o", "q_norm", "k_norm", "gate", "up", "down",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(*name, layer[i].0);
+        }
+        let block = block_tensors(RELEASED_REFINER);
+        for (i, name) in [
+            "norm1", "norm2", "qkv", "q_norm", "k_norm", "out", "fc1", "fc2",
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(*name, block[i].0);
+        }
+        assert_eq!([8192, 5120], layer[2].2);
+        assert_eq!([1024, 5120], layer[3].2);
+        assert_eq!([5120, 25600], layer[10].2);
+        assert_eq!([21504, 5376], block[2].2);
+        assert_eq!([5376, 7168], block[5].2);
+        assert_eq!([28672, 5376], block[6].2);
+        assert_eq!([5376, 5120], front_tensors(RELEASED_REFINER)[0].2);
+    }
+}

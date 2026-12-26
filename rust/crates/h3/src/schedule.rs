@@ -513,3 +513,174 @@ mod tests {
         assert_eq!(p.index[5..10], [2, 3, 4, 1, 2]);
     }
 }
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+    use crate::modulation_shape as m;
+    use tensorfold_safetensors::{DType, Entry};
+
+    fn entry(shape: &[usize]) -> Entry {
+        Entry {
+            dtype: DType::BF16,
+            shape: shape.to_vec(),
+            start: 0,
+            end: 0,
+        }
+    }
+
+    /// Mirrors `schedule_geometry_test.zig:12  test "H3 schedule geometry rejects empty nodes counts and invalid points"`.
+    #[test]
+    fn h3_schedule_geometry_rejects_empty_nodes_counts_and_invalid_points() {
+        assert_eq!(Err(Error::H3BadSchedule), spread(&[], 1));
+        assert_eq!(Err(Error::H3BadDimension), spread(&[0.5], 0));
+        for n in [0usize, 1] {
+            assert_eq!(Err(Error::H3BadSchedule), Schedule::from_points(n, 3.0));
+        }
+        assert_eq!(
+            Err(Error::H3RowCountOverflow),
+            points_for_steps(i32::MAX as usize)
+        );
+        assert_eq!(Ok(2), points_for_steps(1));
+        Schedule::from_points(2, 3.0).unwrap();
+        assert_eq!(Err(Error::H3BadSchedule), Schedule::from_nodes(&[], 3.0));
+        for n in [-1.0, 0.0, 1.1, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                Err(Error::H3BadSchedule),
+                Schedule::from_nodes(&[n], 3.0)
+            );
+        }
+        for shift in [0.0, -1.0, f64::INFINITY, f64::NAN] {
+            assert_eq!(
+                Err(Error::H3BadSchedule),
+                Schedule::from_nodes(&[1.0], shift)
+            );
+        }
+        assert_eq!(Err(Error::BadContract), contract("[]", None, None));
+        assert_eq!(
+            Err(Error::BadContract),
+            contract(r#"{"dmd_denoising_steps":4}"#, None, None)
+        );
+    }
+
+    /// Mirrors `schedule_geometry_test.zig:29  test "H3 schedule plan refuses mismatched schedules held rows sums and invalid timesteps"`.
+    #[test]
+    fn h3_schedule_plan_refuses_mismatched_schedules_held_rows_sums_and_invalid_timesteps() {
+        let r = Rows {
+            text: 1,
+            audio: 1,
+            video: 1,
+            ..Rows::default()
+        };
+        assert_eq!(Err(Error::H3BadSchedule), plan(r, &[], &[]));
+        assert_eq!(Err(Error::H3BadSchedule), plan(r, &[0.5], &[]));
+        let held = Rows {
+            held_audio: 2,
+            ..r
+        };
+        assert_eq!(
+            Err(Error::H3HeldAudioExceedsTotal),
+            plan(held, &[0.5], &[0.5])
+        );
+        let huge = Rows {
+            text: usize::MAX,
+            ..r
+        };
+        assert_eq!(
+            Err(Error::H3RowCountOverflow),
+            plan(huge, &[0.5], &[0.5])
+        );
+        for v in [-1.0f32, 1.1, f32::NAN, f32::INFINITY] {
+            assert_eq!(Err(Error::H3BadSchedule), plan(r, &[v], &[0.5]));
+        }
+        plan(r, &[0.0, 1.0], &[1.0, 0.0]).unwrap();
+    }
+
+    /// Mirrors `schedule_geometry_test.zig:45  test "H3 external schedule slices checked before Euler indexing"`.
+    #[test]
+    fn h3_external_schedule_slices_checked_before_euler_indexing() {
+        let mut v = Schedule::from_points(2, 3.0).unwrap();
+        validate(&v).unwrap();
+        v.sigmas.truncate(1);
+        assert_eq!(Err(Error::H3BadSchedule), validate(&v));
+        let mut v = Schedule::from_points(2, 3.0).unwrap();
+        v.sigmas[0] = 0.0;
+        assert_eq!(Err(Error::H3BadSchedule), validate(&v));
+        v.sigmas[0] = 1.0;
+        v.timesteps[0] = f32::NAN;
+        assert_eq!(Err(Error::H3BadSchedule), validate(&v));
+    }
+
+    /// Mirrors `schedule_geometry_test.zig:58  test "H3 embedding shape refuses zero odd rank and mismatched widths"`.
+    #[test]
+    fn h3_embedding_shape_refuses_zero_odd_rank_and_mismatched_widths() {
+        m::embedding(&entry(&[4, 2]), &entry(&[4]), &entry(&[8, 4]), &entry(&[8]), 1).unwrap();
+        assert_eq!(
+            Err(m::Error::H3BadEmbeddingShape),
+            m::embedding(&entry(&[4]), &entry(&[4]), &entry(&[8, 4]), &entry(&[8]), 1)
+        );
+        assert_eq!(
+            Err(m::Error::H3BadDimension),
+            m::embedding(&entry(&[4, 0]), &entry(&[4]), &entry(&[8, 4]), &entry(&[8]), 1)
+        );
+        assert_eq!(
+            Err(m::Error::H3BadEmbeddingShape),
+            m::embedding(&entry(&[4, 3]), &entry(&[4]), &entry(&[8, 4]), &entry(&[8]), 1)
+        );
+        assert_eq!(
+            Err(m::Error::H3BadEmbeddingShape),
+            m::embedding(&entry(&[4, 2]), &entry(&[4]), &entry(&[8, 3]), &entry(&[8]), 1)
+        );
+        assert_eq!(Ok(8), m::linear(4, 8, 4, 2, 2));
+        assert_eq!(
+            Err(m::Error::H3BadEmbeddingShape),
+            m::linear(3, 8, 4, 2, 2)
+        );
+        assert_eq!(
+            Err(m::Error::H3BadEmbeddingShape),
+            m::linear(4, 7, 4, 2, 2)
+        );
+    }
+
+    /// Mirrors `schedule_geometry_test.zig:74  test "H3 reschedule tables and projection products checked before buffers"`.
+    #[test]
+    fn h3_reschedule_tables_and_projection_products_checked_before_buffers() {
+        assert_eq!(Ok(6), m::tables(2, 256));
+        assert_eq!(Ok(4608), m::projection(2, 256, 3, 6, 256));
+        assert_eq!(
+            Err(m::Error::H3BadDimension),
+            m::tables(i32::MAX as usize, 256)
+        );
+        assert_eq!(
+            Err(m::Error::H3BadDimension),
+            m::tables(i32::MAX as usize, usize::MAX)
+        );
+        assert_eq!(
+            Err(m::Error::H3BadDimension),
+            m::projection(1, 1, 3, 6, i32::MAX as usize)
+        );
+        assert_eq!(
+            Err(m::Error::H3BadDimension),
+            m::projection(0, 256, 3, 6, 256)
+        );
+    }
+
+    /// Mirrors `schedule_geometry_test.zig:89  test "H3 held frame at timestep one has a keyframe table entry"`.
+    #[test]
+    fn h3_held_frame_at_timestep_one_has_a_keyframe_table_entry() {
+        let p = plan(
+            Rows {
+                text: 1,
+                audio: 1,
+                video: 1,
+                hold: true,
+                ..Rows::default()
+            },
+            &[1.0],
+            &[0.0],
+        )
+        .unwrap();
+        assert_eq!(&[0.0, KEYFRAME_NOISE], p.table.as_slice());
+        assert_eq!(&[1, 0, 1], p.index.as_slice());
+    }
+}
