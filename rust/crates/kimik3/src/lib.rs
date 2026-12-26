@@ -58,3 +58,24 @@ pub mod shard_header;
 pub mod dsa_config;
 
 pub mod core_safetensors;
+
+pub mod backend;
+pub mod graph;
+pub mod snapshot;
+
+#[cfg(test)]
+mod root_checks {
+    //! Port-added: the new root modules' public surface is reachable from
+    //! `kimi_k3.zig`'s `refAllDecls(@This())`.
+
+    #[test]
+    fn the_root_names_the_host_modules() {
+        let _ = (
+            std::any::type_name::<crate::graph::WeightBytes>(),
+            std::any::type_name::<crate::backend::Slot>(),
+            std::any::type_name::<crate::snapshot::Snap>(),
+        );
+        assert_eq!(crate::backend::WINDOW, 16);
+        assert_eq!(crate::graph::K31_FIXTURE.len(), 7303);
+    }
+}

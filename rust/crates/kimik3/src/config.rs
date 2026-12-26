@@ -6,24 +6,33 @@
 
 use std::collections::HashSet;
 
+use crate::dsa_config::{self, Indexer};
+
 /// Why a config refused (upstream config.zig's error set).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     BadConfig,
     TooManyLayers,
+    Dsa(dsa_config::Error),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let text = match self {
-            Error::BadConfig => "the config's fields are malformed",
-            Error::TooManyLayers => "the config names more than 128 layers",
-        };
-        write!(f, "{text}")
+        match self {
+            Error::BadConfig => f.write_str("the config's fields are malformed"),
+            Error::TooManyLayers => f.write_str("the config names more than 128 layers"),
+            Error::Dsa(e) => e.fmt(f),
+        }
     }
 }
 
 impl std::error::Error for Error {}
+
+impl From<dsa_config::Error> for Error {
+    fn from(e: dsa_config::Error) -> Self {
+        Error::Dsa(e)
+    }
+}
 
 /// A layer's mixer (upstream config.zig:4  Kind).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +44,7 @@ pub enum Kind {
 /// The text model's shape (upstream config.zig:6  Config).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    pub dsa: Option<Indexer>,
     pub hidden: u32,
     pub layers: u32,
     pub vocab: u32,
@@ -68,6 +78,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            dsa: None,
             hidden: 7168,
             layers: 93,
             vocab: 163840,
@@ -112,6 +123,19 @@ fn default_full() -> HashSet<u32> {
 }
 
 impl Config {
+    /// K3.1's evaluation-token ceiling when this config declares DSA
+    /// (upstream config.zig:32  pub fn checkEnd).
+    ///
+    /// # Errors
+    /// [`dsa_config::Error::K31ContextLimit`] past the K3.1 prefix limit.
+    pub fn check_end(&self, pos: u32, rows: u32) -> Result<(), dsa_config::Error> {
+        if self.dsa.is_some() {
+            dsa_config::check_end(pos, rows)
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn kind(&self, i: u32) -> Kind {
         if self.full_attn.contains(&i) {
             Kind::Mla
@@ -154,12 +178,16 @@ impl Config {
 pub fn parse(json: &[u8]) -> Result<Config, Error> {
     let root: serde_json::Value =
         serde_json::from_slice(json).map_err(|_| Error::BadConfig)?;
+    let root_obj = root.as_object().ok_or(Error::BadConfig)?;
     let t = root
         .get("text_config")
         .unwrap_or(&root)
         .as_object()
         .ok_or(Error::BadConfig)?;
-    let mut c = Config::default();
+    let mut c = Config {
+        dsa: dsa_config::parse(root_obj, t)?,
+        ..Config::default()
+    };
     let ints: [(&str, &str); 16] = [
         ("hidden_size", "hidden"),
         ("num_hidden_layers", "layers"),
