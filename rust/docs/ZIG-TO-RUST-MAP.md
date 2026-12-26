@@ -10420,3 +10420,9 @@ uocr 26, qwen3_asr 26, qwen35 lib 154, step5 15, qwen27 lib 270 +1 ignored, qwen
 ## Ported (Phase 3, three-thousand-two-hundred-and-twenty-fourth tranche of the synced census -- server gap15: tool_glm_cut/witness, vision_markers, sse, stream_live, queue/phase metrics, stop hook, video submit/route, parse_envelopes)
 
 Server 1588→1603 (+15) (ADR-274).
+
+## Gate follow-up to the three-thousand-two-hundred-and-twentieth through two-hundred-and-twenty-fourth tranches
+
+T1530–T1534 were merged together on the integration branch and gated as one combined tree. During the gate, hy4flash's `serde_json/arbitrary_precision` feature was found to unify across the workspace and change core/server JSON behavior; it was removed and replaced by a local raw-number JSON parser in hy4flash config.
+
+Gate: lanes 970 / 0, core 1736 / 0, engine 70 / 0, server 1603 / 0, CLI/native 528 / 0, workspace 9353 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
