@@ -10342,3 +10342,9 @@ GLM lib 237→293 (+56), integration 10 (ADR-258).
 ## Ported (Phase 3, three-thousand-two-hundred-and-ninth tranche of the synced census -- FlashNext rotary_cache, prefill, scratch sizes, kv lanes, window graph, MTP draw, pack v5 source identity and Metal kernels)
 
 FlashNext lib 291→318 (+27), pack_source 8, host 14, kernels cmp-verified (ADR-259).
+
+## Gate follow-up to the three-thousand-two-hundred-and-fifth through two-hundred-and-ninth tranches
+
+T1515–T1519 were merged together on the integration branch and gated as one combined tree.
+
+Gate: lanes 967 / 0, core 1736 / 0, engine 70 / 0, server 1555 / 0, CLI/native 528 / 0, workspace 8922 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
