@@ -695,12 +695,155 @@ fn read_model(v: &Value) -> Result<Model, Error> {
     })
 }
 
+/// Parses JSON while keeping every number token's exact source text as a
+/// string value (upstream reads config numbers as text, `config_number.zig`).
+/// Using `serde_json`'s `arbitrary_precision` feature would change the shared
+/// workspace `serde_json` build for every crate, so the tiny parser lives
+/// here and only this crate needs the raw number spelling.
+fn parse_json_preserving_numbers(bytes: &[u8]) -> Result<Value, Error> {
+    struct P<'a> {
+        b: &'a [u8],
+        i: usize,
+    }
+    impl P<'_> {
+        fn ws(&mut self) {
+            while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\r' | b'\n') {
+                self.i += 1;
+            }
+        }
+        fn value(&mut self) -> Result<Value, Error> {
+            self.ws();
+            let Some(&c) = self.b.get(self.i) else {
+                return Err(Error::UnexpectedToken);
+            };
+            match c {
+                b'{' => self.object(),
+                b'[' => self.array(),
+                b'"' => self.string().map(Value::String),
+                b't' => self.literal(b"true", Value::Bool(true)),
+                b'f' => self.literal(b"false", Value::Bool(false)),
+                b'n' => self.literal(b"null", Value::Null),
+                b'-' | b'0'..=b'9' => self.number(),
+                _ => Err(Error::UnexpectedToken),
+            }
+        }
+        fn literal(&mut self, word: &[u8], v: Value) -> Result<Value, Error> {
+            if self.b[self.i..].starts_with(word) {
+                self.i += word.len();
+                Ok(v)
+            } else {
+                Err(Error::UnexpectedToken)
+            }
+        }
+        fn string(&mut self) -> Result<String, Error> {
+            let start = self.i;
+            self.i += 1;
+            let mut escaped = false;
+            while self.i < self.b.len() {
+                let c = self.b[self.i];
+                self.i += 1;
+                if escaped {
+                    escaped = false;
+                } else if c == b'\\' {
+                    escaped = true;
+                } else if c == b'"' {
+                    let text = std::str::from_utf8(&self.b[start..self.i])
+                        .map_err(|_| Error::UnexpectedToken)?;
+                    return serde_json::from_str::<String>(text)
+                        .map_err(|_| Error::UnexpectedToken);
+                } else if c < 0x20 {
+                    return Err(Error::UnexpectedToken);
+                }
+            }
+            Err(Error::UnexpectedToken)
+        }
+        fn number(&mut self) -> Result<Value, Error> {
+            let start = self.i;
+            while self.i < self.b.len() {
+                let c = self.b[self.i];
+                if c.is_ascii_digit() || matches!(c, b'-' | b'+' | b'.' | b'e' | b'E') {
+                    self.i += 1;
+                } else {
+                    break;
+                }
+            }
+            let text = std::str::from_utf8(&self.b[start..self.i])
+                .map_err(|_| Error::UnexpectedToken)?
+                .to_owned();
+            if text.is_empty() {
+                return Err(Error::UnexpectedToken);
+            }
+            Ok(Value::String(text))
+        }
+        fn array(&mut self) -> Result<Value, Error> {
+            self.i += 1;
+            let mut out = Vec::new();
+            self.ws();
+            if self.b.get(self.i) == Some(&b']') {
+                self.i += 1;
+                return Ok(Value::Array(out));
+            }
+            loop {
+                out.push(self.value()?);
+                self.ws();
+                match self.b.get(self.i) {
+                    Some(b',') => self.i += 1,
+                    Some(b']') => {
+                        self.i += 1;
+                        return Ok(Value::Array(out));
+                    }
+                    _ => return Err(Error::UnexpectedToken),
+                }
+            }
+        }
+        fn object(&mut self) -> Result<Value, Error> {
+            self.i += 1;
+            let mut out = Map::new();
+            self.ws();
+            if self.b.get(self.i) == Some(&b'}') {
+                self.i += 1;
+                return Ok(Value::Object(out));
+            }
+            loop {
+                self.ws();
+                if self.b.get(self.i) != Some(&b'"') {
+                    return Err(Error::UnexpectedToken);
+                }
+                let key = self.string()?;
+                self.ws();
+                if self.b.get(self.i) != Some(&b':') {
+                    return Err(Error::UnexpectedToken);
+                }
+                self.i += 1;
+                let val = self.value()?;
+                out.insert(key, val);
+                self.ws();
+                match self.b.get(self.i) {
+                    Some(b',') => self.i += 1,
+                    Some(b'}') => {
+                        self.i += 1;
+                        return Ok(Value::Object(out));
+                    }
+                    _ => return Err(Error::UnexpectedToken),
+                }
+            }
+        }
+    }
+    let mut p = P { b: bytes, i: 0 };
+    let v = p.value()?;
+    p.ws();
+    if p.i != bytes.len() {
+        return Err(Error::UnexpectedToken);
+    }
+    Ok(v)
+}
+
 /// Upstream: `config.zig:236  pub fn parse`.
 ///
 /// # Errors
 /// A malformed schema, numeric text, or failed [`Model::validate`].
 pub fn parse(bytes: &[u8]) -> Result<Model, Error> {
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| Error::UnexpectedToken)?;
+    let value = parse_json_preserving_numbers(bytes)?;
     let model = read_model(&value)?;
     model.validate()?;
     Ok(model)
