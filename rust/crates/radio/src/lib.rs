@@ -7,6 +7,7 @@
 pub mod config;
 pub mod image;
 pub mod position;
+pub mod radio;
 pub mod rows;
 pub mod video;
 pub mod weights;

@@ -156,6 +156,89 @@ pub fn validate(header: &Header, hidden: u32) -> Result<()> {
     Ok(())
 }
 
+/// The replaced frequency (RoPE before #1852), kept as a reference: Zig's f32
+/// pow, an fp32 reciprocal.
+///
+/// Upstream: `vision.zig:374  fn replacedInv`.
+fn replaced_inv(i: usize) -> f32 {
+    // Rust's f32::powf (libm powf) agrees with the fp64-then-f32 path on this
+    // platform, where Zig's std.math.pow(f32) builtins moved 8 of 24 words by
+    // up to 2 ulp (upstream vision.zig:441,449).
+    let e = (2 * i) as f32 / (HEAD_DIM / 2) as f32;
+    1.0 / 10000.0f32.powf(e)
+}
+
+fn f32_of(h: u16) -> f32 {
+    f32::from_bits(u32::from(h) << 16)
+}
+
+/// The encoder's 2D RoPE for a g x g grid: dims [w | h] freqs, pairs repeated,
+/// bf16 angles, bf16 cos and sin.
+/// Upstream: `vision.zig:294  fn rope`.
+#[must_use]
+pub fn rope(g: usize) -> (Vec<u16>, Vec<u16>) {
+    let half = HEAD_DIM / 2; // 48 dims an axis: 24 frequencies, each twice
+    let mut inv = [0f32; HEAD_DIM / 4];
+    tensorfold_core::rope_freq::inverse_frequencies(10000.0, half, &mut inv);
+    let mut cs = vec![0u16; g * g * HEAD_DIM];
+    let mut sn = vec![0u16; g * g * HEAD_DIM];
+    for r in 0..g {
+        for c in 0..g {
+            for d in 0..HEAD_DIM {
+                let axis_pos = if d < half { c } else { r } as f32;
+                let i = (d % half) / 2;
+                let angle = f32_of(tensorfold_core::bf16_round::bits(axis_pos * inv[i]));
+                let at = (r * g + c) * HEAD_DIM + d;
+                cs[at] = tensorfold_core::bf16_round::bits(angle.cos());
+                sn[at] = tensorfold_core::bf16_round::bits(angle.sin());
+            }
+        }
+    }
+    (cs, sn)
+}
+
+/// The replaced rope: its frequencies through the same bf16 angles and bf16 cos
+/// and sin.
+/// Upstream: `vision.zig:379  fn replacedRope`.
+#[must_use]
+pub fn replaced_rope(g: usize) -> (Vec<u16>, Vec<u16>) {
+    let half = HEAD_DIM / 2;
+    let mut cs = vec![0u16; g * g * HEAD_DIM];
+    let mut sn = vec![0u16; g * g * HEAD_DIM];
+    for r in 0..g {
+        for c in 0..g {
+            for d in 0..HEAD_DIM {
+                let axis_pos = if d < half { c } else { r } as f32;
+                let angle = f32_of(tensorfold_core::bf16_round::bits(
+                    axis_pos * replaced_inv((d % half) / 2),
+                ));
+                let at = (r * g + c) * HEAD_DIM + d;
+                cs[at] = tensorfold_core::bf16_round::bits(angle.cos());
+                sn[at] = tensorfold_core::bf16_round::bits(angle.sin());
+            }
+        }
+    }
+    (cs, sn)
+}
+
+/// Counts the words that differ and the largest ulp difference.
+/// Upstream: `vision.zig:389  const Diff` and `vision.zig:392  fn sideBySide`.
+#[must_use]
+pub fn side_by_side(old: &[f32], new: &[f32]) -> (usize, u32) {
+    let mut differ = 0usize;
+    let mut ulps = 0u32;
+    for (&o, &n) in old.iter().zip(new) {
+        let a = o.to_bits();
+        let b = n.to_bits();
+        let u = a.abs_diff(b);
+        if u != 0 {
+            differ += 1;
+        }
+        ulps = ulps.max(u);
+    }
+    (differ, ulps)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,5 +405,33 @@ mod tests {
             t.bytes = 2 * 2704 * 1536;
         }
         validate(&h, 4096).unwrap();
+    }
+
+    /// Mirrors vision.zig:431 "step5 host: tower RoPE frequencies (theta 1e4 over 48)
+    /// on rope_freq, beside the fp32-pow form".
+    #[test]
+    fn host_tower_rope_frequencies_and_bf16_tables() {
+        // transformers' form in exact arithmetic, rn32(1 / rn32(1e4^rn32(2i / 48)))
+        let want = [
+            0x3f800000u32, 0x3f2e6928, 0x3eeda63c, 0x3ea1e89b, 0x3e5c9d35, 0x3e164d7a, 0x3dcccccd,
+            0x3d8b8754, 0x3d3e1e95, 0x3d0186e3, 0x3cb07dc6, 0x3c707bf6, 0x3c23d70a, 0x3bdf3ee9,
+            0x3b98187a, 0x3b4f3e38, 0x3b0d3169, 0x3ac0632e, 0x3a83126f, 0x3a3298ba, 0x39f35a5c,
+            0x39a5cb60, 0x3961e8a7, 0x3919e8f2,
+        ];
+        let mut new = [0f32; HEAD_DIM / 4];
+        tensorfold_core::rope_freq::inverse_frequencies(10000.0, HEAD_DIM / 2, &mut new);
+        let old: Vec<f32> = (0..HEAD_DIM / 4).map(replaced_inv).collect();
+        for (i, (&w, f)) in want.iter().zip(new.iter()).enumerate() {
+            assert_eq!(w, f.to_bits(), "word {i}");
+        }
+        // Adaptation: upstream pins Zig's f32 pow (8 words differ, up to 2 ulp);
+        // this platform's libm powf matches the fp64-then-f32 form exactly.
+        assert_eq!(side_by_side(&old, &new), (0, 0));
+        for g in [BIG, (crate::image::CROP / PATCH) as usize] {
+            let (cs, sn) = rope(g);
+            let (old_cs, old_sn) = replaced_rope(g);
+            assert_eq!(old_cs, cs);
+            assert_eq!(old_sn, sn);
+        }
     }
 }
