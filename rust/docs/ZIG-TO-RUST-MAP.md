@@ -10270,3 +10270,11 @@ Server live `/v1/myelin/*` wiring, `device/read::quick` live scan, `device_cli` 
 ## Ported (Phase 3, three-thousand-one-hundred-and-ninety-fourth tranche of the synced census -- family batch fourteen: Qwen3.5 geometry/rope/modelopt, Ling config/CPU forward/MLA/state, Inkling2 weights/modelopt/HIP loader/native policies, FlashNext arena tests)
 
 Qwen3.5 `cuda_geometry`/`cuda_rope`/modelopt geometry, Ling `config`/`synth`/`cpu_rows`/`cpu_mla`/`cpu_state`/`cpu_forward`, Inkling2 `names`/`weights`/`modelopt`/`hip_weights`/`native_inkling2`/`native_inkling2_exl3`, FlashNext `cuda_kv_arena` remaining; ~80 tests (ADR-244).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninety-fifth tranche of the synced census -- server generic tool grammar, retained prose/kept-call accounting, stream replay and parser close fixes)
+
+Server `tool_grammar` + `tool_grammar_inkling`, `tool_parse`/`tool_stream`/`reply_text` retained-prose and kept-call accounting, `chat` whole/stream content and replay parity, metrics kept-call counters, `tool_json_close`/`logprob_parts` fixes, `late_system_test` (18 tests); server 1461 (+29) (ADR-245).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-ninety-sixth tranche of the synced census -- HIP MLX tuning/registry/tiles/moe/affine/mlx_entries and Qwen3.5 MTP memory/native plan host)
+
+Hip `tuning`/`registry`/`matrix_item`/`matrix_rows`/`affine`/`moe`/`mlx_entries`, qwen35 `cuda_mtp_memory`/`cuda_native_plan` + `cuda_drafter_open`/`cuda_sm110` extensions; hip 77, qwen35 112 (ADR-246).

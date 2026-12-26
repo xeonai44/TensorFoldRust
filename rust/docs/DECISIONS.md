@@ -2429,3 +2429,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add/extend listed crates with safe owned Rust/mockable traits, internal deps only, fixtures cmp-verified, no unsafe; clippy clean.
 
 **Consequences:** Qwen3.5 geometry/rope, Ling config/CPU forward/MLA/state, Inkling2 weights/modelopt/HIP loader/native host policies and FlashNext KV arena hooks are gated.
+
+## ADR-245: Server generic tool grammar (DeepSeek/GLM/XML/Inkling), retained prose/kept-call accounting on whole and streamed chat, tool parse/stream replay fixes, metrics and envelope completeness are ported
+
+**Context:** T1505 added server `tool_grammar` (style detection/schema shaping for Qwen, GLM, DeepSeek DSML, XML and Inkling variants, required/parallel policies; 16 tests) and `tool_grammar_inkling` (Inkling grammar forms; 2), wired `tool_parse` envelope/kept accounting (rejected/malformed/unoffered counts and bounded names) and `tool_stream`/`reply_text` retained-prose replay (deferred closed-envelope hiding, `parse_envelopes` semantics, `end_prose`/kept rests), `chat.rs` whole_body content rule (null only when calls exist with empty prose) and stream finish replay/content emission matching upstream `openai.zig`/`openai_calls.zig`, `kept_tool_calls` runtime block and `metrics::kept_tool_calls` counters (`kept_tool_calls_unoffered_total`/`kept_tool_calls_malformed_total`) threaded through chat/Anthropic/Responses attach calls, `tool_json_close` closer scan fix, `logprob_parts` envelope completeness, and `late_system_test` (18 end-to-end tests for retained prose, malformed/unoffered envelopes, stream replay, metrics and kept names). Server 1432→1461 (+29); clippy clean. Gaps: streamed Responses WS deltas, start_cli registry/consent/serve-child, systemone readout execution, stats cache/disk/fsr, cache_why starts, grammar compiled-handle hosting, HF text edge tests/census leftovers.
+
+**Decision:** Extend server modules/wiring with safe owned Rust/threads; existing deps only; mirror/adapt upstream tests; clippy clean.
+
+**Consequences:** Generic tool grammar shaping, whole/stream retained prose and kept-call accounting/metrics, replay parity and parser close fixes are gated; remaining route/seam gaps tracked.
+
+## ADR-246: HIP MLX affine tuning/registry/tiles and routed MoE host prerequisites, Qwen3.5 MTP memory/native-plan host slices and cuda_drafter_open/cuda_sm110 extensions are ported
+
+**Context:** T1506 added hip `tuning` (kernel registry cost rows and copied GPU tables; 5 tests), `registry` (host-only kernel choice `select`, Op/Path/Shape/Env selection; 6), `matrix_item` (tile geometry constants), `matrix_rows` (gfx12 tier geometry/fill rule; 2), `affine` (MLX affine launcher geometry, product args/routing/group table/K-parallel tiles/env; 2), `moe` (routed expert row arithmetic; 1) and `mlx_entries` (MLX entry selection/admission/table planning; 15) — the host prerequisites for the HIP MLX path, with device launches skipped; qwen35 added `cuda_mtp_memory` (MTP memory sizing/admission host planning; 4), `cuda_native_plan` (native host plan slice; 1) and extended `cuda_drafter_open`/`cuda_sm110` host rules. Tests: hip 77/0, qwen35 112/0; clippy clean. Gaps: device/runtime launches, remaining qwen35 cuda_spares/drafter final paged test, glm cuda_latent launch/DSA mocks, flashnext cuda_seq_parts host parts, census leftovers.
+
+**Decision:** Add/extend hip and qwen35 host modules with safe owned Rust, internal deps only, no unsafe; clippy clean.
+
+**Consequences:** HIP MLX tuning/registry/tiles and MoE host prerequisites, Qwen3.5 MTP memory/native-plan host slices are gated; device launches and remaining family host gaps tracked.

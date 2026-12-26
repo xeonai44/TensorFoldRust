@@ -34,6 +34,8 @@ pub mod cuda_rope;
 pub mod cuda_drafter;
 pub mod cuda_draft_config;
 pub mod cuda_drafter_open;
+pub mod cuda_mtp_memory;
+pub mod cuda_native_plan;
 pub mod cuda_modelopt;
 pub mod loader;
 pub mod kernels;

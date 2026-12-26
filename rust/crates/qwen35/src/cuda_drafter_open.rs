@@ -308,4 +308,119 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+    /// Mirrors `cuda_drafter_open.zig:363  test "MTP drafter selection: whole windows and paged runs count the target tap exactly once"`.
+    #[test]
+    fn mtp_drafter_selection_whole_windows_and_paged_runs_count_the_target_tap_exactly_once() {
+        use crate::cuda_mtp_memory::{
+            EngineSizing, MtpSizing, MAX_CHAIN_TOKENS,
+        };
+        use crate::cuda_native_plan::{
+            cache_bytes, pages_layout, LanesPlan,
+        };
+        use tensorfold_lanes::drafter::{Absorb, Drafter, Facts, Hold};
+        use tensorfold_lanes::{drafted::Drafted, fake::Fake};
+
+        struct MtpDrafter {
+            tap: [u32; 1],
+            stream_bytes: usize,
+        }
+        impl Drafter for MtpDrafter {
+            fn taps(&self) -> &[u32] {
+                &self.tap
+            }
+            fn facts(&self) -> Facts<'_> {
+                Facts {
+                    depth: 3,
+                    step_ms: 0.0,
+                    trees: false,
+                    stream_bytes: self.stream_bytes,
+                    ..Facts::default()
+                }
+            }
+            fn open(
+                &mut self,
+                _s: *mut tensorfold_lanes::Stream<'_>,
+            ) -> Result<(), tensorfold_lanes::Error> {
+                Ok(())
+            }
+            fn absorb(
+                &mut self,
+                _items: &[Absorb<'_, '_>],
+            ) -> Result<(), tensorfold_lanes::Error> {
+                Ok(())
+            }
+            fn hold_legacy(
+                &mut self,
+                _items: &[Hold<'_, '_>],
+            ) -> Result<(), tensorfold_lanes::Error> {
+                Ok(())
+            }
+            fn held(
+                &mut self,
+                _streams: &[*mut tensorfold_lanes::Stream<'_>],
+                _out: &mut [&mut [u32]],
+            ) -> Result<(), tensorfold_lanes::Error> {
+                Ok(())
+            }
+            fn release(&mut self, _s: *mut tensorfold_lanes::Stream<'_>) {}
+        }
+
+        let mut e = EngineSizing {
+            g: fixture_geometry(),
+            kv8: false,
+            scratch_rows: 4096,
+            taps: [0; 8],
+            n_taps: 0,
+            rollback_capable: true,
+        };
+        e.g.hidden = 4096;
+        let mut d = MtpSizing {
+            capacity: 512,
+            depth: 3,
+            trees: false,
+            tap: [0],
+            ring_bytes: 0,
+            step_offset: 0,
+            area_bytes: 0,
+            stream_bytes: 0,
+            scratch_bytes: 0,
+            step_ms: 0.0,
+            n_costs: 0,
+        };
+        d.initialize_memory_sizes(&e).unwrap();
+        let before = cache_bytes(&e, d.capacity, 0).unwrap();
+        e.set_taps(d.taps()).unwrap();
+        let own = 2 * d.capacity * d.kv_width(&e) * 2
+            + 2 * e.g.hidden * 2
+            + MAX_CHAIN_TOKENS * 4;
+        assert_eq!(48 << 20, e.tap_bytes());
+        assert_eq!(own + e.tap_bytes(), d.stream_bytes);
+        let target = Fake::new();
+        let wrapped = Drafted::init(
+            Box::new(target),
+            Box::new(MtpDrafter {
+                tap: [0],
+                stream_bytes: d.stream_bytes,
+            }),
+        )
+        .unwrap();
+        let reported = wrapped.stream_bytes(before).unwrap();
+        assert_eq!(cache_bytes(&e, d.capacity, 0).unwrap() + own, reported);
+
+        let mut l = LanesPlan {
+            e: &e,
+            capacity: d.capacity,
+            page_tokens: 256,
+            ring_bytes: d.area_bytes(),
+            has_drafter: true,
+            extra: 0,
+        };
+        let expected =
+            pages_layout(&e, d.capacity, l.page_tokens, d.area_bytes(), 0);
+        assert_eq!(
+            expected,
+            l.paged_layout((reported - before) as u64).unwrap()
+        );
+    }
+
 }

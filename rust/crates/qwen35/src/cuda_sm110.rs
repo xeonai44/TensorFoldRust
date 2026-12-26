@@ -474,6 +474,8 @@ pub enum Arith {
 pub const HEAD_DIM: usize = 256;
 /// A linear-attention head's rows (`cuda_geometry.zig  pub const dk`).
 pub const DK: usize = 128;
+/// The linear attention's conv tap count (`cuda_geometry.zig  pub const taps`).
+pub const TAPS: usize = 4;
 
 impl Geometry {
     #[must_use]
@@ -512,6 +514,122 @@ impl Geometry {
     #[must_use]
     pub fn attn_width(&self) -> usize {
         self.q_heads * HEAD_DIM
+    }
+
+    /// Delta executions in the schedule.
+    ///
+    /// Upstream: `cuda_geometry.zig:203  pub fn deltas`.
+    #[must_use]
+    pub fn deltas(&self) -> usize {
+        if self.loop_.is_some() {
+            self.loop_deltas
+        } else {
+            self.physical_deltas()
+        }
+    }
+
+    /// Delta executions in the physical layer schedule.
+    ///
+    /// Upstream: `cuda_geometry.zig:188  pub fn physicalDeltas`.
+    #[must_use]
+    pub fn physical_deltas(&self) -> usize {
+        self.linear[self.first..self.first + self.layers]
+            .iter()
+            .filter(|&&is_delta| is_delta)
+            .count()
+    }
+
+    /// Physical attention layers.
+    ///
+    /// Upstream: `cuda_geometry.zig:195  pub fn physicalAttentions`.
+    #[must_use]
+    pub fn physical_attentions(&self) -> usize {
+        self.layers - self.physical_deltas()
+    }
+
+    /// Attention executions in the schedule.
+    ///
+    /// Upstream: `cuda_geometry.zig:230  pub fn attentions`.
+    #[must_use]
+    pub fn attentions(&self) -> usize {
+        if self.loop_.is_some() {
+            self.loop_attentions
+        } else {
+            self.physical_attentions()
+        }
+    }
+
+    /// The whole model's geometry, of which this may be a stage.
+    ///
+    /// Upstream: `cuda_geometry.zig:211  pub fn model`.
+    #[must_use]
+    pub fn model(&self) -> Geometry {
+        let mut m = *self;
+        m.layers = if self.whole == 0 { self.layers } else { self.whole };
+        m.first = 0;
+        m.whole = 0;
+        m.embeds = true;
+        m.heads = true;
+        m
+    }
+
+    /// Bytes of one linear layer's recurrence (fp32) and convolution tail
+    /// (bf16): `recBytes` and `convBytes`.
+    ///
+    /// Upstream: `cuda_geometry.zig:235  pub fn recBytes` / `:238  pub fn convBytes`.
+    #[must_use]
+    pub fn rec_bytes(&self) -> usize {
+        self.v_heads * DK * DK * 4
+    }
+
+    #[must_use]
+    pub fn conv_bytes(&self) -> usize {
+        (TAPS - 1) * self.conv_width() * 2
+    }
+
+    /// A stream's recurrences and tails.
+    ///
+    /// Upstream: `cuda_geometry.zig:242  pub fn stateBytes`.
+    #[must_use]
+    pub fn state_bytes(&self) -> usize {
+        self.deltas() * (self.rec_bytes() + self.conv_bytes())
+    }
+
+    /// A row's record of a linear layer (`qwen35.cuh log_bytes`).
+    ///
+    /// Upstream: `cuda_geometry.zig:247  pub fn logRowBytes`.
+    #[must_use]
+    pub fn log_row_bytes(&self) -> usize {
+        self.v_heads * 4
+            + self.v_heads * DK * 4
+            + self.k_heads * DK * 2
+            + self.conv_bytes()
+    }
+
+    /// A stream's log of a window's `rows` rows.
+    ///
+    /// Upstream: `cuda_geometry.zig:252  pub fn logBytes`.
+    #[must_use]
+    pub fn log_bytes(&self, rows: usize) -> usize {
+        rows * self.deltas() * self.log_row_bytes()
+    }
+
+    /// A stream's keys and values at a `cap`-token window: bf16 rows, or with
+    /// `kv8` e4m3 rows and an fp32 scale each.
+    ///
+    /// Upstream: `cuda_geometry.zig:254  pub fn kvBytes`.
+    #[must_use]
+    pub fn kv_bytes(&self, cap: usize, kv8: bool) -> usize {
+        let row = if kv8 { HEAD_DIM + 4 } else { HEAD_DIM * 2 };
+        self.attentions() * 2 * self.kv_heads * cap * row
+    }
+
+    /// The dense Qwen3.8-27B shape (hidden 5120, 64 layers, no experts).
+    ///
+    /// Upstream: `cuda_geometry.zig:263  pub fn dense27`.
+    #[must_use]
+    pub fn dense27(&self) -> bool {
+        self.hidden == 5120 && self.layers == 64 && self.experts == 0
     }
 
     /// The output and input widths of a layer projection, shared by loading
