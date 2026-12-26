@@ -10400,3 +10400,29 @@ Server 1571→1579 on base (+8), lanes prompt_cache_status 4 (ADR-269).
 T1525–T1529 were merged together on the integration branch and gated as one combined tree. The first full test run hit the known parallel `completions` env flake (passes standalone); the workspace test rerun passed 9167 / 0.
 
 Gate: lanes 970 / 0, core 1736 / 0, engine 70 / 0, server 1588 / 0, CLI/native 528 / 0, workspace 9167 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twentieth tranche of the synced census -- FlashNext host extras 2: attn2/backend/batch_costs/checkpoint_cache/engine_generate/follow/fsr_ple_read/fused_split/gate/geometry/grammar/gx/gx_mb2/host_sample/lone_stream/penalties/ple_scale/readout_fused/rotary_interval)
+
+FlashNext lib 318→349 (+31) + integration suites (ADR-270).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twenty-first tranche of the synced census -- GLM host extras 2: names/quant/vision/eh_check/draft_head_q4/video/image/kept/pool/timing/config_dsa/dflash/load/select/page_cache + config/cuda_shard host)
+
+GLM lib 293→341 (+48), integration 10 (ADR-271).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twenty-second tranche of the synced census -- DeepSeek V4.1 AOT/asset/batch/boot/arena/Engram/ex-stack/float/forms host and Hy4Flash config/rope/attention/MLS/rank host)
+
+deepseekv41 156→196 (+40, 14 ignored), hy4flash 51→68 (+17) (ADR-272).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twenty-third tranche of the synced census -- UOCR config/gate/prompt/plan/preprocess/generate/serve, Qwen3-ASR names/prompt/tower, Qwen3.5 draw, Step5 budget, Qwen27 disk, Qwen3 engine/model)
+
+uocr 26, qwen3_asr 26, qwen35 lib 154, step5 15, qwen27 lib 270 +1 ignored, qwen3 20 (ADR-273).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-twenty-fourth tranche of the synced census -- server gap15: tool_glm_cut/witness, vision_markers, sse, stream_live, queue/phase metrics, stop hook, video submit/route, parse_envelopes)
+
+Server 1588→1603 (+15) (ADR-274).
+
+## Gate follow-up to the three-thousand-two-hundred-and-twentieth through two-hundred-and-twenty-fourth tranches
+
+T1530–T1534 were merged together on the integration branch and gated as one combined tree. During the gate, hy4flash's `serde_json/arbitrary_precision` feature was found to unify across the workspace and change core/server JSON behavior; it was removed and replaced by a local raw-number JSON parser in hy4flash config.
+
+Gate: lanes 970 / 0, core 1736 / 0, engine 70 / 0, server 1603 / 0, CLI/native 528 / 0, workspace 9353 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.

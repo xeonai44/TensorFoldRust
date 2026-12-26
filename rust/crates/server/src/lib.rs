@@ -230,6 +230,11 @@ pub mod tool_lfm2;
 pub mod tool_stream;
 pub mod tool_policy;
 pub mod tool_glm_stream;
+pub mod tool_glm_cut;
+pub mod tool_required_witness;
+pub mod sse;
+pub mod stream_live;
+pub mod vision_markers;
 pub mod tool_specs;
 pub mod messages;
 pub mod metrics;
@@ -400,6 +405,9 @@ pub struct Config {
     pub thinking_reserve: i64,
     /// TF_CACHE_WHY: report each reply's prompt-cache reason in runtime.
     pub cache_why: bool,
+    /// TENSORFOLD_PHASE_METRICS: observe and render the request queue wait
+    /// histogram (upstream `config.phase_metrics`).
+    pub phase_metrics: bool,
     /// --allowed-host entries (request_guard host admission).
     pub allowed_hosts: Vec<String>,
     /// --allowed-origin entries (browser origin admission).
@@ -466,6 +474,7 @@ impl Config {
             confidential: false,
             thinking_reserve: 0,
             cache_why: false,
+            phase_metrics: false,
             allowed_hosts: Vec::new(),
             allowed_origins: Vec::new(),
             cors_origins: Vec::new(),
