@@ -96,6 +96,88 @@ pub fn device_ordinal_env(
     device_ordinal(flag, env.and_then(|m| m.get("TF_CUDA_DEVICE").map(String::as_str)))
 }
 
+/// The CUDA binary's usage table (up to the newline before `;`).
+///
+/// Upstream: `cuda_main.zig:23  const usage`.
+pub const USAGE: &str = "\
+usage: tensorfold run MODEL --tokens ID,ID,... [--max-tokens N] [--no-drafts] [--report PATH] [--kernels DIR|native] [--device N]
+         [--temperature T] [--top-k K] [--top-p P] [--min-p M] [--seed S]   (temperature 0: greedy)
+         [--context N] [--ignore-eos] [--eager] [--costs MS1,...,MSW,LEVEL]   (W window rows: 32 for a latent MoE, else 16)
+         [--loops N]   (a Dory checkpoint: passes over its recurrent block, 1-4; default its n_recurrent_loops)
+         [--carveout]   (KV caches in GB10's display memory first; also TF_CUDA_CARVEOUT=1,
+         sized by TF_CUDA_CARVEOUT_MIB (default 1792), card TF_DRM_CARD (default /dev/dri/card0),
+         source TF_CUDA_CARVEOUT_SOURCE: drm (default) or daemon, whose socket is TF_CUDA_CARVEOUT_SOCKET and whose
+         key is TF_CUDA_CARVEOUT_KEY or the first line of TF_CUDA_CARVEOUT_KEY_FILE)
+         [--tokens-file PATH] [--segments N]   (N whole 2048-row prompt chunks a call as staggered segments,
+         1-4; default TF_CUDA_SEGMENTS, else 1)
+       tensorfold segments MODEL IDS_FILE... [--counts 1,2,3,4] [--repeat N] [--max-tokens N] [--profile]
+                (each prompt prefilled at every segment count, interleaved: state hashes, prompt and decode speed)
+       tensorfold check-weights MODEL DIGESTS.json [--kernels DIR]
+       tensorfold teacher MODEL TEACHER.json [--dump DIR] [--kernels DIR]
+       tensorfold prefill MODEL PROMPTS.json NAME [--dump DIR] [--kernels DIR]
+       tensorfold rounds MODEL --tokens ID,... [--max-tokens N]   (GPU ms a serial and a window graph round)
+       tensorfold check-draws MODEL FIXTURES_DIR   (MTP draws against the lane fixtures)
+       tensorfold shared-widths MODEL PROMPTS.json --streams N [--max-tokens N] [sampling as run]
+                (N streams' continuations as shared windows of varying splits against serial, 2 <= N <= 8; 16 wide)
+       tensorfold check-kernels MODEL   (lane_gemv and the forked MoE against the kernels they replace, real weights)
+       tensorfold train-check MODEL   (Sliding Weights' gradients against the forward by finite differences)
+       tensorfold check-precision MODEL --tokens ID,... --dump DIR   (ModelOpt projections against fp64 and NVIDIA's math)
+       tensorfold margins MODEL --tokens ID,... --gold ID,...   (a gold reply teacher-forced: where argmax differs)
+       tensorfold digest MODEL   (every byte of the checkpoint hashed, as a tensor-parallel rank checks it at load)
+";
+
+/// Host preflight for the CUDA binary's check commands: validates the
+/// subcommand shape, then names the live CUDA engine gap.
+///
+/// Upstream: `cuda_main.zig:298-307 main` (command dispatch; the engine is
+/// opened before these checks at `:209`).
+///
+/// # Errors
+/// The writers' I/O error.
+pub fn host_command(
+    args: &[&str],
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> std::io::Result<u8> {
+    let _ = out;
+    if args.is_empty() || !matches!(args[0], "check-kernels" | "shared-widths" | "train-check") {
+        err.write_all(USAGE.as_bytes())?;
+        return Ok(2);
+    }
+    let need = if args[0] == "shared-widths" { 3 } else { 2 };
+    if args.len() < need {
+        err.write_all(USAGE.as_bytes())?;
+        return Ok(2);
+    }
+    if args[0] == "shared-widths" {
+        let mut i = 3;
+        while i < args.len() {
+            if args[i] == "--streams" {
+                let Some(value) = args.get(i + 1) else {
+                    err.write_all(USAGE.as_bytes())?;
+                    return Ok(2);
+                };
+                let Ok(streams) = value.parse::<usize>() else {
+                    err.write_all(USAGE.as_bytes())?;
+                    return Ok(2);
+                };
+                if !crate::cuda_shared_checks::valid_streams(streams, true) {
+                    err.write_all(USAGE.as_bytes())?;
+                    return Ok(2);
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    writeln!(
+        err,
+        "tensorfold cuda-main: the live CUDA engine is not available in this build"
+    )?;
+    Ok(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,5 +215,42 @@ mod tests {
         let mut env = HashMap::new();
         env.insert("TF_CUDA_DEVICE".into(), "5".into());
         assert_eq!(device_ordinal_env(None, Some(&env)), Ok(5));
+    }
+
+    /// Port-added: the CUDA check host shell prints usage for missing/unknown
+    /// commands and names the live-engine gap for `check-kernels`,
+    /// `shared-widths` and `train-check` (upstream `cuda_main.zig:298-307`).
+    #[test]
+    fn host_command_validates_check_shapes_and_refuses_the_live_engine() {
+        for args in [
+            vec![],
+            vec!["bogus"],
+            vec!["check-kernels"],
+            vec!["train-check"],
+            vec!["shared-widths", "m"],
+            vec!["shared-widths", "m", "p.json", "--streams"],
+            vec!["shared-widths", "m", "p.json", "--streams", "x"],
+            vec!["shared-widths", "m", "p.json", "--streams", "1"],
+            vec!["shared-widths", "m", "p.json", "--streams", "17"],
+        ] {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            assert_eq!(host_command(&args, &mut out, &mut err).unwrap(), 2, "{args:?}");
+            assert!(String::from_utf8(err).unwrap().starts_with("usage: tensorfold run MODEL"));
+        }
+        for args in [
+            vec!["check-kernels", "model"],
+            vec!["train-check", "model"],
+            vec!["shared-widths", "model", "prompts.json", "--streams", "4"],
+            vec!["shared-widths", "model", "prompts.json"],
+        ] {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            assert_eq!(host_command(&args, &mut out, &mut err).unwrap(), 1, "{args:?}");
+            assert!(String::from_utf8(err)
+                .unwrap()
+                .contains("live CUDA engine is not available"));
+        }
+        assert!(USAGE.contains("tensorfold check-kernels MODEL"));
     }
 }

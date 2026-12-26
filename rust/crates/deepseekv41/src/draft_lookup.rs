@@ -69,14 +69,6 @@ impl std::fmt::Display for LookupError {
 
 impl std::error::Error for LookupError {}
 
-fn parse_bool(raw: &str) -> Result<bool, LookupError> {
-    match raw.trim() {
-        "1" | "true" | "TRUE" | "True" | "yes" => Ok(true),
-        "0" | "false" | "FALSE" | "False" | "no" => Ok(false),
-        "" => Err(LookupError::BadBool),
-        _ => Err(LookupError::BadBool),
-    }
-}
 
 /// The planner switches.
 ///
@@ -114,14 +106,12 @@ impl Settings {
     /// # Errors
     /// [`LookupError::BadBool`] when `raw` is neither blank nor a boolean.
     pub fn lookup_enabled(raw: Option<&str>) -> Result<bool, LookupError> {
-        let blank_off = raw.is_some_and(|v| v.trim().is_empty());
+        let blank_off = raw.is_some_and(|v| v.trim_matches([' ', '\t']).is_empty());
         if blank_off {
             return Ok(false);
         }
-        match raw {
-            None => Ok(true),
-            Some(v) => parse_bool(v),
-        }
+        tensorfold_core::environment_read::value::<bool>("TF_DSV41_LOOKUP", raw, true)
+            .map_err(|_| LookupError::InvalidEnvironment)
     }
 
     /// Refuses `TF_DSV41_COPY_DRAFTER=1` when `TF_DSV41_LOOKUP` is off or
@@ -135,10 +125,9 @@ impl Settings {
         raw_copy: Option<&str>,
         raw_lookup: Option<&str>,
     ) -> Result<(bool, bool), LookupError> {
-        let copy_drafter = match raw_copy {
-            Some(v) if !v.trim().is_empty() => parse_bool(v)?,
-            _ => false,
-        };
+        let copy_drafter =
+            tensorfold_core::environment_read::value::<bool>("TF_DSV41_COPY_DRAFTER", raw_copy, false)
+                .map_err(|_| LookupError::InvalidEnvironment)?;
         let lookup = Self::lookup_enabled(raw_lookup)?;
         if copy_drafter && !lookup {
             return Err(LookupError::InvalidEnvironment);

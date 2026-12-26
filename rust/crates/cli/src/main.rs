@@ -34,6 +34,7 @@ mod tfq3;
 #[allow(dead_code)]
 mod tfq3_cli_output;
 mod tfq3_validate;
+mod tfq3_cli_inspect;
 #[cfg(test)]
 mod pipeline_admission_test;
 #[allow(dead_code)] // the `rm` command is its caller
@@ -190,6 +191,20 @@ enum Command {
     /// `tensorfold-xpu` host surface (usage, refusals, devices, run shell).
     #[command(name = "xpu-main")]
     XpuMain {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// CUDA check subcommands' host preflight (usage/argument validation).
+    #[command(name = "cuda-main")]
+    CudaMain {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// Host validation for `tf-qwen35-learn MODEL IDS_JSON_ARRAY`.
+    #[command(name = "qwen35-learn")]
+    Qwen35Learn {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -610,6 +625,24 @@ fn main() {
             let mut out = std::io::stdout();
             let mut err = std::io::stderr();
             match tensorfold_native::xpu_main::host_command(&refs, &mut out, &mut err) {
+                Ok(code) => i32::from(code),
+                Err(_) => 1,
+            }
+        }
+        Command::CudaMain { args } => {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut out = std::io::stdout();
+            let mut err = std::io::stderr();
+            match tensorfold_native::cuda_main::host_command(&refs, &mut out, &mut err) {
+                Ok(code) => i32::from(code),
+                Err(_) => 1,
+            }
+        }
+        Command::Qwen35Learn { args } => {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut out = std::io::stdout();
+            let mut err = std::io::stderr();
+            match tensorfold_native::qwen35_learn::host_command(&refs, &mut out, &mut err) {
                 Ok(code) => i32::from(code),
                 Err(_) => 1,
             }

@@ -828,7 +828,7 @@ fn function_block(
         let key = py_strip(p.key);
         let schema = match schemas {
             Some(s) => tool_params::schema_of(s, name, key),
-            None => Value::Object(Map::new()),
+            None => tool_params::empty_schema(),
         };
         arguments.insert(
             key.to_string(),
@@ -1024,7 +1024,7 @@ fn glm_call(block: &str, schemas: Option<&Schemas>, complete: bool) -> Option<Ca
         let key = py_strip(p.key);
         let schema = match schemas {
             Some(s) => tool_params::schema_of(s, name, key),
-            None => Value::Object(Map::new()),
+            None => tool_params::empty_schema(),
         };
         arguments.insert(key.to_string(), tool_params::decode(p.value, &schema, false));
     }
@@ -1449,5 +1449,80 @@ mod tests {
         assert_eq!(zig_stringify(&json!({"k": 5.0}), true), r#"{"k":5.0}"#);
         assert_eq!(zig_stringify(&json!([1e16]), true), "[1e+16]");
         assert_eq!(zig_stringify(&json!("é\nx"), true), "\"é\\nx\"");
+    }
+
+    /// The arguments the parser gives the client for one case.
+    /// Upstream: `caseArguments` (tool_parse_test.zig:86).
+    fn witness_case_arguments(c: crate::tool_union_witness::Case) -> String {
+        let tools = crate::tool_union_witness::tools_with(c.schema, c.defs);
+        let r = parse(&crate::tool_union_witness::reply(c.value), &tools, None);
+        r.calls.expect("the witness calls shell")[0]["function"]["arguments"]
+            .as_str()
+            .expect("arguments are text")
+            .to_string()
+    }
+
+    /// Upstream: `tool_parse_test.zig:33  test "a parameter whose schema is a union comes back as the value the model wrote"`.
+    #[test]
+    fn a_parameter_whose_schema_is_a_union_comes_back_as_the_value_the_model_wrote() {
+        for c in crate::tool_union_witness::CASES {
+            assert_eq!(c.expected, witness_case_arguments(c));
+        }
+    }
+
+    /// Upstream: `tool_parse_test.zig:40  test "a quoted string under a union stays the text the model wrote"`.
+    #[test]
+    fn a_quoted_string_under_a_union_stays_the_text_the_model_wrote() {
+        for c in crate::tool_union_witness::QUOTED_CASES {
+            assert_eq!(c.expected, witness_case_arguments(c));
+        }
+    }
+
+    /// Upstream: `tool_parse_test.zig:47  test "a parameter whose schema points at a definition comes back as the value the model wrote"`.
+    #[test]
+    fn a_parameter_whose_schema_points_at_a_definition_comes_back_as_the_value_the_model_wrote() {
+        for c in crate::tool_union_witness::REF_CASES {
+            assert_eq!(c.expected, witness_case_arguments(c));
+        }
+    }
+
+    /// Upstream: `tool_parse_test.zig:54  test "a parameter whose schema combines branches comes back as the value the model wrote"`.
+    #[test]
+    fn a_parameter_whose_schema_combines_branches_comes_back_as_the_value_the_model_wrote() {
+        for c in crate::tool_union_witness::COMBINED_CASES {
+            assert_eq!(c.expected, witness_case_arguments(c));
+        }
+    }
+
+    /// Upstream: `tool_parse_test.zig:61  test "a parameter whose schema names a number and an integer takes the integer"`.
+    #[test]
+    fn a_parameter_whose_schema_names_a_number_and_an_integer_takes_the_integer() {
+        for c in crate::tool_union_witness::NUMBER_CASES {
+            assert_eq!(c.expected, witness_case_arguments(c));
+        }
+    }
+
+    /// Upstream: `tool_parse_test.zig:68  test "a parameter whose schema constrains the value with every keyword comes back as the value the model wrote"`.
+    #[test]
+    fn a_parameter_whose_schema_constrains_the_value_with_every_keyword_comes_back_as_the_value_the_model_wrote() {
+        for c in crate::tool_union_witness::KEYWORD_CASES {
+            assert_eq!(c.expected, witness_case_arguments(c));
+        }
+    }
+
+    /// Upstream: `tool_parse_test.zig:75  test "a parameter whose schema points at a definition by pointer comes back as the value the model wrote"`.
+    #[test]
+    fn a_parameter_whose_schema_points_at_a_definition_by_pointer_comes_back_as_the_value_the_model_wrote() {
+        for c in crate::tool_union_witness::POINTER_CASES {
+            assert_eq!(c.expected, witness_case_arguments(c));
+        }
+    }
+
+    /// Upstream: `tool_parse_test.zig:82  test "a parameter whose schema names no kinds constrains nothing"`.
+    #[test]
+    fn a_parameter_whose_schema_names_no_kinds_constrains_nothing() {
+        for c in crate::tool_union_witness::UNCONSTRAINED_CASES {
+            assert_eq!(c.expected, witness_case_arguments(c));
+        }
     }
 }

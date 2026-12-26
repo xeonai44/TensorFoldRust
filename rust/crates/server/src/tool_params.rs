@@ -11,16 +11,26 @@ use crate::pyrepr::{float_repr, truthy};
 use crate::reply_text::py_strip;
 use serde_json::{Map, Value};
 
+/// One offered tool's parameter schemas: its properties, and the root its
+/// references point into.
+///
+/// Upstream: `Tool` (tool_params.zig:19).
+#[derive(Clone, Debug)]
+pub struct Tool {
+    pub properties: Map<String, Value>,
+    pub root: Value,
+}
+
 /// Each offered tool's parameter schemas by lowercase name.
 ///
-/// Upstream: `Schemas` (tool_params.zig:10).
-pub type Schemas = std::collections::HashMap<String, Map<String, Value>>;
+/// Upstream: `Schemas` (tool_params.zig:26).
+pub type Schemas = std::collections::HashMap<String, Tool>;
 
 /// Each offered tool's parameter schemas: the ``parameters`` (else
 /// ``input_schema``) properties whose values are objects, kept by the tool's
-/// lowercased name.
+/// lowercased name, with the parameters root their references point into.
 ///
-/// Upstream: `schemas` (tool_params.zig:12).
+/// Upstream: `schemas` (tool_params.zig:28).
 pub fn schemas(tools: &[Value]) -> Schemas {
     let mut out = Schemas::new();
     for tool in tools {
@@ -58,69 +68,68 @@ pub fn schemas(tools: &[Value]) -> Schemas {
                 }
             }
         }
-        let name = function
-            .get("name")
-            .map(crate::tool_specs::py_str)
-            .unwrap_or_default();
-        out.insert(name.to_ascii_lowercase(), kept);
+        let name = crate::tool_specs::tool_name(tool);
+        out.insert(
+            name.to_ascii_lowercase(),
+            Tool {
+                properties: kept,
+                root: parameters,
+            },
+        );
     }
     out
 }
 
+/// One parameter's schema, with the root its references point into.
+///
+/// Upstream: `Schema` (tool_params.zig:56).
+#[derive(Clone, Debug)]
+pub struct Schema {
+    pub value: Value,
+    pub root: Value,
+}
+
 /// The schema of ``key`` in tool ``name``, or an empty one.
 ///
-/// Upstream: `schemaOf` (tool_params.zig:40).
-pub fn schema_of(s: &Schemas, name: &str, key: &str) -> Value {
-    let props = s.get(&name.to_ascii_lowercase());
-    let schema = props.and_then(|p| p.get(key));
-    match schema {
-        Some(v) => v.clone(),
-        None => Value::Object(Map::new()),
+/// Upstream: `schemaOf` (tool_params.zig:62).
+pub fn schema_of(s: &Schemas, name: &str, key: &str) -> Schema {
+    let Some(tool) = s.get(&name.to_ascii_lowercase()) else {
+        return empty_schema();
+    };
+    Schema {
+        value: tool
+            .properties
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Map::new())),
+        root: tool.root.clone(),
     }
 }
 
-/// The typed kinds a schema's ``type`` can name. Upstream: `Kind`
-/// (tool_params.zig:46).
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Array,
-    Object,
-    Boolean,
-    Integer,
-    Number,
-    Null,
-}
-
-/// Upstream: `kindOf` (tool_params.zig:48).
-fn kind_of(schema: &Value) -> Option<Kind> {
-    let t = schema.get("type")?;
-    match t.as_str()? {
-        "array" => Some(Kind::Array),
-        "object" => Some(Kind::Object),
-        "boolean" => Some(Kind::Boolean),
-        "integer" => Some(Kind::Integer),
-        "number" => Some(Kind::Number),
-        "null" => Some(Kind::Null),
-        _ => None,
+/// The schema of a parameter no tool declares.
+///
+/// Upstream: `emptySchema` (tool_params.zig:69).
+pub fn empty_schema() -> Schema {
+    Schema {
+        value: Value::Object(Map::new()),
+        root: Value::Object(Map::new()),
     }
 }
 
-/// Upstream: `valid` (tool_params.zig:54) — a number counts as an integer
-/// only in its integer spellings.
-fn valid(kind: Kind, v: &Value) -> bool {
-    match kind {
-        Kind::Array => v.is_array(),
-        Kind::Object => v.is_object(),
-        Kind::Boolean => v.is_boolean(),
-        Kind::Integer => v.is_i64() || v.is_u64(),
-        Kind::Number => v.is_number(),
-        Kind::Null => v.is_null(),
-    }
+/// The schema takes a value that is not a string: a union of them, a list of
+/// types, or a plain typed schema.
+///
+/// Upstream: `schemaTakesJson` (tool_params.zig:75).
+pub fn schema_takes_json(schema: &Schema) -> bool {
+    let Some(kinds) = crate::tool_kinds::schema_kinds(&schema.value, &schema.root) else {
+        return false;
+    };
+    crate::tool_kinds::takes_json(kinds)
 }
 
 /// ``json.dumps(v, allow_nan=False)`` succeeds: no NaN or infinity anywhere.
 ///
-/// Upstream: `finite` (tool_params.zig:66).
+/// Upstream: `finite` (tool_params.zig:82).
 pub fn finite(v: &Value) -> bool {
     match v {
         Value::Number(n) if n.is_f64() => n.as_f64().is_none_or(f64::is_finite),
@@ -130,9 +139,21 @@ pub fn finite(v: &Value) -> bool {
     }
 }
 
-/// ``json.dumps(v, allow_nan=False)`` succeeds: no NaN or infinity anywhere.
-/// Upstream: `finiteDecoded` (tool_params.zig:124) — the Zig decoder admits
-/// overflow infinities, NaN never survives the JSON decoder path.
+/// Whether `schema` reads a value's text only as JSON (no string form): where
+/// a NaN or Infinity literal refuses it.
+///
+/// Upstream: `jsonOnly` (tool_params.zig:118).
+pub fn json_only(schema: &Schema) -> bool {
+    let Some(kinds) = crate::tool_kinds::schema_kinds(&schema.value, &schema.root) else {
+        return false;
+    };
+    !kinds.contains(crate::tool_kinds::Kind::String) && crate::tool_kinds::takes_json(kinds)
+}
+
+/// Values admitted after ``finiteJson``: overflow may decode as infinity; NaN
+/// never survives the JSON decoder path.
+///
+/// Upstream: `finiteDecoded` (tool_params.zig:124).
 pub fn finite_decoded(v: &Value) -> bool {
     match v {
         Value::Number(n) if n.is_f64() => n.as_f64().is_none_or(|f| !f.is_nan()),
@@ -172,7 +193,7 @@ pub fn finite_json(text: &str) -> bool {
 /// ``closed_json``: the arrays and objects ``text`` left open, closed; None
 /// unless it only stops short of them.
 ///
-/// Upstream: `closedJson` (tool_params.zig:80) — strings and their escapes
+/// Upstream: `closedJson` (tool_params.zig:139) — strings and their escapes
 /// tracked so brackets inside them do not close; a mismatched closer makes
 /// the whole text hopeless.
 pub fn closed_json(text: &str) -> Option<String> {
@@ -206,30 +227,40 @@ pub fn closed_json(text: &str) -> Option<String> {
 /// ``decode_parameter``: the schema's type when the text spells one, else the
 /// text; ``python`` also reads Python's spelling.
 ///
-/// Upstream: `decode` (tool_params.zig:106) — the text as JSON first, then
-/// the closed form for the collective kinds, then (when allowed) the Python
-/// literal; each candidate must parse, be finite, and match the kind.
-pub fn decode(value: &str, schema: &Value, python: bool) -> Value {
-    let Some(kind) = kind_of(schema) else {
+/// Upstream: `decode` (tool_params.zig:164) — the kinds resolved from the
+/// schema and its root, then the text as JSON first, then the closed form for
+/// the collective kinds, then (when allowed) the Python literal; each
+/// candidate must parse, be finite, and match the kind.
+pub fn decode(value: &str, schema: &Schema, python: bool) -> Value {
+    let Some(kinds) = crate::tool_kinds::schema_kinds(&schema.value, &schema.root) else {
         return Value::String(value.to_string());
     };
-    let closed = if kind == Kind::Array || kind == Kind::Object {
+    if !crate::tool_kinds::takes_json(kinds) {
+        return Value::String(value.to_string());
+    }
+    let closed = if kinds.contains(crate::tool_kinds::Kind::Array)
+        || kinds.contains(crate::tool_kinds::Kind::Object)
+    {
         closed_json(value)
     } else {
         None
     };
-    for candidate in [Some(value), closed.as_deref()] {
+    for candidate in [Some(value.to_string()), closed] {
         let Some(text) = candidate else { continue };
-        if let Ok(parsed) = serde_json::from_str::<Value>(text) {
-            if !finite(&parsed) {
-                continue;
-            }
-            return if valid(kind, &parsed) {
-                parsed
-            } else {
-                Value::String(value.to_string())
-            };
+        if !finite_json(&text) {
+            continue;
         }
+        let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        if !finite_decoded(&parsed) {
+            continue;
+        }
+        return if crate::tool_kinds::accepts(kinds, &parsed) {
+            parsed
+        } else {
+            Value::String(value.to_string())
+        };
     }
     if !python {
         return Value::String(value.to_string());
@@ -240,7 +271,7 @@ pub fn decode(value: &str, schema: &Value, python: bool) -> Value {
     if !finite(&parsed) {
         return Value::String(value.to_string());
     }
-    if valid(kind, &parsed) {
+    if crate::tool_kinds::accepts(kinds, &parsed) {
         parsed
     } else {
         Value::String(value.to_string())
@@ -738,19 +769,26 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn schema(value: Value) -> Schema {
+        Schema {
+            value,
+            root: Value::Null,
+        }
+    }
+
     /// The upstream test (tool_params.zig:368), assertion for assertion.
     #[test]
     fn decode_parameters() {
-        let int_schema = json!({"type": "integer"});
+        let int_schema = schema(json!({"type": "integer"}));
         assert_eq!(decode("5", &int_schema, true), json!(5));
         assert_eq!(decode("5.5", &int_schema, true), json!("5.5"));
-        let arr = json!({"type": "array"});
+        let arr = schema(json!({"type": "array"}));
         let closed = decode("[1, [2", &arr, true);
         assert_eq!(closed.as_array().map(Vec::len), Some(2));
         let py = decode("['a', None, True]", &arr, true);
         assert_eq!(py, json!(["a", null, true]));
         assert_eq!(
-            decode(" None ", &json!({"type": "null"}), true),
+            decode(" None ", &schema(json!({"type": "null"})), true),
             Value::Null
         );
     }
@@ -770,20 +808,23 @@ mod tests {
         })];
         let s = schemas(&tools);
         let city = schema_of(&s, "get_weather", "city");
-        assert_eq!(city, json!({"type": "string"}));
+        assert_eq!(city.value, json!({"type": "string"}));
         let days = schema_of(&s, "GET_WEATHER", "days");
-        assert_eq!(days, json!({"type": "integer"}));
+        assert_eq!(days.value, json!({"type": "integer"}));
         // A property whose value is not an object is not kept
-        assert_eq!(schema_of(&s, "get_weather", "bad"), json!({}));
-        assert_eq!(schema_of(&s, "get_weather", "missing"), json!({}));
-        assert_eq!(schema_of(&s, "no_such_tool", "city"), json!({}));
+        assert_eq!(schema_of(&s, "get_weather", "bad").value, json!({}));
+        assert_eq!(schema_of(&s, "get_weather", "missing").value, json!({}));
+        assert_eq!(schema_of(&s, "no_such_tool", "city").value, json!({}));
         // The anthropic spelling of the parameters block also feeds it
         let anthropic = vec![json!({
             "name": "Lookup",
             "input_schema": {"properties": {"tz": {"type": "string"}}},
         })];
         let s = schemas(&anthropic);
-        assert_eq!(schema_of(&s, "lookup", "tz"), json!({"type": "string"}));
+        assert_eq!(
+            schema_of(&s, "lookup", "tz").value,
+            json!({"type": "string"})
+        );
     }
 
     #[test]
@@ -805,7 +846,7 @@ mod tests {
 
     #[test]
     fn decode_without_python_needs_the_json_spelling() {
-        let arr = json!({"type": "array"});
+        let arr = schema(json!({"type": "array"}));
         assert_eq!(decode("[1, 2]", &arr, false), json!([1, 2]));
         assert_eq!(
             decode("['a', None]", &arr, false),
@@ -818,25 +859,28 @@ mod tests {
     #[test]
     fn decode_validates_against_the_kind() {
         assert_eq!(
-            decode("true", &json!({"type": "boolean"}), true),
+            decode("true", &schema(json!({"type": "boolean"})), true),
             json!(true)
         );
         assert_eq!(
-            decode("yes", &json!({"type": "boolean"}), true),
+            decode("yes", &schema(json!({"type": "boolean"})), true),
             json!("yes")
         );
         assert_eq!(
-            decode("1.5", &json!({"type": "number"}), true),
+            decode("1.5", &schema(json!({"type": "number"})), true),
             json!(1.5)
         );
         assert_eq!(
-            decode("2", &json!({"type": "number"}), true),
+            decode("2", &schema(json!({"type": "number"})), true),
             json!(2)
         );
         // An int text for a float kind keeps its int self, as Python's
         // json.loads does
-        assert_eq!(decode("{}", &json!({"type": "object"}), true), json!({}));
-        assert_eq!(decode("5", &Value::Null, true), json!("5"));
+        assert_eq!(
+            decode("{}", &schema(json!({"type": "object"})), true),
+            json!({})
+        );
+        assert_eq!(decode("5", &schema(Value::Null), true), json!("5"));
     }
 
     #[test]

@@ -795,6 +795,71 @@ mod tests {
         assert!(!auth.reflects("nothing here"));
     }
 
+    /// Upstream: `pull_security_test.zig:225  test "security: artifact containment spans every byte split without refusing benign prefixes"`.
+    #[test]
+    fn security_artifact_containment_spans_every_byte_split_without_refusing_benign_prefixes() {
+        let secret = "fixture-unit-token";
+        for body in [
+            "safe-fixture-unit-token-end",
+            "safe-%66ixture-unit-token-end",
+            "safe-%252566ixture-unit-token-end",
+        ] {
+            for cut in 0..body.len() {
+                let auth = Auth {
+                    bearer: Some("Bearer fixture-unit-token".into()),
+                    ..Auth::default()
+                };
+                let mut guard = auth.body();
+                let mut written = Vec::new();
+                let mut refused = false;
+                match guard.feed(body.as_bytes()[..cut].as_ref()) {
+                    Ok(safe) => {
+                        written.extend_from_slice(safe);
+                        let len = safe.len();
+                        guard.commit(len);
+                    }
+                    Err(HubCredentialBody) => refused = true,
+                }
+                if !refused {
+                    match guard.feed(body.as_bytes()[cut..].as_ref()) {
+                        Ok(safe) => {
+                            written.extend_from_slice(safe);
+                            let len = safe.len();
+                            guard.commit(len);
+                        }
+                        Err(HubCredentialBody) => refused = true,
+                    }
+                }
+                assert!(refused, "{body} cut {cut}");
+                let mut matcher = tensorfold_core::credential::Matcher::new(&written);
+                assert!(matcher.span_from(0, secret.as_bytes()).is_none());
+            }
+        }
+        for benign in [
+            "fixture-unit-prefix",
+            "100% raw %66ixture-other",
+            "%66ixture-unit-%",
+        ] {
+            let auth = Auth {
+                bearer: Some("Bearer fixture-unit-token".into()),
+                ..Auth::default()
+            };
+            let mut guard = auth.body();
+            let mut written = Vec::new();
+            for byte in benign.as_bytes() {
+                let safe = guard.feed(std::slice::from_ref(byte)).unwrap();
+                written.extend_from_slice(safe);
+                let len = safe.len();
+                guard.commit(len);
+            }
+            let tail = guard.finish().unwrap();
+            written.extend_from_slice(tail);
+            let len = tail.len();
+            guard.commit(len);
+            assert_eq!(written, benign.as_bytes(), "{benign}");
+        }
+    }
+
     /// Port-added: cached-file containment checks raw and encoded forms
     /// without reading the whole file into one string.
     #[test]

@@ -192,9 +192,9 @@ pub fn close_where(
     Close::Token(through.len().saturating_sub(marker.len()))
 }
 
-struct Split {
-    reasoning: String,
-    answer: String,
+pub(crate) struct Split {
+    pub(crate) reasoning: String,
+    pub(crate) answer: String,
 }
 
 fn trim_newlines(s: &str) -> &str {
@@ -205,7 +205,7 @@ fn trim_newlines(s: &str) -> &str {
 ///
 /// Upstream: `splitThinkingAt` (reply_text.zig:128), adapted to owned
 /// `String` halves; the marker set is the port's [`Markers`].
-fn split_thinking_at(
+pub(crate) fn split_thinking_at(
     full: &str,
     finished: bool,
     m: Markers,

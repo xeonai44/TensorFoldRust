@@ -57,6 +57,9 @@ pub struct Config {
     pub v_dim: u32,
     pub q_lora: u32,
     pub kv_lora: u32,
+    /// qk_rope_head_dim: the roped key dims a latent row carries past
+    /// kv_lora (none on GLM-5.3-Flash; full GLM-5.3: 64).
+    pub rope: u32,
     pub i_heads: u32,
     pub i_dim: u32,
     pub i_topk: u32,
@@ -100,6 +103,7 @@ impl Default for Config {
             v_dim: 256,
             q_lora: 1536,
             kv_lora: 512,
+            rope: 0,
             i_heads: 32,
             i_dim: 128,
             i_topk: 2048,
@@ -196,6 +200,12 @@ impl Config {
     /// indexer's queries. Upstream: `qrProj` (glm/config.zig:77).
     pub fn qr_proj(&self) -> u32 {
         self.mla_heads * self.nope + self.i_heads * self.i_dim
+    }
+
+    /// A latent cache row's values: the kv_lora latent, then its roped key
+    /// dims. Upstream: `latentRow` (glm/config.zig:102).
+    pub fn latent_row(&self) -> usize {
+        (self.kv_lora + self.rope) as usize
     }
 
     /// Keys a sparse row attends: index_topk from whole blocks plus

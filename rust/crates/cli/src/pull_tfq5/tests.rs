@@ -876,3 +876,22 @@ fn pull_tfq5_refuses_unsafe_snapshot_paths_and_bad_schema() {
     );
     assert!(!Path::new(&o.dir).join("weights.tffp5").exists());
 }
+
+
+/// Port-added: TFQ5's manifest/table path checks use `pull_file.zig:210
+/// snapshotPathOk` (so `.gitattributes` is allowed while TensorFold's own
+/// planted names are refused), not a blanket hidden-file ban.
+#[test]
+fn pull_tfq5_snapshot_paths_allow_portable_dotfiles_and_refuse_tensorfold_names() {
+    assert!(crate::pull::snapshot_path_ok(".gitattributes"));
+    assert!(crate::pull::snapshot_path_ok("tensorfold/config.json"));
+    for bad in [
+        ".tensorfold-original/SHA256SUMS",
+        ".TENSORFOLD-SAVE-PENDING",
+        "config.json.tensorfold-rollback",
+        "../pw_v5_tables.bin",
+        "a/../b",
+    ] {
+        assert!(!crate::pull::snapshot_path_ok(bad), "{bad}");
+    }
+}

@@ -345,7 +345,7 @@ fn key(s: &mut Streamer, text: &str, out: &mut Vec<Value>) -> Next {
         if text[j..].starts_with(VALUE_OPEN) {
             let name = py_strip(&text[s.glm.key_text..ke]);
             let schema = crate::tool_params::schema_of(&s.schemas, &s.current, name);
-            s.typed = schema_takes_json(&schema);
+            s.typed = crate::tool_params::schema_takes_json(&schema);
             s.value_schema = schema;
             s.buffer.clear();
             let quoted = serde_json::to_string(name).unwrap_or_default();
@@ -421,6 +421,7 @@ fn prefix_ignore_case(rest: &str, tag: &str) -> bool {
 }
 
 /// The schema's JSON-taking kinds: any type other than a lone string (tool_kinds.takesJson).
+#[cfg(test)]
 fn schema_takes_json(schema: &Value) -> bool {
     fn non_string(kind: &Value) -> bool {
         kind.as_str().is_some_and(|s| s != "string")

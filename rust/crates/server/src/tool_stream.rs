@@ -13,7 +13,7 @@ use crate::tool_dsml;
 use crate::tool_dsml_stream::{self, Dsml};
 use crate::tool_glm_stream::{self, Glm};
 use crate::tool_parse::{self, wrap_calls, zig_stringify, CLOSER, OPENER};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// `\s*<TAG=([^>\n]+)>\n?` at the start of `rest`: the name and the bytes
@@ -68,11 +68,8 @@ fn trim_tail(rest: &str, tail: usize) -> usize {
 
 /// The schema types whose values stream whole: everything but strings.
 /// Upstream: `typedSchema` (tool_stream.zig:199).
-fn typed_schema(schema: &Value) -> bool {
-    matches!(
-        schema.get("type").and_then(Value::as_str),
-        Some("array" | "object" | "boolean" | "integer" | "number" | "null")
-    )
+fn typed_schema(schema: &tool_params::Schema) -> bool {
+    tool_params::schema_takes_json(schema)
 }
 
 /// The stream state. Upstream: `Streamer`'s `state` enum
@@ -95,7 +92,7 @@ pub struct Streamer {
     pub(crate) schemas: Schemas,
     pub(crate) known: HashMap<String, String>,
     pub(crate) current: String,
-    pub(crate) value_schema: Value,
+    pub(crate) value_schema: tool_params::Schema,
     pub(crate) typed: bool,
     pub(crate) buffer: String,
     pub(crate) pos: usize,
@@ -143,7 +140,7 @@ impl Streamer {
             schemas: tool_params::schemas(tools),
             known,
             current: String::new(),
-            value_schema: Value::Object(Map::new()),
+            value_schema: tool_params::empty_schema(),
             typed: false,
             buffer: String::new(),
             pos: 0,
@@ -1179,4 +1176,78 @@ mod tests {
         }
     }
 
+
+    /// The arguments the stream gives the client for one case.
+    /// Upstream: `streamedArguments` (tool_stream_test.zig:105).
+    fn witness_streamed_arguments(c: crate::tool_union_witness::Case) -> String {
+        let tools = crate::tool_union_witness::tools_with(c.schema, c.defs);
+        let reply = crate::tool_union_witness::reply(c.value);
+        sent_arguments(&streamed(&tools, &[&reply]))
+    }
+
+    /// The arguments as one canonical JSON text. Upstream: `canonical`
+    /// (tool_stream_test.zig:112).
+    fn witness_canonical(text: &str) -> String {
+        let v: Value = serde_json::from_str(text).expect("canonical JSON");
+        serde_json::to_string(&v).unwrap()
+    }
+
+    fn assert_witness_suite(suite: &[crate::tool_union_witness::Case]) {
+        for c in suite {
+            assert_eq!(
+                witness_canonical(c.expected),
+                witness_canonical(&witness_streamed_arguments(*c)),
+                "case value {:?}",
+                c.value
+            );
+        }
+    }
+
+    /// Upstream: `tool_stream_test.zig:39  test "a streamed parameter whose schema is a union comes back as the value the model wrote"`.
+    #[test]
+    fn a_streamed_parameter_whose_schema_is_a_union_comes_back_as_the_value_the_model_wrote() {
+        assert_witness_suite(&crate::tool_union_witness::CASES);
+    }
+
+    /// Upstream: `tool_stream_test.zig:46  test "a streamed quoted string under a union stays the text the model wrote"`.
+    #[test]
+    fn a_streamed_quoted_string_under_a_union_stays_the_text_the_model_wrote() {
+        assert_witness_suite(&crate::tool_union_witness::QUOTED_CASES);
+    }
+
+    /// Upstream: `tool_stream_test.zig:53  test "a streamed parameter whose schema points at a definition comes back as the value the model wrote"`.
+    #[test]
+    fn a_streamed_parameter_whose_schema_points_at_a_definition_comes_back_as_the_value_the_model_wrote() {
+        assert_witness_suite(&crate::tool_union_witness::REF_CASES);
+    }
+
+    /// Upstream: `tool_stream_test.zig:60  test "a streamed parameter whose schema combines branches comes back as the value the model wrote"`.
+    #[test]
+    fn a_streamed_parameter_whose_schema_combines_branches_comes_back_as_the_value_the_model_wrote() {
+        assert_witness_suite(&crate::tool_union_witness::COMBINED_CASES);
+    }
+
+    /// Upstream: `tool_stream_test.zig:67  test "a streamed parameter whose schema names a number and an integer takes the integer"`.
+    #[test]
+    fn a_streamed_parameter_whose_schema_names_a_number_and_an_integer_takes_the_integer() {
+        assert_witness_suite(&crate::tool_union_witness::NUMBER_CASES);
+    }
+
+    /// Upstream: `tool_stream_test.zig:74  test "a streamed parameter whose schema constrains the value with every keyword comes back as the value the model wrote"`.
+    #[test]
+    fn a_streamed_parameter_whose_schema_constrains_the_value_with_every_keyword_comes_back_as_the_value_the_model_wrote() {
+        assert_witness_suite(&crate::tool_union_witness::KEYWORD_CASES);
+    }
+
+    /// Upstream: `tool_stream_test.zig:81  test "a streamed parameter whose schema points at a definition by pointer comes back as the value the model wrote"`.
+    #[test]
+    fn a_streamed_parameter_whose_schema_points_at_a_definition_by_pointer_comes_back_as_the_value_the_model_wrote() {
+        assert_witness_suite(&crate::tool_union_witness::POINTER_CASES);
+    }
+
+    /// Upstream: `tool_stream_test.zig:88  test "a streamed parameter whose schema names no kinds constrains nothing"`.
+    #[test]
+    fn a_streamed_parameter_whose_schema_names_no_kinds_constrains_nothing() {
+        assert_witness_suite(&crate::tool_union_witness::UNCONSTRAINED_CASES);
+    }
 }

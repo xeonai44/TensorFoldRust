@@ -110,6 +110,8 @@ fn thinking_switch(v: Option<&Value>) -> Option<bool> {
 pub struct Thinking {
     pub effort: Option<String>,
     pub enable: Option<bool>,
+    /// `chat_template_kwargs.clear_thinking`: a bool, or null as unset.
+    pub clear: Option<bool>,
 }
 
 /// ``thinking_fields``: a request's effort and thinking switch where it sets
@@ -121,6 +123,7 @@ pub fn thinking_fields(body: &Value, levels: &[&str]) -> Result<Thinking, String
     let mut out = Thinking {
         effort: None,
         enable: None,
+        clear: None,
     };
     let raw = body.get("chat_template_kwargs");
     let kwargs = raw.filter(|k| crate::pyrepr::truthy(k));
@@ -165,6 +168,16 @@ pub fn thinking_fields(body: &Value, levels: &[&str]) -> Result<Thinking, String
         out.enable = Some(on);
         if on && out.effort.as_deref() == Some("none") {
             out.effort = None;
+        }
+    }
+    if kw_object {
+        if let Some(c) = kwargs.and_then(|k| k.get("clear_thinking")) {
+            if !c.is_null() {
+                let Some(clear) = c.as_bool() else {
+                    return Err("chat_template_kwargs.clear_thinking must be true or false".into());
+                };
+                out.clear = Some(clear);
+            }
         }
     }
     Ok(out)

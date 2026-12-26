@@ -207,7 +207,7 @@ fn payload_of(rest: &str, which: usize, finished: bool) -> u8 {
 
 /// `hideToolCalls` into a fresh string for openers `o`; text without a call
 /// block is a copy of `text`. Upstream: `hideInto` (reply_text.zig:232).
-fn hide_into(text: &str, finished: bool, defer_closed: bool) -> String {
+pub(crate) fn hide_into(text: &str, finished: bool, defer_closed: bool) -> String {
     let mut out = String::new();
     let mut pos: usize = 0;
     let mut search: usize = 0;
