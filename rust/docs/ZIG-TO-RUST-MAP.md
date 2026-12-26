@@ -10316,3 +10316,9 @@ Gemma4 61 (+12), Llama 23 (+5), Nemotron 125 (+8) (ADR-253).
 ## Ported (Phase 3, three-thousand-two-hundred-and-fourth tranche of the synced census -- server grammar_real_budget_host and stream_scan_text/stages/bench host helpers)
 
 Server grammar real-budget export and stream-scan corpus/stage/bench helpers; server 1474 on base (+13) (ADR-254).
+
+## Gate follow-up to the three-thousand-one-hundred-and-ninety-seventh through two-hundred-and-fourth tranches
+
+T1507–T1514 were merged together on the integration branch and gated as one combined tree.
+
+Gate: lanes 967 / 0, core 1736 / 0, engine 70 / 0, server 1509 / 0, CLI/native 528 / 0, workspace 8724 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
