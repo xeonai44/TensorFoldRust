@@ -12,6 +12,7 @@ mod capabilities;
 mod catalog;
 mod hub;
 mod info;
+mod resident;
 mod info_hexagon;
 mod info_qwen4;
 mod journal_log;
@@ -75,6 +76,9 @@ enum Command {
         /// Print the machine-readable listing.
         #[arg(long)]
         json: bool,
+        /// Show every catalog model with why it does not fit here.
+        #[arg(long)]
+        all: bool,
     },
 
     /// Show one checkpoint's family, format, context and memory floor, or
@@ -84,6 +88,12 @@ enum Command {
         /// Inspect this GGUF against the Gemma 4 E4B IT Q4_0 text layout.
         #[arg(long)]
         hexagon: Option<String>,
+        /// Price a start at this context length (as serve reads it).
+        #[arg(long, allow_hyphen_values = true)]
+        context: Option<String>,
+        /// Price this many parallel streams or `auto` (as serve reads it).
+        #[arg(long, allow_hyphen_values = true)]
+        parallel: Option<String>,
     },
 
     /// Download a checkpoint into the Hugging Face cache.
@@ -135,6 +145,55 @@ enum Command {
         args: Vec<String>,
     },
 
+    /// Inspect exactness-safe tuning knobs, show/reset profiles or verify one.
+    Tune {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// Report a checkpoint's mapped and GPU-resident bytes.
+    Resident {
+        /// A local model directory or cached checkpoint.
+        dir: String,
+        /// Override the model_type read from config.json.
+        #[arg(long = "model-type")]
+        model_type: Option<String>,
+        /// Override the on-disk byte count (defaults to the folder's size).
+        #[arg(long = "on-disk")]
+        on_disk: Option<u64>,
+    },
+
+    /// Fold a PEFT LoRA adapter into a shipped checkpoint, or quantize dense.
+    Merge {
+        /// MODEL (or DENSE with --quantize), then ADAPTER and OUT.
+        model: String,
+        adapter: String,
+        out: String,
+        /// Quantize DENSE plus the adapter onto SHIPPED's grid.
+        #[arg(long)]
+        quantize: Option<String>,
+    },
+
+    /// Estimate startup memory per RAM class without loading weights.
+    Plan {
+        model: String,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// Print coding-agent setup commands or config snippets.
+    Setup {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// `tensorfold-xpu` host surface (usage, refusals, devices, run shell).
+    #[command(name = "xpu-main")]
+    XpuMain {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
     /// Serve a local model directory.
     Serve {
         /// A complete local model directory, or an existing Hugging Face
@@ -169,12 +228,15 @@ fn main() {
     let cli = Cli::parse_from(raw);
     let code = match cli.command {
         Command::Capabilities { json } => capabilities::run(json),
-        Command::Models { json } => models::run_with(
-            &mut std::io::stdout(),
-            None,
-            models::Options { json },
-        ),
-        Command::Info { model, hexagon } => {
+        Command::Models { json, all } => {
+            models::run_with(&mut std::io::stdout(), None, models::Options { json, all })
+        }
+        Command::Info {
+            model,
+            hexagon,
+            context,
+            parallel,
+        } => {
             if let Some(file) = hexagon {
                 if model.is_some() {
                     let _ = writeln!(std::io::stderr(), "usage: tensorfold info --hexagon FILE.gguf");
@@ -186,7 +248,25 @@ fn main() {
                     &file,
                 ) as i32
             } else if let Some(model) = model {
-                info::run(&mut std::io::stdout(), None, &model)
+                let mut args: Vec<&str> = Vec::new();
+                if let Some(v) = context.as_deref() {
+                    args.push("--context");
+                    args.push(v);
+                }
+                if let Some(v) = parallel.as_deref() {
+                    args.push("--parallel");
+                    args.push(v);
+                }
+                match info::parse_start(&args) {
+                    Some(start) => info::run_start(&mut std::io::stdout(), None, &model, start),
+                    None => {
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "usage: tensorfold info MODEL [--context N] [--parallel N|auto]"
+                        );
+                        std::process::exit(2);
+                    }
+                }
             } else {
                 let _ = writeln!(std::io::stderr(), "usage: tensorfold info MODEL");
                 std::process::exit(2);
@@ -362,6 +442,134 @@ fn main() {
                     );
                     1
                 }
+                Err(_) => 1,
+            }
+        }
+        Command::Tune { args } => {
+            let env: std::collections::HashMap<String, String> = std::env::vars().collect();
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut out = std::io::stdout();
+            let mut err = std::io::stderr();
+            match tensorfold_native::tune::run(&mut out, &mut err, Some(&env), &refs) {
+                Ok(code) => i32::from(code),
+                Err(e) => {
+                    let _ = writeln!(err, "tensorfold tune: {e}");
+                    1
+                }
+            }
+        }
+        Command::Resident {
+            dir,
+            model_type,
+            on_disk,
+        } => {
+            let path = std::path::Path::new(&dir);
+            let model_type = model_type.unwrap_or_else(|| hub::model_type(path));
+            let on_disk = on_disk.unwrap_or_else(|| hub::size_of(path));
+            match tensorfold_native::resident::mapped_bytes(path, &model_type) {
+                Ok(mapped) => match tensorfold_native::resident::resident_bytes(path, &model_type, on_disk) {
+                    Ok(resident) => {
+                        let mut out = std::io::stdout();
+                        let _ = writeln!(out, "mapped: {mapped} bytes");
+                        let _ = writeln!(out, "resident: {resident} bytes ({on_disk} on disk)");
+                        0
+                    }
+                    Err(e) => {
+                        let _ = writeln!(std::io::stderr(), "tensorfold resident: {e}");
+                        1
+                    }
+                },
+                Err(e) => {
+                    let _ = writeln!(std::io::stderr(), "tensorfold resident: {e}");
+                    1
+                }
+            }
+        }
+        Command::Merge {
+            model,
+            adapter,
+            out,
+            quantize,
+        } => {
+            let mut args = vec![model.as_str(), adapter.as_str(), out.as_str()];
+            let mut with_quantize = Vec::new();
+            if let Some(shipped) = quantize.as_deref() {
+                with_quantize.extend_from_slice(&args);
+                with_quantize.push("--quantize");
+                with_quantize.push(shipped);
+                args = with_quantize;
+            }
+            match tensorfold_core::lora_merge_dir::parse_args(&args) {
+                Some(parsed) => {
+                    let mut out_w = std::io::stdout();
+                    let mut err_w = std::io::stderr();
+                    tensorfold_core::lora_merge_dir::run(
+                        &mut out_w,
+                        &mut err_w,
+                        parsed.dense.as_deref().map(std::path::Path::new),
+                        std::path::Path::new(&parsed.adapter),
+                        std::path::Path::new(&parsed.dest),
+                        std::path::Path::new(&parsed.shipped),
+                    ) as i32
+                }
+                None => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "usage: tensorfold merge MODEL ADAPTER OUT [--quantize SHIPPED]"
+                    );
+                    2
+                }
+            }
+        }
+        Command::Plan { model, args } => {
+            let mut argv: Vec<&str> = vec![model.as_str()];
+            argv.extend(args.iter().map(String::as_str));
+            match tensorfold_native::plan::parse_args(&argv) {
+                Some(parsed) => {
+                    let env: std::collections::HashMap<String, String> =
+                        std::env::vars().collect();
+                    let options = tensorfold_native::plan::Options {
+                        mem_gb: parsed.mem_gb,
+                        ram: parsed.ram,
+                        start: parsed.start,
+                    };
+                    match tensorfold_native::plan::run(
+                        &mut std::io::stdout(),
+                        Some(&env),
+                        &parsed.model,
+                        &options,
+                    ) {
+                        Ok(code) => i32::from(code),
+                        Err(e) => {
+                            let _ = writeln!(std::io::stderr(), "tensorfold plan: {e}");
+                            1
+                        }
+                    }
+                }
+                None => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "usage: tensorfold plan MODEL [--memory-gb GIB] [--ram GB]... [--context N] [--parallel N|auto] [--prompt-cache-gib GIB]"
+                    );
+                    2
+                }
+            }
+        }
+        Command::Setup { args } => {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut text = String::new();
+            let mut err_text = String::new();
+            let code = tensorfold_native::setup_agents::run(&refs, &mut text, &mut err_text);
+            let _ = std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes());
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), err_text.as_bytes());
+            i32::from(code)
+        }
+        Command::XpuMain { args } => {
+            let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut out = std::io::stdout();
+            let mut err = std::io::stderr();
+            match tensorfold_native::xpu_main::host_command(&refs, &mut out, &mut err) {
+                Ok(code) => i32::from(code),
                 Err(_) => 1,
             }
         }

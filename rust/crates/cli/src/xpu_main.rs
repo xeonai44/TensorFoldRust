@@ -426,6 +426,66 @@ pub fn run_with(
     Ok(if res.interrupted { 130 } else { 0 })
 }
 
+/// The host CLI shell for `tensorfold-xpu` (upstream `xpu_main.zig:104
+/// main`): usage, the refused CUDA flags, `devices` without hardware, and the
+/// clear refusal for a run that needs the Intel GPU engine (port-added seam;
+/// the real driver open lives with the XPU runtime).
+///
+/// # Errors
+/// The writers' I/O error.
+pub fn host_command(
+    args: &[&str],
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> std::io::Result<u8> {
+    if args.is_empty() {
+        err.write_all(USAGE.as_bytes())?;
+        return Ok(2);
+    }
+    if args[0] == "devices" {
+        writeln!(
+            err,
+            "tensorfold-xpu: the Intel GPU device scan is not available in this build"
+        )?;
+        return Ok(1);
+    }
+    if args[0] != "run" || args.len() < 2 {
+        err.write_all(USAGE.as_bytes())?;
+        return Ok(2);
+    }
+    let _ = out;
+    let parsed = match parse(args[1], &args[2..]) {
+        Ok(p) => p,
+        Err(e) => {
+            writeln!(err, "unknown option or bad usage: {e}\n{USAGE}")?;
+            return Ok(2);
+        }
+    };
+    let o = match parsed {
+        Parsed::Run(o) => o,
+        Parsed::Refuse(what) => {
+            if is_unsupported(&what) {
+                writeln!(
+                    err,
+                    "{what} is not available on the Intel GPU engine (serial greedy decode only)\n{USAGE}"
+                )?;
+            } else {
+                writeln!(err, "unknown option or bad usage: {what}\n{USAGE}")?;
+            }
+            return Ok(2);
+        }
+    };
+    if o.tokens.is_empty() {
+        writeln!(err, "run needs --tokens\n{USAGE}")?;
+        return Ok(2);
+    }
+    writeln!(
+        err,
+        "tensorfold-xpu: the Intel GPU engine is not available in this build"
+    )?;
+    Ok(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -596,6 +656,46 @@ mod tests {
         assert_eq!(json["token_sha256"].as_str().unwrap().len(), 64);
         assert_eq!(json["rounds"], 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Port-added: the host shell answers usage, refused CUDA flags by name,
+    /// `devices` unavailable, and a valid run with the engine-missing refusal.
+    #[test]
+    fn host_shell_reports_usage_refusals_and_the_missing_engine() {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        assert_eq!(host_command(&[], &mut out, &mut err).unwrap(), 2);
+        assert!(String::from_utf8_lossy(&err).contains("usage: tensorfold-xpu"));
+        err.clear();
+        assert_eq!(
+            host_command(&["run", "m", "--tokens", "1,2", "--temperature", "0.7"], &mut out, &mut err)
+                .unwrap(),
+            2
+        );
+        assert!(String::from_utf8_lossy(&err)
+            .contains("--temperature is not available on the Intel GPU engine"));
+        err.clear();
+        assert_eq!(
+            host_command(&["run", "m", "--tokens", "1,2", "--eager"], &mut out, &mut err).unwrap(),
+            2
+        );
+        assert!(String::from_utf8_lossy(&err)
+            .contains("--eager is not available on the Intel GPU engine"));
+        err.clear();
+        assert_eq!(
+            host_command(&["run", "m", "--tokens", "1,2"], &mut out, &mut err).unwrap(),
+            1
+        );
+        assert!(String::from_utf8_lossy(&err).contains("not available in this build"));
+        err.clear();
+        assert_eq!(
+            host_command(&["run", "m", "--tokens", "1,2", "--bogus"], &mut out, &mut err).unwrap(),
+            2
+        );
+        assert!(String::from_utf8_lossy(&err).contains("unknown option or bad usage: --bogus"));
+        err.clear();
+        assert_eq!(host_command(&["devices"], &mut out, &mut err).unwrap(), 1);
+        assert!(String::from_utf8_lossy(&err).contains("device scan"));
     }
 
     /// Port-added: plan arithmetic and interruption exit status match upstream.
