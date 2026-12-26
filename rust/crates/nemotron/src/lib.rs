@@ -175,3 +175,10 @@ pub use error::Error;
 // Upstream: `Drafter`/`Head`/`Lanes` (cuda.zig:14-20) arrive with the
 // state and engine tranches; `weights` with the loader tranche.
 pub mod lora_zero_skip;
+pub mod learn_shape;
+pub mod living;
+pub mod kv_pages;
+pub mod memory_adapter;
+pub mod train_check;
+pub mod train_job;
+pub mod xpu_host;
