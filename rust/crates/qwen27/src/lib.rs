@@ -8,6 +8,16 @@
 //! The tests ride upstream's own fixture and edits.
 
 pub mod prompt_marks;
+pub mod submission;
+pub mod prompt_tail;
+pub mod attention_prepare;
+pub mod yarn;
+pub mod quant_source;
+pub mod loop_affine;
+pub mod sn_mtp_scratch;
+pub mod prompt_memory;
+pub mod gpu_draw;
+pub mod geometry;
 pub mod idle_release;
 pub mod attention_input;
 pub mod startup_line;
@@ -86,7 +96,16 @@ mod family_root {
     //! test binary. core's gpu_profile is Phase 3 (dropped like GLM's);
     //! gdn_test rides gdn_plan/gdn_contract's mirrored tests; weights_test
     //! rides tests/weights.rs; ane_mlp (208) is Phase 3 with the Neural
-    //! Engine.
+    //! Engine. Ported host modules: submission, prompt_tail, attention_prepare,
+    //! yarn, loop_affine, sn_mtp_scratch, quant_source. Still device-bound:
+    //! loop (its host bits ride loop_affine/config), gguf, state's GPU
+    //! launches, gpu_draw, async_step, mtp's launches, sn_mtp, image_rows,
+    //! moe_gpu, tap_ring, stage_planes, myelin_open. Still missing host
+    //! modules from upstream: gguf/gguf_config, disk (needs kernel_sources),
+    //! image_rows (needs qwen_vl rope), sn_mtp, kv_pages/kv_slots, loop's
+    //! remainder, partial_tap, quant_qk; geometry's safetensors-header test
+    //! half and loop_affine's SenseNova admit test need the SenseNova config
+    //! plan and widths.admit (also missing).
 
     #[test]
     fn the_family_root_aggregates() {
@@ -95,6 +114,15 @@ mod family_root {
             std::any::type_name::<crate::affine::Spec>(),
             std::any::type_name::<crate::projection::Error>(),
             std::any::type_name::<crate::round_plan::Round>(),
+            std::any::type_name::<crate::yarn::Resolved>(),
+            std::any::type_name::<crate::prompt_tail::Facts>(),
+            std::any::type_name::<crate::attention_prepare::QkNormRope>(),
+            std::any::type_name::<crate::submission::Unsupported>(),
+            std::any::type_name::<crate::quant_source::Key>(),
+            std::any::type_name::<crate::sn_mtp_scratch::ScratchField>(),
+            std::any::type_name::<crate::prompt_memory::Warning>(),
+            std::any::type_name::<crate::gpu_draw::SampleRule>(),
+            std::any::type_name::<crate::geometry::Shape>(),
         );
     }
 

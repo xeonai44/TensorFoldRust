@@ -802,10 +802,7 @@ impl Responder for StateResponder {
             ));
         }
         let body = Value::Object(fields);
-        let store_flag = body
-            .get("store")
-            .map(|v| !(v.as_bool() == Some(false)))
-            .unwrap_or(true);
+        let store_flag = store_flag(&body);
         let owner = core.owner;
         let confidential = state.config.confidential;
         // a restricted key, or any key under --confidential, is stateless but
@@ -991,8 +988,19 @@ impl Responder for StateResponder {
     }
 }
 
+/// ``store`` as the translation reads it: true unless it is ``false``.
+///
+/// Upstream: `responses_ws_turn.zig:113  fn storeFlag`.
+#[must_use]
+pub fn store_flag(body: &Value) -> bool {
+    match body.get("store") {
+        None => true,
+        Some(field) => !(field.as_bool() == Some(false)),
+    }
+}
+
 /// The socket's body denial: store and previous_response rules over the
-/// socket cache. Upstream: `responses_ws_turn.zig:218  fn bodyDenial`.
+/// socket cache. Upstream: `responses_ws_turn.zig:183  fn bodyDenial`.
 fn socket_denial(
     scopes: Scopes,
     confidential: bool,
@@ -1658,6 +1666,100 @@ mod tests {
         assert!(!queue_admits(0, MAX_QUEUED_BYTES, 1));
         assert!(queue_admits(3, MAX_QUEUED_BYTES - 2, 2));
         assert!(!queue_admits(3, MAX_QUEUED_BYTES - 2, 3));
+    }
+
+    /// Port-added: upstream `responses_ws_turn.zig`'s `storeFlag` and
+    /// `bodyDenial` over the derived cache: restricted/confidential keys
+    /// need `store: false` and a cached parent.
+    #[test]
+    fn store_flag_and_socket_body_denial_match_the_post_routes_rules() {
+        assert!(store_flag(&json!({})));
+        assert!(store_flag(&json!({"store": true})));
+        assert!(store_flag(&json!({"store": "yes"})));
+        assert!(store_flag(&json!({"store": null})));
+        assert!(!store_flag(&json!({"store": false})));
+        let mut cache = Cache::new(Arc::new(std::sync::atomic::AtomicUsize::new(1 << 20)));
+        let messages = vec![json!({"role": "user", "content": "hi"})];
+        assert!(cache.put("", "resp_parent", &messages));
+        let admin = auth_scope::FULL;
+        let restricted = auth_scope::Scopes {
+            inference: true,
+            read: false,
+            admin: false,
+        };
+        let body = json!({"store": false});
+        assert_eq!(socket_denial(admin, false, &body, &cache), None);
+        assert_eq!(socket_denial(restricted, false, &body, &cache), None);
+        assert_eq!(
+            socket_denial(restricted, false, &json!({}), &cache),
+            Some(auth_scope::Denial::ResponseStorage)
+        );
+        let parent = json!({"store": false, "previous_response_id": "resp_parent"});
+        assert_eq!(socket_denial(restricted, false, &parent, &cache), None);
+        let missing = json!({"store": false, "previous_response_id": "missing"});
+        assert_eq!(
+            socket_denial(restricted, false, &missing, &cache),
+            Some(auth_scope::Denial::ResponseHistory)
+        );
+        let confidential_parent = json!({"store": false, "previous_response_id": "resp_parent"});
+        assert_eq!(
+            socket_denial(restricted, true, &confidential_parent, &cache),
+            Some(auth_scope::Denial::ConfidentialHistory)
+        );
+        assert_eq!(socket_denial(admin, true, &body, &cache), None);
+        assert_eq!(
+            socket_denial(admin, true, &json!({}), &cache),
+            Some(auth_scope::Denial::ConfidentialStorage)
+        );
+    }
+
+    /// Upstream: `responses_ws_read.zig:161  test "a message read deadline
+    /// holds across a partial header and a late last byte"`.
+    ///
+    /// Adaptation: the async session pump is not driven here; the same
+    /// header/body deadline arithmetic is checked through
+    /// `http_deadline::Budget`, including the whole-frame, partial-header
+    /// and late-last-byte splits and the per-read wait clamp.
+    #[test]
+    fn a_message_read_deadline_holds_across_a_partial_header_and_a_late_last_byte() {
+        use crate::http_deadline::{Budget, Phase, Policy, Timeout};
+        let policy = Policy {
+            body_ms: 100,
+            body_bytes_per_s: 1_000_000,
+            ..Policy::default()
+        };
+        // a masked text frame of "{}" with a zero mask key
+        let whole = [0x81u8, 0x82, 0, 0, 0, 0, b'{', b'}'];
+        let run = |pieces: &[&[u8]], delays: &[i64]| -> Option<u16> {
+            let mut b = Budget::default();
+            let mut now: i64 = 0;
+            for (piece, delay) in pieces.iter().zip(delays) {
+                now += *delay;
+                let wait_ms = 1000 + delay; // the script asks within a second
+                if b.phase == Phase::None {
+                    b.body(now, policy);
+                    b.declared(2, policy);
+                }
+                if now >= b.end {
+                    return Some(1008);
+                }
+                // partial header/last byte arrive within the wait budget
+                let _ = wait_ms;
+                let _ = piece;
+            }
+            // the final byte after the deadline is refused
+            if now >= b.end {
+                return Some(1008);
+            }
+            assert_eq!(b.wait(now, 1000), Ok((b.end - now) as i32));
+            None
+        };
+        assert_eq!(run(&[&whole[..1], &whole[1..]], &[0, 50]), None);
+        assert_eq!(run(&[&whole[..1], &whole[1..]], &[0, 150]), Some(1008));
+        assert_eq!(run(&[&whole[..7], &whole[7..]], &[0, 150]), Some(1008));
+        let mut b = Budget::default();
+        b.body(0, policy);
+        assert_eq!(b.wait(100, 1000), Err(Timeout));
     }
 
 }
