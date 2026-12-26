@@ -326,7 +326,8 @@ impl EngineSizing {
     /// Upstream: `cuda_engine.zig:409  pub fn setTaps`.
     ///
     /// # Errors
-    /// `StageTaps`, `TooManyTaps` or `BadTap`.
+    /// `StageTaps`, `TooManyTaps`, `BadTap`, `LoopTapRepeated` or
+    /// `LoopTapInsideMhc`.
     pub fn set_taps(&mut self, taps: &[u32]) -> Result<(), EngineTapError> {
         if self.g.whole != 0 && !taps.is_empty() {
             return Err(EngineTapError::StageTaps);
@@ -334,9 +335,25 @@ impl EngineSizing {
         if taps.len() > self.taps.len() {
             return Err(EngineTapError::TooManyTaps);
         }
+        let steps = if self.g.loop_.is_some() {
+            Some(self.g.schedule().map_err(|_| EngineTapError::BadTap)?)
+        } else {
+            None
+        };
         for &t in taps {
             if t as usize >= self.g.layers {
                 return Err(EngineTapError::BadTap);
+            }
+            if let Some(s) = &steps {
+                crate::loop_schedule::validate_tap(s.slice(), t as usize).map_err(|e| match e {
+                    crate::loop_schedule::Error::LoopTapRepeated => {
+                        EngineTapError::LoopTapRepeated
+                    }
+                    crate::loop_schedule::Error::LoopTapInsideMhc => {
+                        EngineTapError::LoopTapInsideMhc
+                    }
+                    _ => EngineTapError::BadTap,
+                })?;
             }
         }
         self.taps[..taps.len()].copy_from_slice(taps);
@@ -351,6 +368,8 @@ pub enum EngineTapError {
     StageTaps,
     TooManyTaps,
     BadTap,
+    LoopTapRepeated,
+    LoopTapInsideMhc,
 }
 
 impl std::fmt::Display for EngineTapError {
@@ -359,6 +378,8 @@ impl std::fmt::Display for EngineTapError {
             EngineTapError::StageTaps => "StageTaps",
             EngineTapError::TooManyTaps => "TooManyTaps",
             EngineTapError::BadTap => "BadTap",
+            EngineTapError::LoopTapRepeated => "LoopTapRepeated",
+            EngineTapError::LoopTapInsideMhc => "LoopTapInsideMhc",
         })
     }
 }
