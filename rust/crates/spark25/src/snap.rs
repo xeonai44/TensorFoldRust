@@ -7,14 +7,10 @@
 
 use crate::config::{full, Geometry, WINDOW};
 
-/// Rows a prompt chunk takes (CUDA forward).
-pub const PROMPT_ROWS: usize = 512;
-/// Rows a decode forward takes over every stream's window.
-pub const ROUND_ROWS: usize = 128;
-/// A sliding layer's ring: the window and a prompt chunk.
-pub const RING: usize = WINDOW + PROMPT_ROWS;
-/// Positions a full layer's page holds (`window_attention.chunk_keys`).
-pub const PAGE_TOKENS: usize = 256;
+pub use crate::forward::{
+    full_layers, layout_page_bytes, layout_token_bytes, page_bytes, page_elems, stream_bytes,
+    PAGE_TOKENS, PROMPT_ROWS, RING, ROUND_ROWS,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnapError {
@@ -136,50 +132,6 @@ pub fn each(
         }
     }
     Ok(runs)
-}
-
-/// Bytes one stream's caches take.
-/// Upstream: `forward.zig:81  Model.streamBytes`.
-#[must_use]
-pub fn stream_bytes(geo: Geometry, layers: usize, context: usize) -> usize {
-    let mut total = 0usize;
-    for i in 0..layers {
-        total += 2 * (if full(i) { context } else { RING }) * geo.kv_width() * 2;
-    }
-    total
-}
-
-/// Full attention layers among `layers` (`forward.zig:118  fn fullLayers`).
-#[must_use]
-pub fn full_layers(layers: usize) -> usize {
-    (0..layers).filter(|&i| full(i)).count()
-}
-
-/// bf16 elements a page id steps in one full layer's K (or V) region: page
-/// tokens rows of its kv heads (`forward.zig:114  pub fn pageElems`).
-#[must_use]
-pub fn page_elems(geo: Geometry) -> usize {
-    PAGE_TOKENS * geo.kv_width()
-}
-
-/// Bytes a page holds over every full layer's K and V
-/// (`forward.zig:125  pub fn pageBytes`).
-#[must_use]
-pub fn page_bytes(geo: Geometry, layers: usize) -> u64 {
-    (full_layers(layers) * 2 * page_elems(geo) * 2) as u64
-}
-
-/// The pool layout's bytes one token adds across every full layer
-/// (`forward.zig:130  Model.layout`'s full group row).
-#[must_use]
-pub fn layout_token_bytes(geo: Geometry, layers: usize) -> u64 {
-    (2 * geo.kv_width() * 2 * full_layers(layers)) as u64
-}
-
-/// Bytes a page holds under that layout (`Layout.pageBytes`).
-#[must_use]
-pub fn layout_page_bytes(geo: Geometry, layers: usize) -> u64 {
-    layout_token_bytes(geo, layers) * PAGE_TOKENS as u64
 }
 
 #[cfg(test)]

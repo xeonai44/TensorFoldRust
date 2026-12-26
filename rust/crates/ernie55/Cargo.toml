@@ -9,3 +9,5 @@ rust-version.workspace = true
 # The config edits parse and re-serialize JSON (upstream std.json)
 [dependencies]
 serde_json.workspace = true
+tensorfold-core = { path = "../core" }
+tensorfold-safetensors = { path = "../safetensors" }

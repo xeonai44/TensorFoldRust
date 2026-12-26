@@ -13,7 +13,7 @@ pub const RELEASE_JSON: &str = include_str!("../fixtures/config.json");
 /// A key set to JSON text, or removed when the text is none.
 ///
 /// Upstream: `config_edit.zig:6  pub const Edit`.
-pub type Edit = (&'static str, Option<&'static str>);
+pub type Edit<'a> = (&'a str, Option<&'a str>);
 
 /// The release config with `edits` applied (upstream allocates into a
 /// caller's allocator; the port returns the owned text).
@@ -26,7 +26,7 @@ pub type Edit = (&'static str, Option<&'static str>);
 /// # Panics
 /// When the release config is not a JSON object (upstream indexes its
 /// `object` field directly).
-pub fn edited(edits: &[Edit]) -> Result<String, serde_json::Error> {
+pub fn edited(edits: &[Edit<'_>]) -> Result<String, serde_json::Error> {
     let mut doc: Value = serde_json::from_str(RELEASE_JSON)?;
     let object = doc
         .as_object_mut()
