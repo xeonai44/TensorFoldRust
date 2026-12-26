@@ -591,7 +591,7 @@ fn esc(text: &str) -> String {
 
 /// Python's identifier shape, widened: letters, digits, `.`, `-` and any
 /// non-ASCII. Upstream: `nameLike` (tool_stream.zig:200).
-fn name_like(s: &str) -> bool {
+pub fn name_like(s: &str) -> bool {
     let b = s.as_bytes();
     if b.is_empty() || !(b[0].is_ascii_alphabetic() || b[0] == b'_') {
         return false;
@@ -602,7 +602,7 @@ fn name_like(s: &str) -> bool {
 }
 
 /// `(?:NAME:)?tool_call`, any case. Upstream: `callTag` (tool_stream.zig:272).
-fn call_tag(name: &str) -> bool {
+pub fn call_tag(name: &str) -> bool {
     if name.eq_ignore_ascii_case("tool_call") {
         return true;
     }

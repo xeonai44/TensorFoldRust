@@ -8,8 +8,9 @@
 //! stream is the turn's whole response events (`response.created`,
 //! `response.in_progress`, then the terminal completed/failed event); the
 //! streamed delta events of upstream's `responses.turn` stay a documented
-//! gap, as do the principal's live key-label mirror and streamed
-//! `response.output_text.delta` events.
+//! gap in the production responder (the pure event/lane helpers, including
+//! `stream_id` tagging of deltas and the live key-label mirror, are ported
+//! and tested here).
 
 use crate::auth_scope::{self, Scopes};
 use crate::errors::Refused;
@@ -177,6 +178,130 @@ pub fn error_event_from_body(status: u16, body: &Value, stream_id: Option<&str>)
         e.get("param").and_then(Value::as_str),
         stream_id,
     )
+}
+
+/// An `error` event's fields: the HTTP status the same refusal gets over
+/// POST, and OpenAI's error object.
+///
+/// Upstream: `responses_ws_events.zig:71  pub const Problem`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub status: u16,
+    pub kind: Option<String>,
+    pub code: Option<String>,
+    pub message: String,
+    pub param: Option<String>,
+}
+
+impl Problem {
+    /// The fields of an HTTP error reply: `{"error": {...}}` (or a bare
+    /// error object).
+    ///
+    /// Upstream: `responses_ws_events.zig:78  Problem.fromPayload`.
+    pub fn from_payload(status: u16, payload: &Value) -> Problem {
+        let e = payload.get("error").unwrap_or(payload);
+        Problem {
+            status,
+            kind: e.get("type").and_then(Value::as_str).map(str::to_string),
+            code: e.get("code").and_then(Value::as_str).map(str::to_string),
+            message: e
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("the request failed")
+                .to_string(),
+            param: e.get("param").and_then(Value::as_str).map(str::to_string),
+        }
+    }
+
+    /// The fields of an HTTP error body's JSON text.
+    ///
+    /// Upstream: `responses_ws_events.zig:91  Problem.fromBody`.
+    pub fn from_body(status: u16, body: &str) -> Problem {
+        match serde_json::from_str::<Value>(body) {
+            Ok(parsed) => Problem::from_payload(status, &parsed),
+            Err(_) => Problem {
+                status,
+                kind: None,
+                code: None,
+                message: "the request failed".to_string(),
+                param: None,
+            },
+        }
+    }
+
+    /// This problem as the socket's `error` event.
+    ///
+    /// Upstream: `responses_ws_events.zig:108  fn errorEvent`.
+    pub fn to_event(&self, stream_id: Option<&str>) -> Value {
+        error_event(
+            self.status,
+            self.kind.as_deref(),
+            self.code.as_deref(),
+            &self.message,
+            self.param.as_deref(),
+            stream_id,
+        )
+    }
+}
+
+/// Tag a socket event with its lane's `stream_id` when the turn named one.
+/// Every event (created/in_progress/deltas/completed) rides the same path, as
+/// upstream's `Lane.event` does for its sink.
+///
+/// Upstream: `responses_ws_events.zig:36  Lane.event`.
+pub fn add_stream_id(event: &mut Value, stream_id: Option<&str>) {
+    if let (Some(obj), Some(id)) = (event.as_object_mut(), stream_id) {
+        obj.insert("stream_id".into(), json!(id));
+    }
+}
+
+/// Mirror a changed key identity onto the socket principal: live label,
+/// digest and scopes apply from the next create.
+///
+/// Upstream: `responses_ws_turn.zig:201-211  revalidate`.
+pub fn apply_live_identity(
+    principal: &mut Principal,
+    label: String,
+    digest: [u8; 32],
+    scopes: Scopes,
+) {
+    principal.digest = Some(digest);
+    principal.label = Some(label);
+    principal.scopes = scopes;
+}
+
+/// The label a key-labelled request counter receives for `status`, or none
+/// when the request sent nothing or auth is off.
+///
+/// Upstream: `responses_ws_turn.zig:217-219  count`.
+pub fn request_counter_label(
+    auth_enabled: bool,
+    key_label: Option<&str>,
+    status: u16,
+) -> Option<&str> {
+    if status == 0 || !auth_enabled {
+        return None;
+    }
+    Some(key_label.unwrap_or("unauthenticated"))
+}
+
+/// The lane name a log line shows: default for the empty lane, `-` when no
+/// lane was accepted.
+///
+/// Upstream: `responses_ws_turn.zig:221  count's shown`.
+pub fn lane_label(lane: Option<&str>) -> &str {
+    match lane {
+        Some("") => "default",
+        Some(l) => l,
+        None => "-",
+    }
+}
+
+/// Whether a queued message still fits under both read queue bounds.
+///
+/// Upstream: `responses_ws_read.zig:86  fn queue`.
+pub fn queue_admits(queued_len: usize, queued_bytes: usize, message_len: usize) -> bool {
+    queued_len < MAX_QUEUED && message_len <= MAX_QUEUED_BYTES.saturating_sub(queued_bytes)
 }
 
 /// The `response.steer.failed` event: steering is not supported and the
@@ -498,9 +623,7 @@ pub async fn serve_stream<S>(
                         .match_identity(credential.authorization.as_deref(), credential.x_api_key.as_deref())
                     {
                         Some((label, digest, scopes)) => {
-                            core.principal.digest = Some(digest);
-                            core.principal.label = Some(label);
-                            core.principal.scopes = scopes;
+                            apply_live_identity(&mut core.principal, label, digest, scopes);
                             core.owner = Some(digest);
                             core.scopes = scopes;
                         }
@@ -532,9 +655,7 @@ pub async fn serve_stream<S>(
                             let outcome = responder.create(&state, &mut core, &body, &lane);
                             for mut ev in outcome.events {
                                 if !lane.is_empty() {
-                                    if let Some(obj) = ev.as_object_mut() {
-                                        obj.insert("stream_id".into(), json!(lane));
-                                    }
+                                    add_stream_id(&mut ev, Some(&lane));
                                 }
                                 if !write_text(&mut io, &ev).await {
                                     gone = true;
@@ -1439,4 +1560,104 @@ mod tests {
             .contains("native engine"));
         let _ = outcome;
     }
+
+    /// Upstream: `responses_ws_events.zig:140  test "an error event carries
+    /// its status, its lane when named, and OpenAI's four error fields"`.
+    #[test]
+    fn error_events_carry_status_lane_and_openai_fields() {
+        let body = r#"{"error": {"message": "m", "type": "rate_limit_error", "param": null, "code": "max_inflight_exceeded"}}"#;
+        let p = Problem::from_body(429, body);
+        assert_eq!(p.status, 429);
+        assert_eq!(p.kind.as_deref(), Some("rate_limit_error"));
+        assert_eq!(p.code.as_deref(), Some("max_inflight_exceeded"));
+        assert_eq!(p.message, "m");
+        assert_eq!(p.param, None);
+        let event = p.to_event(Some("main"));
+        let text = crate::json::stringify(&event, &Default::default());
+        assert_eq!(
+            text,
+            "{\"type\": \"error\", \"status\": 429, \"stream_id\": \"main\", \"error\": {\"type\": \"rate_limit_error\", \"code\": \"max_inflight_exceeded\", \"message\": \"m\", \"param\": null}}"
+        );
+        let bare = Problem::from_body(400, r#"{"error":{"message":"x"}}"#).to_event(None);
+        let text = crate::json::stringify(&bare, &Default::default());
+        assert_eq!(
+            text,
+            "{\"type\": \"error\", \"status\": 400, \"error\": {\"type\": null, \"code\": null, \"message\": \"x\", \"param\": null}}"
+        );
+        // a body that is not JSON falls back to the generic message
+        assert_eq!(Problem::from_body(500, "not json").message, "the request failed");
+        // a bare error object (no "error" wrapper) is read directly
+        let payload = json!({"message": "bare", "type": "invalid_request_error", "code": "c", "param": "p"});
+        let p = Problem::from_payload(400, &payload);
+        assert_eq!(p.message, "bare");
+        assert_eq!(p.param.as_deref(), Some("p"));
+    }
+
+    /// Port-added: streamed delta events (and all turn events) are tagged
+    /// with the named lane's stream_id without losing their delta fields.
+    #[test]
+    fn stream_id_tags_streamed_delta_events_and_keeps_their_fields() {
+        let mut delta = json!({
+            "type": "response.output_text.delta",
+            "sequence_number": 4,
+            "item_id": "msg_1",
+            "output_index": 0,
+            "content_index": 0,
+            "delta": "hel",
+            "logprobs": [],
+        });
+        add_stream_id(&mut delta, Some("main"));
+        assert_eq!(delta["stream_id"], "main");
+        assert_eq!(delta["type"], "response.output_text.delta");
+        assert_eq!(delta["delta"], "hel");
+        assert_eq!(delta["sequence_number"], 4);
+        let mut untagged = json!({"type": "response.completed", "response": {}});
+        add_stream_id(&mut untagged, None);
+        assert!(untagged.get("stream_id").is_none());
+        add_stream_id(&mut untagged, Some("lane-2"));
+        assert_eq!(untagged["stream_id"], "lane-2");
+    }
+
+    /// Port-added: the live key-label mirror updates the principal's label,
+    /// digest and scopes as the next create's revalidation does.
+    #[test]
+    fn live_key_identity_mirrors_label_digest_and_scopes() {
+        let mut principal = Principal::default();
+        assert_eq!(principal.label, None);
+        let scopes = auth_scope::Scopes { inference: true, read: true, admin: false };
+        apply_live_identity(&mut principal, "renamed-key".into(), [7u8; 32], scopes);
+        assert_eq!(principal.label.as_deref(), Some("renamed-key"));
+        assert_eq!(principal.digest, Some([7u8; 32]));
+        assert_eq!(principal.scopes, scopes);
+        // a second rename replaces the old label
+        apply_live_identity(&mut principal, "newer".into(), [8u8; 32], auth_scope::FULL);
+        assert_eq!(principal.label.as_deref(), Some("newer"));
+        assert_eq!(principal.digest, Some([8u8; 32]));
+        assert_eq!(principal.scopes, auth_scope::FULL);
+    }
+
+    /// Port-added: the key-labelled counter and lane log labels.
+    #[test]
+    fn counter_and_lane_labels_follow_the_request() {
+        assert_eq!(request_counter_label(true, Some("admin"), 200), Some("admin"));
+        assert_eq!(request_counter_label(true, None, 429), Some("unauthenticated"));
+        assert_eq!(request_counter_label(false, Some("admin"), 200), None);
+        assert_eq!(request_counter_label(true, Some("admin"), 0), None);
+        assert_eq!(lane_label(None), "-");
+        assert_eq!(lane_label(Some("")), "default");
+        assert_eq!(lane_label(Some("main")), "main");
+    }
+
+    /// Port-added: the read-queue admission bound (16 messages and the frame
+    /// byte limit).
+    #[test]
+    fn queued_messages_must_fit_count_and_byte_bounds() {
+        assert!(queue_admits(0, 0, 1));
+        assert!(queue_admits(MAX_QUEUED - 1, 0, MAX_QUEUED_BYTES));
+        assert!(!queue_admits(MAX_QUEUED, 0, 1));
+        assert!(!queue_admits(0, MAX_QUEUED_BYTES, 1));
+        assert!(queue_admits(3, MAX_QUEUED_BYTES - 2, 2));
+        assert!(!queue_admits(3, MAX_QUEUED_BYTES - 2, 3));
+    }
+
 }
