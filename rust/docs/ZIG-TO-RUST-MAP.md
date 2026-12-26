@@ -10243,4 +10243,6 @@ Server `systemone` routes, `drama_voice_tool`, prefill route wiring/tests, live 
 
 ## Gate follow-up to the three-thousand-one-hundred-and-eighty-third through eighty-seventh tranches
 
-T1494–T1498 were merged together on the integration branch and gated as one combined tree; exact combined counts recorded below.
+T1494–T1498 were merged together on the integration branch and gated as one combined tree.
+
+Gate: lanes 967 / 0, core 1727 / 0 (1 ignored), engine 70 / 0, server 1396 / 0, CLI/native 418 / 0, workspace 8056 / 0, strict all-target clippy clean, check clean, doc clean.
