@@ -104,7 +104,7 @@ pub fn ebnf(tools: &[Value], parallel: bool) -> Result<String, Error> {
         let lookup = name.to_ascii_lowercase();
         let props = schemas
             .get(&lookup)
-            .cloned()
+            .map(|tool| tool.properties.clone())
             .unwrap_or_default();
         let root = parameters_of(t);
         if !crate::tool_schema::supported(&root) {
