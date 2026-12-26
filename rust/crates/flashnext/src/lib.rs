@@ -5,6 +5,24 @@
 //! admission, and the load check (upstream's load_admission).
 
 pub mod affine;
+pub mod attn2;
+pub mod backend;
+pub mod batch_costs;
+pub mod checkpoint_cache;
+pub mod engine_generate;
+pub mod follow;
+pub mod fsr_ple_read;
+pub mod fused_split;
+pub mod gate;
+pub mod geometry;
+pub mod grammar;
+pub mod gx;
+pub mod gx_mb2;
+pub mod host_sample;
+pub mod lone_stream;
+pub mod penalties;
+pub mod ple_scale;
+pub mod readout_fused;
 #[cfg(target_os = "macos")]
 pub mod ane_contract_math;
 pub mod ane_policy;
@@ -114,6 +132,8 @@ pub mod rotary_cache;
 pub mod rotary_config;
 #[cfg(target_os = "macos")]
 pub mod rotary_domain;
+#[cfg(target_os = "macos")]
+pub mod rotary_interval;
 pub mod rows_w;
 #[cfg(target_os = "macos")]
 pub mod rotary_fixture;
