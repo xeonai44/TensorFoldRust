@@ -182,3 +182,11 @@ pub mod memory_adapter;
 pub mod train_check;
 pub mod train_job;
 pub mod xpu_host;
+/// The Intel GPU family root (upstream families/nemotron/xpu.zig).
+pub mod xpu;
+/// The Metal family root index (upstream families/nemotron/nemotron.zig).
+pub mod nemotron;
+/// Prompt chunks' routed-expert gather selection (upstream prefill_w.zig).
+pub mod prefill_w;
+/// Stepped prompt passes: cuts, absorb and cancel (upstream prefill_steps.zig).
+pub mod prefill_steps;
