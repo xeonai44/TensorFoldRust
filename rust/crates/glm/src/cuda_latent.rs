@@ -36,6 +36,7 @@ pub enum LatentError {
     NoRopedKernels,
     NoRopeFreqs,
     Fp8OnPages,
+    Overflow,
 }
 
 impl std::fmt::Display for LatentError {
@@ -46,6 +47,7 @@ impl std::fmt::Display for LatentError {
             LatentError::NoRopedKernels => "NoRopedKernels",
             LatentError::NoRopeFreqs => "NoRopeFreqs",
             LatentError::Fp8OnPages => "Fp8OnPages",
+            LatentError::Overflow => "Overflow",
         })
     }
 }
@@ -153,11 +155,11 @@ pub fn cache_bytes(capacity: usize, lw: usize, kv8: bool) -> Result<usize, Laten
         return Err(LatentError::LatentShape);
     }
     let row = if kv8 {
-        lw.checked_add(4).ok_or(LatentError::LatentShape)?
+        lw.checked_add(4).ok_or(LatentError::Overflow)?
     } else {
-        lw.checked_mul(2).ok_or(LatentError::LatentShape)?
+        lw.checked_mul(2).ok_or(LatentError::Overflow)?
     };
-    capacity.checked_mul(row).ok_or(LatentError::LatentShape)
+    capacity.checked_mul(row).ok_or(LatentError::Overflow)
 }
 
 /// On pages: the stream's table (i32 page ids) and the step from page to

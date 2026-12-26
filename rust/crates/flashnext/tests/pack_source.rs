@@ -216,11 +216,10 @@ mod fixture {
 fn build_packs(model: &std::path::Path, out: &std::path::Path) {
     fixture::write_checkpoint(model);
     std::fs::create_dir_all(out).unwrap();
-    pack::build(model, out, None).unwrap();
+    pack::build_with_cache(model, out, None, None).unwrap();
 }
 
-/// The reader accepts a pack whose identity matches the checkpoint beside
-/// it (upstream's first test).
+/// Upstream: `pack_source_test.zig:20  test "the reader accepts a pack whose identity matches the checkpoint beside it"`.
 #[test]
 fn the_reader_accepts_a_matching_pack() {
     let dir = std::env::temp_dir().join(format!("fz-src-accept-{}", std::process::id()));
@@ -232,12 +231,17 @@ fn the_reader_accepts_a_matching_pack() {
     // the mapped-bytes form the engine uses agrees
     let image = std::fs::read(&pack_path).unwrap();
     let identity = pack_io::source_identity(model.to_str().unwrap()).unwrap();
-    pack_io::check_source_mapped(&image, &identity, "pack.safetensors").unwrap();
+    pack_io::check_source_mapped(
+        &image,
+        &identity,
+        "pack.safetensors",
+        model.to_str().unwrap(),
+    )
+    .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The reader refuses a pack whose checkpoint changed after the build
-/// (upstream's second test).
+/// Upstream: `pack_source_test.zig:42  test "the reader refuses a pack whose checkpoint changed after the build"`.
 #[test]
 fn the_reader_refuses_a_changed_checkpoint() {
     let dir = std::env::temp_dir().join(format!("fz-src-changed-{}", std::process::id()));
@@ -250,19 +254,20 @@ fn the_reader_refuses_a_changed_checkpoint() {
     grown.push(b'x');
     std::fs::write(model.join("model.safetensors"), &grown).unwrap();
     let pack_path = out.join("pack.safetensors");
-    assert!(pack_io::check_source(pack_path.to_str().unwrap(), model.to_str().unwrap()).is_err());
+    assert_eq!(
+        pack_io::check_source_with_cache(pack_path.to_str().unwrap(), model.to_str().unwrap(), None),
+        Err(pack_io::PackError::PackSourceMismatch)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The reader loads a pack with no recorded source and refuses a
-/// mismatching one (upstream's third test).
+/// Upstream: `pack_source_test.zig:59  test "the reader refuses a pack with no recorded source and a mismatching one"`.
 #[test]
-fn the_reader_takes_an_unmarked_pack_and_refuses_a_mismatch() {
+fn the_reader_refuses_an_unmarked_pack_and_a_mismatch() {
     let dir = std::env::temp_dir().join(format!("fz-src-unmarked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    // every dump the Python tool makes has no __metadata__, so an unmarked
-    // pack loads with a warning
+    // A legacy dump has no source binding; it must be rebuilt from its checkpoint.
     let header = "{\"w\":{\"dtype\":\"U32\",\"shape\":[1,1],\"data_offsets\":[0,4]}}";
     let mut image = Vec::new();
     image.extend_from_slice(&(header.len() as u64).to_le_bytes());
@@ -272,9 +277,20 @@ fn the_reader_takes_an_unmarked_pack_and_refuses_a_mismatch() {
     std::fs::write(&pack_path, &image).unwrap();
     std::fs::write(dir.join("config.json"), "{}").unwrap();
     let model_dir = dir.clone();
-    pack_io::check_source(pack_path.to_str().unwrap(), model_dir.to_str().unwrap()).unwrap();
-    // the mapped-bytes form agrees, whatever identity the checkpoint claims
-    pack_io::check_source_mapped(&image, "index absent\n", "pack.safetensors").unwrap();
+    assert_eq!(
+        pack_io::check_source(pack_path.to_str().unwrap(), model_dir.to_str().unwrap()),
+        Err(pack_io::PackError::PackHasNoSource)
+    );
+    // The mapped-bytes form refuses the same missing binding.
+    assert_eq!(
+        pack_io::check_source_mapped(
+            &image,
+            "index absent\n",
+            "pack.safetensors",
+            model_dir.to_str().unwrap()
+        ),
+        Err(pack_io::PackError::PackHasNoSource)
+    );
     // a pack whose recorded source names another checkpoint still refuses
     let marked_json = format!(
         "{{\"__metadata__\":{{\"tf_source\":\"index {}\"}},\"w\":{{\"dtype\":\"U32\",\"shape\":[1,1],\"data_offsets\":[0,4]}}}}",
@@ -286,12 +302,14 @@ fn the_reader_takes_an_unmarked_pack_and_refuses_a_mismatch() {
     marked.extend_from_slice(&[0, 0, 0, 0]);
     let marked_path = dir.join("marked.safetensors");
     std::fs::write(&marked_path, &marked).unwrap();
-    assert!(pack_io::check_source(marked_path.to_str().unwrap(), model_dir.to_str().unwrap()).is_err());
+    assert_eq!(
+        pack_io::check_source(marked_path.to_str().unwrap(), model_dir.to_str().unwrap()),
+        Err(pack_io::PackError::PackSourceMismatch)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The io and mapped identity paths produce the same text (upstream's
-/// fourth test).
+/// Upstream: `pack_source_test.zig:101  test "the io and mapped identity paths produce the same text"`.
 #[test]
 fn the_identity_paths_agree() {
     let dir = std::env::temp_dir().join(format!("fz-src-identity-{}", std::process::id()));
@@ -301,7 +319,9 @@ fn the_identity_paths_agree() {
     let through_io = pack_io::source_identity(model.to_str().unwrap()).unwrap();
     // the engine's path: mapped bytes for the index and every weight_map shard
     let index_bytes = std::fs::read(model.join("model.safetensors.index.json")).unwrap();
-    let parsed: serde_json::Value = serde_json::from_str(&String::from_utf8(index_bytes.clone()).unwrap()).unwrap();
+    let config_bytes = std::fs::read(model.join("config.json")).unwrap();
+    let parsed: serde_json::Value =
+        serde_json::from_str(&String::from_utf8(index_bytes.clone()).unwrap()).unwrap();
     let mut shards: Vec<pack_io::MappedShard> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for name in parsed
@@ -317,34 +337,49 @@ fn the_identity_paths_agree() {
         }
         seen.push(name.to_string());
         let bytes = std::fs::read(model.join(name)).unwrap();
-        shards.push(pack_io::MappedShard { name: name.to_string(), size: bytes.len() as u64, bytes });
+        shards.push(pack_io::MappedShard {
+            name: name.to_string(),
+            size: bytes.len() as u64,
+            bytes,
+            stamp: None,
+            payload_sha256: None,
+        });
     }
-    let through_maps = pack_io::identity_from_mapped(Some(&index_bytes), &shards).unwrap();
+    let through_maps =
+        pack_io::identity_from_mapped(Some(&index_bytes), Some(&config_bytes), &shards).unwrap();
     assert_eq!(through_io, through_maps);
-    assert!(through_maps.starts_with("index "));
+    assert!(through_maps.starts_with("flashnext pack 5\nindex "));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The identity string does not depend on the shard list's order
-/// (upstream's fifth test).
+/// Upstream: `pack_source_test.zig:135  test "the identity string does not depend on the shard list's order"`.
 #[test]
 fn the_identity_text_is_order_free() {
     let h1 = pack_io::hash_bytes(b"a");
     let h2 = pack_io::hash_bytes(b"b");
     let one = [
-        pack_io::ShardId { name: "model-00001.safetensors".into(), size: 10, header_sha256: h1 },
-        pack_io::ShardId { name: "model-00002.safetensors".into(), size: 20, header_sha256: h2 },
+        pack_io::ShardId {
+            name: "model-00001.safetensors".into(),
+            size: 10,
+            header_sha256: h1,
+            ..Default::default()
+        },
+        pack_io::ShardId {
+            name: "model-00002.safetensors".into(),
+            size: 20,
+            header_sha256: h2,
+            ..Default::default()
+        },
     ];
     let two = [one[1].clone(), one[0].clone()];
-    let s1 = pack_io::identity_string(Some(h1), &one);
-    let s2 = pack_io::identity_string(Some(h1), &two);
+    let s1 = pack_io::identity_string_v5(Some(h1), Some(h2), &one);
+    let s2 = pack_io::identity_string_v5(Some(h1), Some(h2), &two);
     assert_eq!(s1, s2);
     assert!(s1.contains("shard model-00001.safetensors 10 "));
     assert!(s1.contains("shard model-00002.safetensors 20 "));
 }
 
-/// The no-dump pack cache is ready only complete and matching (upstream's
-/// sixth test).
+/// Upstream: `pack_source_test.zig:157  test "the no-dump pack cache is ready only complete and matching, resolved from any working directory"`.
 #[test]
 fn the_pack_cache_readiness_pins() {
     let dir = std::env::temp_dir().join(format!("fz-src-cache-{}", std::process::id()));
@@ -374,5 +409,86 @@ fn the_pack_cache_readiness_pins() {
     std::fs::write(model.join("model.safetensors"), &grown).unwrap();
     let changed = pack_io::source_identity(model.to_str().unwrap()).unwrap();
     assert!(!pack_io::packs_ready(cache.to_str().unwrap(), &changed));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Upstream: `pack_source_test.zig:185  test "a config-only change (the widths the pack is cut at) gives a new identity, so a stale pack is never reused"`.
+#[test]
+fn a_config_only_change_gives_a_new_identity() {
+    let dir = std::env::temp_dir().join(format!("fz-src-config-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let model = dir.join("model");
+    fixture::write_checkpoint(&model);
+    let before = pack_io::source_identity(model.to_str().unwrap()).unwrap();
+    assert!(before.contains("\nconfig "));
+    let config = std::fs::read(model.join("config.json")).unwrap();
+    let mut changed = config.clone();
+    changed.push(b' ');
+    std::fs::write(model.join("config.json"), &changed).unwrap();
+    let after = pack_io::source_identity(model.to_str().unwrap()).unwrap();
+    assert_ne!(before, after);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Upstream: `pack_source_test.zig:201  test "the reader admits copied packs and real builds are identical with cold and warm digests"`.
+#[test]
+fn copied_packs_and_cold_warm_builds_are_identical() {
+    let dir = std::env::temp_dir().join(format!("fz-src-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (original, copied) = (dir.join("original"), dir.join("copied"));
+    fixture::write_checkpoint(&original);
+    std::fs::create_dir_all(&copied).unwrap();
+    for name in ["config.json", "model.safetensors.index.json", "model.safetensors"] {
+        std::fs::copy(original.join(name), copied.join(name)).unwrap();
+    }
+    let root = original.join("digests");
+    let cold = pack_io::source_identity_with_cache(original.to_str().unwrap(), Some(&root)).unwrap();
+    for name in ["cold", "warm"] {
+        let out = original.join(name);
+        std::fs::create_dir_all(&out).unwrap();
+        pack::build_with_cache(original.as_path(), &out, None, Some(&root)).unwrap();
+    }
+    let rebuilt = copied.join("rebuilt");
+    std::fs::create_dir_all(&rebuilt).unwrap();
+    pack::build_with_cache(copied.as_path(), &rebuilt, None, Some(&root)).unwrap();
+    let warm = pack_io::source_identity_with_cache(original.to_str().unwrap(), Some(&root)).unwrap();
+    assert_eq!(cold, warm);
+    assert_eq!(
+        cold,
+        pack_io::source_identity_with_cache(copied.to_str().unwrap(), Some(&root)).unwrap()
+    );
+    for name in ["pack.safetensors", "pack_mlx.safetensors", "pack_mtp_mlx.safetensors"] {
+        let first = std::fs::read(original.join(format!("cold/{name}"))).unwrap();
+        let second = std::fs::read(original.join(format!("warm/{name}"))).unwrap();
+        let third = std::fs::read(copied.join(format!("rebuilt/{name}"))).unwrap();
+        assert_eq!(first, second, "{name}");
+        assert_eq!(first, third, "{name}");
+        let path = copied.join(name);
+        std::fs::write(&path, &first).unwrap();
+        pack_io::check_source_with_cache(path.to_str().unwrap(), copied.to_str().unwrap(), None)
+            .unwrap();
+        pack_io::check_source_with_cache(
+            path.to_str().unwrap(),
+            original.to_str().unwrap(),
+            Some(&root),
+        )
+        .unwrap();
+        assert!(pack_io::pack_ready(path.to_str().unwrap(), &cold));
+    }
+    let mut data = std::fs::read(original.join("model.safetensors")).unwrap();
+    let last = data.len() - 1;
+    data[last] ^= 1;
+    std::fs::write(original.join("model.safetensors"), &data).unwrap();
+    assert_eq!(
+        pack_io::check_source_with_cache(
+            original
+                .join("cold/pack.safetensors")
+                .to_str()
+                .unwrap(),
+            original.to_str().unwrap(),
+            Some(&root),
+        ),
+        Err(pack_io::PackError::DigestFileChanged)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

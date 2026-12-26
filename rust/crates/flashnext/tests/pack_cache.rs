@@ -348,6 +348,7 @@ fn packs_cached_or_left_in_the_model_folder_under_the_format_less_identity_are_r
         name: "model-00001-of-00001.safetensors".into(),
         size: 4,
         header_sha256: h,
+        ..Default::default()
     }];
     let current = pack_io::identity_string_v5(Some(h), Some(h), &shards);
     // the earlier format-less identity: no format line and no config line

@@ -47,10 +47,16 @@ pub mod loader;
 pub mod kernels;
 pub mod loop_arith;
 pub mod loop_config;
+pub mod loop_schedule;
+pub mod loop_weights;
 pub mod looped_adapter;
 pub mod looped_config;
 pub mod looped_dims;
 pub mod looped_memory;
+pub mod looped_schedule;
+pub mod cuda_dspine_config;
+pub mod cuda_explain;
+pub mod cuda_attention;
 pub mod hip_costs;
 pub mod round_shape;
 pub mod model;
@@ -75,6 +81,11 @@ pub enum Error {
     BadQwenConfig,
     UnsupportedQwenConfig,
     UnsupportedQwenGeometry,
+    BadLoopConfig,
+    BadLoops,
+    BadLayerTypes,
+    BadStageRange,
+    ScheduleTooLarge,
     UnsupportedQwenQuantization,
     UnsupportedQwenRotary,
     SenseNovaPocket,
@@ -114,6 +125,11 @@ impl std::fmt::Display for Error {
             Error::BadQwenConfig => f.write_str("malformed Qwen config"),
             Error::UnsupportedQwenConfig => f.write_str("unsupported Qwen config"),
             Error::UnsupportedQwenGeometry => f.write_str("unsupported Qwen geometry"),
+            Error::BadLoopConfig => f.write_str("BadLoopConfig"),
+            Error::BadLoops => f.write_str("BadLoops"),
+            Error::BadLayerTypes => f.write_str("BadLayerTypes"),
+            Error::BadStageRange => f.write_str("BadStageRange"),
+            Error::ScheduleTooLarge => f.write_str("ScheduleTooLarge"),
             Error::UnsupportedQwenQuantization => f.write_str("unsupported Qwen quantization"),
             Error::UnsupportedQwenRotary => f.write_str("unsupported Qwen rotary layout"),
             Error::SenseNovaPocket => f.write_str("SenseNova pocket"),

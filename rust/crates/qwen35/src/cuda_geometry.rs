@@ -381,8 +381,10 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
         return Err(crate::Error::UnsupportedQwenGeometry);
     }
     let mut full = [false; MAX_LAYERS];
-    qwen35_layers::read(&mut full[..g.layers], t)
-        .map_err(|_| crate::Error::UnsupportedQwenGeometry)?;
+    qwen35_layers::read(&mut full[..g.layers], t).map_err(|e| match e {
+        tensorfold_core::qwen35_layers::Error::BadLayerTypes => crate::Error::BadLayerTypes,
+        _ => crate::Error::UnsupportedQwenGeometry,
+    })?;
     for i in 0..g.layers {
         g.linear[i] = !full[i];
     }
@@ -401,7 +403,7 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
             return Err(crate::Error::UnsupportedLearningFormat);
         }
         let lp = loop_config::parse(root, g.layers)
-            .map_err(|_| crate::Error::UnsupportedQwenConfig)?;
+            .map_err(|_| crate::Error::BadLoopConfig)?;
         g.loop_ = Some(lp);
         g.arith = Arith::SenseNova;
         if let Some(m) = lp.mhc {
@@ -409,6 +411,7 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
                 || m.fixed_identity
                 || m.iterations > MAX_MHC_ITERATIONS
                 || !m.pre_scale.is_finite()
+                || !(m.pre_scale as f32).is_finite()
                 || (m.pre_scale as f32) == 0.0
             {
                 return Err(crate::Error::UnsupportedSenseNovaMhc);

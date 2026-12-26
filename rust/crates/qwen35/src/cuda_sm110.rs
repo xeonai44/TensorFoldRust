@@ -559,9 +559,68 @@ impl Geometry {
         }
     }
 
+    /// The execution schedule (`cuda_geometry.zig:206  pub fn schedule`).
+    ///
+    /// # Errors
+    /// [`crate::Error::BadLoopConfig`] or [`crate::Error::ScheduleTooLarge`].
+    pub fn schedule(&self) -> Result<crate::loop_schedule::Schedule, crate::Error> {
+        crate::loop_schedule::build(
+            &self.linear[self.first..self.first + self.layers],
+            self.loop_,
+        )
+        .map_err(|e| match e {
+            crate::loop_schedule::Error::BadLoopConfig => crate::Error::BadLoopConfig,
+            crate::loop_schedule::Error::ScheduleTooLarge => crate::Error::ScheduleTooLarge,
+            _ => crate::Error::BadLoopConfig,
+        })
+    }
+
+    /// The same geometry with the loop count replaced, its schedule counts
+    /// recomputed (`cuda_geometry.zig:210  pub fn withLoops`).
+    ///
+    /// # Errors
+    /// [`crate::Error::BadLoops`] without a loop or outside 1..=4, or a
+    /// loop schedule refusal.
+    pub fn with_loops(&self, loops: usize) -> Result<Geometry, crate::Error> {
+        let mut out = *self;
+        let lp = self.loop_.ok_or(crate::Error::BadLoops)?;
+        out.loop_ = Some(lp.with_loops(loops).map_err(|_| crate::Error::BadLoops)?);
+        let s = crate::loop_schedule::build(
+            &out.linear[..out.layers],
+            out.loop_,
+        )
+        .map_err(|e| match e {
+            crate::loop_schedule::Error::BadLoopConfig => crate::Error::BadLoopConfig,
+            crate::loop_schedule::Error::ScheduleTooLarge => crate::Error::ScheduleTooLarge,
+            _ => crate::Error::BadLoopConfig,
+        })?;
+        out.loop_deltas = s.deltas;
+        out.loop_attentions = s.attentions;
+        Ok(out)
+    }
+
+    /// Layers `[first, end)` of this whole model as a stage; it holds the
+    /// embedding when it starts at layer 0 (`cuda_geometry.zig:224  pub fn stage`).
+    ///
+    /// # Errors
+    /// [`crate::Error::BadStageRange`] for a looped model, an existing stage
+    /// or an invalid range.
+    pub fn stage(&self, first: usize, end: usize, heads: bool) -> Result<Geometry, crate::Error> {
+        if self.loop_.is_some() || self.whole != 0 || first >= end || end > self.layers {
+            return Err(crate::Error::BadStageRange);
+        }
+        let mut s = *self;
+        s.first = first;
+        s.layers = end - first;
+        s.whole = self.layers;
+        s.embeds = first == 0;
+        s.heads = heads;
+        Ok(s)
+    }
+
     /// The whole model's geometry, of which this may be a stage.
     ///
-    /// Upstream: `cuda_geometry.zig:211  pub fn model`.
+    /// Upstream: `cuda_geometry.zig:217  pub fn model`.
     #[must_use]
     pub fn model(&self) -> Geometry {
         let mut m = *self;

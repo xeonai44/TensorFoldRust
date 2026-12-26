@@ -10322,3 +10322,29 @@ Server grammar real-budget export and stream-scan corpus/stage/bench helpers; se
 T1507–T1514 were merged together on the integration branch and gated as one combined tree.
 
 Gate: lanes 967 / 0, core 1736 / 0, engine 70 / 0, server 1509 / 0, CLI/native 528 / 0, workspace 8724 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifth tranche of the synced census -- server http_conn/body/admission, media_fetch_tls, responses_store and image_progress queue/wire)
+
+Server transport/store modules; server 1509→1525 (+16) (ADR-255).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixth tranche of the synced census -- server hub/vision_inputs/handover_routes/witness_parts/tool_policy and Responses WS delta/Problem helpers)
+
+Server route/vision/witness/WS helpers; server 1509→1539 on base (+30) (ADR-256).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventh tranche of the synced census -- Qwen3.5 loop schedules/weights, cuda_dspine_config, cuda_explain, cuda_attention, checkpoint_hf/mtp_source/loop_geometry tests)
+
+Qwen3.5 lib 121→148 (+27) + 39 integration tests (ADR-257).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighth tranche of the synced census -- GLM vision_names, gather/wide, pool_size, prefill, expiry, cuda_kv8, cuda_witness, cuda_prompt_trace, draw tests)
+
+GLM lib 237→293 (+56), integration 10 (ADR-258).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-ninth tranche of the synced census -- FlashNext rotary_cache, prefill, scratch sizes, kv lanes, window graph, MTP draw, pack v5 source identity and Metal kernels)
+
+FlashNext lib 291→318 (+27), pack_source 8, host 14, kernels cmp-verified (ADR-259).
+
+## Gate follow-up to the three-thousand-two-hundred-and-fifth through two-hundred-and-ninth tranches
+
+T1515–T1519 were merged together on the integration branch and gated as one combined tree.
+
+Gate: lanes 967 / 0, core 1736 / 0, engine 70 / 0, server 1555 / 0, CLI/native 528 / 0, workspace 8922 / 0 (16 ignored), strict all-target clippy clean, check clean, doc clean.
