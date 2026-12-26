@@ -2,8 +2,7 @@
 //!
 //! Port of the host pure half of `zig/src/families/hy4_flash/mla_weights.zig`
 //! (141 lines): geometry constants, [`Packed`], [`Weights`] and
-//! [`split_bf16`]. [`read`] (checkpoint loading, `mla_weights.zig:79`) is not
-//! ported because the Hy4 checkpoint loader is absent.
+//! [`split_bf16`] and [`read`] (checkpoint loading, `mla_weights.zig:79`).
 
 /// Upstream: `mla_weights.zig:5  pub const latent`.
 pub const LATENT: usize = 512;
@@ -28,15 +27,32 @@ pub struct HeadRange {
     pub count: u32,
 }
 
-/// The module's refusals reached by the ported half.
+use tensorfold_core::quant::slice::{self, Span};
+use tensorfold_core::quant::mlx_dequant;
+use tensorfold_safetensors::DType;
+
+/// The module's refusals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     BadHy4MlaWeight,
+    UnsupportedHy4MlaGeometry,
+    BadHeadRange,
+}
+
+impl Error {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Error::BadHy4MlaWeight => "BadHy4MlaWeight",
+            Error::UnsupportedHy4MlaGeometry => "UnsupportedHy4MlaGeometry",
+            Error::BadHeadRange => "BadHeadRange",
+        }
+    }
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("BadHy4MlaWeight")
+        f.write_str(self.name())
     }
 }
 
@@ -106,6 +122,125 @@ pub fn split_bf16(raw: &[u8], count: usize) -> Result<Weights, Error> {
         return Err(Error::BadHy4MlaWeight);
     }
     Ok(split_bf16_words(raw, count))
+}
+
+fn split_fp32(values: &[f32], count: usize) -> Result<Weights, Error> {
+    if count == 0
+        || count > MAX_HEADS as usize
+        || values.len() != count * PER_HEAD * LATENT
+    {
+        return Err(Error::BadHy4MlaWeight);
+    }
+    let mut key = vec![0u16; count * NOPE * LATENT];
+    let mut value = vec![0u16; count * VALUE_WIDTH * LATENT];
+    for head in 0..count {
+        let key_start = head * PER_HEAD * LATENT;
+        let value_start = key_start + NOPE * LATENT;
+        for (i, item) in key[head * NOPE * LATENT..][..NOPE * LATENT]
+            .iter_mut()
+            .enumerate()
+        {
+            *item = tensorfold_core::quant::convert::bf16(values[key_start + i]);
+        }
+        for (i, item) in value[head * VALUE_WIDTH * LATENT..][..VALUE_WIDTH * LATENT]
+            .iter_mut()
+            .enumerate()
+        {
+            *item = tensorfold_core::quant::convert::bf16(values[value_start + i]);
+        }
+    }
+    Ok(Weights {
+        key,
+        value,
+        packed_rows: None,
+    })
+}
+
+/// The owning rank reads only its selected heads. DFly2 reads its own BF16
+/// projection when sharing target KV (upstream `mla_weights.zig:79  pub fn read`).
+///
+/// # Errors
+/// [`Error::UnsupportedHy4MlaGeometry`], [`Error::BadHeadRange`],
+/// [`Error::BadHy4MlaWeight`], or a loader refusal.
+pub fn read(
+    model: &crate::loader::Loaded,
+    kind: crate::loader::Attention,
+    layer: u32,
+    range: HeadRange,
+) -> Result<Weights, crate::loader::Error> {
+    let index = model.attention_target_layer(kind, layer)?;
+    let t = &model.config.text_config;
+    let shape = t.head_shape(index);
+    if t.kv_lora_rank as usize != LATENT
+        || shape.non_rotary as usize != NOPE
+        || shape.rotary as usize != ROPE
+        || shape.value as usize != VALUE_WIDTH
+    {
+        return Err(Error::UnsupportedHy4MlaGeometry.into());
+    }
+    if range.count == 0
+        || range.count > MAX_HEADS
+        || range.first > shape.heads
+        || range.count > shape.heads - range.first
+    {
+        return Err(Error::BadHeadRange.into());
+    }
+    let prefix = match kind {
+        crate::loader::Attention::Target => "model.layers",
+        crate::loader::Attention::Draft => "model.dfly_layers",
+    };
+    let base = format!("{prefix}.{layer}.self_attn.kv_b_proj");
+    let from = range.first as usize * PER_HEAD;
+    let to = from + range.count as usize * PER_HEAD;
+    let span = Span { from, to };
+    let rows = shape.heads as usize * PER_HEAD;
+    match kind {
+        crate::loader::Attention::Draft => {
+            let raw = model.checkpoint.expect(
+                &format!("{base}.weight"),
+                DType::BF16,
+                &[rows, LATENT],
+            )?;
+            let selected = slice::take_rows(&raw, &[span]);
+            Ok(split_bf16(&selected.data, range.count as usize)?)
+        }
+        crate::loader::Attention::Target => {
+            let word_count = LATENT * usize::from(model.bits) / 32;
+            let words = model.checkpoint.expect(
+                &format!("{base}.weight"),
+                DType::U32,
+                &[rows, word_count],
+            )?;
+            let scales = model.checkpoint.expect(
+                &format!("{base}.scales"),
+                DType::BF16,
+                &[rows, LATENT / 64],
+            )?;
+            let biases = model.checkpoint.expect(
+                &format!("{base}.biases"),
+                DType::BF16,
+                &[rows, LATENT / 64],
+            )?;
+            let w_rows = slice::take_rows(&words, &[span]);
+            let s_rows = slice::take_rows(&scales, &[span]);
+            let b_rows = slice::take_rows(&biases, &[span]);
+            let dequant = mlx_dequant::dequant(
+                &w_rows.tensor(),
+                &s_rows.tensor(),
+                &b_rows.tensor(),
+                64,
+            )
+            .map_err(|_| crate::loader::Error::Quant)?;
+            let mut out = split_fp32(&dequant, range.count as usize)?;
+            out.packed_rows = Some(Packed {
+                bits: model.bits,
+                words: w_rows.data.into_owned(),
+                scales: s_rows.data.into_owned(),
+                biases: b_rows.data.into_owned(),
+            });
+            Ok(out)
+        }
+    }
 }
 
 #[cfg(test)]
