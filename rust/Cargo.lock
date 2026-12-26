@@ -2394,6 +2394,7 @@ dependencies = [
  "tensorfold-flashnext",
  "tensorfold-metal",
  "tensorfold-safetensors",
+ "tensorfold-vulkan",
 ]
 
 [[package]]

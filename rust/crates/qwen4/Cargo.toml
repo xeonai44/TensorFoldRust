@@ -17,3 +17,5 @@ tensorfold-flashnext = { path = "../flashnext" }
 # metal_storage.zig over the port's own Metal crate
 tensorfold-metal = { path = "../metal" }
 tensorfold-cuda = { path = "../cuda" }
+# vulkan_tfp6/vulkan_project re-use the host TFQ6-A8 and dense projection records
+tensorfold-vulkan = { path = "../vulkan" }
