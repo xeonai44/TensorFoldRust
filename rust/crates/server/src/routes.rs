@@ -87,7 +87,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/v1/responses",
             post(crate::responses::post)
-                .get(crate::responses::collection_get)
+                .get(crate::responses_ws::collection_get)
                 .delete(crate::responses::delete_collection),
         )
         .route(
@@ -103,7 +103,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/responses",
             post(crate::responses::post)
-                .get(crate::responses::collection_get)
+                .get(crate::responses_ws::collection_get)
                 .delete(crate::responses::delete_collection),
         )
         .route(

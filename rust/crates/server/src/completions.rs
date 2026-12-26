@@ -235,19 +235,29 @@ pub async fn completions(
         return (code, Json(body))
             .into_response();
     }
-    // wholeBody's else branch (openai.zig:389-392): the choice carries the
-    // reply's text; the logprobs never ride (the plan refused them)
+    // wholeBody's else branch (openai.zig:389-406): the choice carries the
+    // reply's text, its legacy logprobs when asked, and vLLM's prompt_logprobs
+    let mut from: usize = 0;
+    let legacy_logprobs = reply
+        .logprobs
+        .as_ref()
+        .map(|rows| crate::logprobs::legacy(rows, &mut from, false))
+        .unwrap_or(Value::Null);
+    let mut choice = json!({
+        "index": 0,
+        "text": reply.content,
+        "finish_reason": reply.finish_reason,
+        "logprobs": legacy_logprobs,
+    });
+    if let Some(p) = &reply.prompt_logprobs {
+        choice["prompt_logprobs"] = p.clone();
+    }
     let mut whole = json!({
         "id": id,
         "object": "text_completion",
         "created": created,
         "model": model,
-        "choices": [{
-            "index": 0,
-            "text": reply.content,
-            "finish_reason": reply.finish_reason,
-            "logprobs": null,
-        }],
+        "choices": [choice],
         "usage": {
             "prompt_tokens": reply.prompt_tokens,
             "completion_tokens": reply.completion_tokens,
@@ -285,4 +295,494 @@ fn context_refused_stream(refused: crate::errors::Refused) -> axum::response::Re
     Sse::new(tokio_stream::wrappers::ReceiverStream::new(sse_rx))
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request as HttpRequest;
+    use std::sync::{Arc, Mutex};
+    use tensorfold_engine::engine::{EventSink, Info, Status, SubmitError};
+    use tensorfold_engine::event::{Event, Finished, Reason, Stats};
+    use tensorfold_engine::{Engine, Id, Request as EngineRequest};
+    use tower::ServiceExt;
+
+    /// The byte-text fixture tokenizer: every input byte one token.
+    fn byte_tokenizer() -> tensorfold_core::Tokenizer {
+        let mut cs: Vec<char> = Vec::with_capacity(256);
+        let mut bs: Vec<u8> = Vec::with_capacity(256);
+        for b in b'!'..=b'~' {
+            bs.push(b);
+        }
+        for b in 0xA1..=0xACu8 {
+            bs.push(b);
+        }
+        for b in 0xAE..=0xFFu8 {
+            bs.push(b);
+        }
+        let mut n: u32 = 0;
+        for b in 0u8..=255 {
+            if bs.contains(&b) {
+                cs.push(b as char);
+            } else {
+                bs.push(b);
+                cs.push(char::from_u32(256 + n).unwrap());
+                n += 1;
+            }
+        }
+        let mut vocab = ahash::HashMap::<String, u32>::with_capacity_and_hasher(
+            256,
+            ahash::RandomState::default(),
+        );
+        for (b, c) in cs.iter().enumerate() {
+            vocab.insert(c.to_string(), b as u32);
+        }
+        let bpe = tokenizers::models::bpe::BPE::builder()
+            .vocab_and_merges(vocab, Vec::new())
+            .build()
+            .unwrap();
+        let mut inner = tokenizers::Tokenizer::new(bpe);
+        inner.with_pre_tokenizer(Some(tokenizers::pre_tokenizers::byte_level::ByteLevel::new(
+            false, false, false,
+        )));
+        inner.with_decoder(Some(tokenizers::pre_tokenizers::byte_level::ByteLevel::new(
+            false, false, true,
+        )));
+        tensorfold_core::Tokenizer::for_tests(inner)
+    }
+
+    fn fixture_template(tag: &str) -> tensorfold_core::ChatTemplate {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-completions-fixture-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("chat_template.jinja"),
+            "{% for m in messages %}{{ m['content'] }}{% endfor %}",
+        )
+        .unwrap();
+        tensorfold_core::ChatTemplate::open(&dir).unwrap()
+    }
+
+    /// Answers `reply` in two rounds; token i at -(i + 1) / 4, best itself
+    /// then 'z'; even prompt rows rank their token 1. Upstream:
+    /// `logprobs_test.zig:73  const Script`.
+    struct Script {
+        reply: Vec<u32>,
+        asked: Mutex<Option<u8>>,
+        max_tokens: Mutex<u32>,
+        prompt_rows: bool,
+        logprobs: bool,
+        submits: Mutex<usize>,
+    }
+
+    impl Script {
+        fn new(reply: &[u32], prompt_rows: bool, logprobs: bool) -> Arc<Script> {
+            Arc::new(Script {
+                reply: reply.to_vec(),
+                asked: Mutex::new(None),
+                max_tokens: Mutex::new(0),
+                prompt_rows,
+                logprobs,
+                submits: Mutex::new(0),
+            })
+        }
+    }
+
+    impl Engine for Script {
+        fn info(&self) -> Info {
+            Info {
+                context_window: 64,
+                logprobs: self.logprobs,
+                prompt_logprobs: self.prompt_rows,
+                ..Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: Id,
+            request: Box<EngineRequest<'static>>,
+            mut sink: Box<dyn EventSink + Send>,
+        ) -> Result<(), SubmitError> {
+            *self.submits.lock().unwrap() += 1;
+            *self.asked.lock().unwrap() = request.logprobs;
+            *self.max_tokens.lock().unwrap() = request.max_tokens;
+            let mut rows: Vec<tensorfold_engine::LogprobRow> =
+                Vec::with_capacity(self.reply.len());
+            for (i, &t) in self.reply.iter().enumerate() {
+                let lp = -((i + 1) as f32) / 4.0;
+                let count = request.logprobs.unwrap_or(0);
+                let mut row = tensorfold_engine::logprob::LogprobRow {
+                    token: t,
+                    logprob: lp,
+                    count,
+                    ..tensorfold_engine::logprob::LogprobRow::default()
+                };
+                for k in 0..usize::from(count) {
+                    row.ids[k] = if k == 0 { t } else { b'z' as u32 };
+                    row.logprobs[k] = lp - k as f32;
+                }
+                rows.push(row);
+            }
+            sink.event(id, Event::Prefilled(0));
+            if let Some(k) = request.prompt_logprobs {
+                let mut prompt_rows = Vec::new();
+                for (i, &t) in request.prompt[1..].iter().enumerate() {
+                    let i = i + 1;
+                    let top = i % 2 == 0;
+                    let lp = -(i as f32) / 8.0;
+                    let mut row = tensorfold_engine::logprob::LogprobRow {
+                        token: t,
+                        logprob: lp,
+                        count: k,
+                        rank: if top { 1 } else { 2 },
+                        ..tensorfold_engine::logprob::LogprobRow::default()
+                    };
+                    for j in 0..usize::from(k) {
+                        row.ids[j] = if j > 0 {
+                            (b'A' as u32) + j as u32
+                        } else if top {
+                            t
+                        } else {
+                            b'z' as u32
+                        };
+                        row.logprobs[j] = if j == 0 && top { lp } else { -(j as f32) / 16.0 };
+                    }
+                    prompt_rows.push(row);
+                }
+                sink.event(id, Event::PromptLogprobs(&prompt_rows));
+            }
+            let half = self.reply.len() / 2;
+            for (a, b) in [(0, half), (half, self.reply.len())] {
+                if request.logprobs.is_some() {
+                    sink.event(id, Event::Logprobs(&rows[a..b]));
+                }
+                sink.event(id, Event::Tokens(&self.reply[a..b]));
+            }
+            let ended = self
+                .reply
+                .last()
+                .is_some_and(|&t| t == 301);
+            sink.event(
+                id,
+                Event::Finished(Finished {
+                    reason: if ended { Reason::Stop } else { Reason::Length },
+                    stats: Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+        fn cancel(&self, _id: Id) {}
+        fn status(&self, _tokens: &mut [u32]) -> Status {
+            Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    fn state_with(engine: Arc<Script>, tag: &str) -> Arc<AppState> {
+        let tokenizer = byte_tokenizer();
+        let template = fixture_template(tag);
+        let text = Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = crate::Config::new("test-model".into());
+        config.enable_thinking = false;
+        config.use_drafts = false;
+        Arc::new(AppState::new(config).with_engine(engine, text))
+    }
+
+    async fn post(state: Arc<AppState>, uri: &str, body: &str) -> (u16, Value) {
+        let app = crate::routes::router(state);
+        let response = app
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, value)
+    }
+
+    /// Upstream: `completion_echo_test.zig:40  test "completions echo: the prompt's tokens and rows come first, then the reply's entries as without echo"`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn completions_echo_the_prompts_tokens_and_rows_come_first_then_the_replys_entries_as_without_echo() {
+        let reply = vec![b'H' as u32, b'i' as u32];
+        let head = r#"{"model":"test-model","prompt":"abc","max_tokens":2,"logprobs":1"#;
+        let engine = Script::new(&reply, true, true);
+        let (status, plain) = post(
+            state_with(engine, "echo-plain"),
+            "/v1/completions",
+            &format!("{head}}}"),
+        )
+        .await;
+        assert_eq!(status, 200, "{plain}");
+        let engine = Script::new(&reply, true, true);
+        let (status, echoed_reply) = post(
+            state_with(engine, "echo-echoed"),
+            "/v1/completions",
+            &format!("{head},{}", r#""echo":true}"#),
+        )
+        .await;
+        assert_eq!(status, 200, "{echoed_reply}");
+        let plain_c = &plain["choices"][0];
+        let echoed = &echoed_reply["choices"][0];
+        assert_eq!(plain_c["text"], "Hi");
+        assert_eq!(echoed["text"], "abcHi");
+        assert_eq!(
+            echoed["logprobs"]["tokens"],
+            serde_json::json!(["a", "b", "c", "H", "i"])
+        );
+        assert_eq!(
+            echoed["logprobs"]["token_logprobs"],
+            serde_json::json!([null, -0.125, -0.25, -0.25, -0.5])
+        );
+        assert_eq!(
+            echoed["logprobs"]["top_logprobs"],
+            serde_json::json!([null, {"z": -0.0}, {"c": -0.25}, {"H": -0.25}, {"i": -0.5}])
+        );
+        assert_eq!(
+            echoed["logprobs"]["text_offset"],
+            serde_json::json!([0, 1, 2, 3, 4])
+        );
+        for key in ["tokens", "token_logprobs", "top_logprobs"] {
+            let want = plain_c["logprobs"][key].as_array().unwrap();
+            let got = echoed["logprobs"][key].as_array().unwrap();
+            assert_eq!(&got[3..], want.as_slice(), "{key}");
+        }
+        assert_eq!(plain_c["logprobs"]["text_offset"], serde_json::json!([0, 1]));
+        assert!(echoed_reply["choices"][0].get("prompt_logprobs").is_none());
+        assert_eq!(
+            echoed_reply["usage"],
+            serde_json::json!({
+                "prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5,
+                "prompt_tokens_details": {"cached_tokens": 0},
+                "completion_tokens_details": {"reasoning_tokens": 0},
+            })
+        );
+        // token ids echo their text; logprobs 0 gives each row no alternatives
+        let engine = Script::new(&reply, true, true);
+        let (status, ids) = post(
+            state_with(engine, "echo-ids"),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":[97,98,99],"max_tokens":2,"logprobs":0,"echo":true}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{ids}");
+        assert_eq!(ids["choices"][0]["text"], "abcHi");
+        assert_eq!(
+            ids["choices"][0]["logprobs"]["top_logprobs"],
+            serde_json::json!([null, {}, {}, {}, {}])
+        );
+        // without logprobs, echo is the prompt's text alone
+        let engine = Script::new(&reply, true, true);
+        let (status, bare) = post(
+            state_with(engine, "echo-bare"),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":"abc","max_tokens":2,"echo":true}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{bare}");
+        assert_eq!(bare["choices"][0]["text"], "abcHi");
+        assert!(bare["choices"][0]["logprobs"].is_null());
+    }
+
+    /// Upstream: `completion_echo_test.zig:90  test "completions echo: max_tokens 0 returns the prompt alone, and without echo keeps meaning the default length"`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn completions_echo_max_tokens_0_returns_the_prompt_alone_and_without_echo_keeps_the_default_length() {
+        let reply = vec![b'H' as u32, b'i' as u32];
+        for limit in [
+            r#""max_tokens":0"#,
+            r#""max_completion_tokens":0"#,
+            r#""max_tokens":0,"max_completion_tokens":null"#,
+        ] {
+            let engine = Script::new(&reply, true, true);
+            let body = format!(
+                r#"{{"model":"test-model","prompt":"abc","logprobs":2,"echo":true,{limit}}}"#
+            );
+            let (status, got) = post(state_with(engine, "echo-zero"), "/v1/completions", &body).await;
+            assert_eq!(status, 200, "{got}");
+            let c = &got["choices"][0];
+            assert_eq!(c["text"], "abc");
+            assert_eq!(c["finish_reason"], "length");
+            assert_eq!(
+                c["logprobs"]["tokens"],
+                serde_json::json!(["a", "b", "c"])
+            );
+            assert_eq!(
+                c["logprobs"]["token_logprobs"],
+                serde_json::json!([null, -0.125, -0.25])
+            );
+            assert_eq!(c["logprobs"]["text_offset"], serde_json::json!([0, 1, 2]));
+            assert_eq!(got["usage"]["completion_tokens"], 0);
+        }
+        let engine = Script::new(&reply, true, true);
+        let (status, bare) = post(
+            state_with(engine, "echo-zero-bare"),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":"abc","max_tokens":0,"echo":true}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{bare}");
+        assert_eq!(bare["choices"][0]["text"], "abc");
+        assert!(bare["choices"][0]["logprobs"].is_null());
+        // the engine is asked for one token, not the server's default length
+        let engine = Script::new(&reply, true, true);
+        let (status, _) = post(
+            Arc::clone(&state_with(Arc::clone(&engine), "echo-ask")),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":"abc","max_tokens":0,"logprobs":1,"echo":true}"#,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(*engine.max_tokens.lock().unwrap(), 1);
+        let engine = Script::new(&reply, true, true);
+        let (status, plain) = post(
+            state_with(engine, "echo-zero-plain"),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":"abc","max_tokens":0}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{plain}");
+        assert_eq!(plain["choices"][0]["text"], "Hi");
+    }
+
+    /// Upstream: `completion_echo_test.zig:116  test "completions echo: echo false, null or absent leaves the reply as it was"`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn completions_echo_false_null_or_absent_leaves_the_reply_as_it_was() {
+        let reply = vec![b'H' as u32, b'i' as u32];
+        let head = r#"{"model":"test-model","prompt":"abc","max_tokens":2,"logprobs":2"#;
+        let engine = Script::new(&reply, true, true);
+        let (status, want) = post(
+            state_with(engine, "echo-want"),
+            "/v1/completions",
+            &format!("{head}}}"),
+        )
+        .await;
+        assert_eq!(status, 200, "{want}");
+        for tail in [r#","echo":false}"#, r#","echo":null}"#] {
+            let engine = Script::new(&reply, true, true);
+            let (status, got) = post(
+                state_with(engine, "echo-same"),
+                "/v1/completions",
+                &format!("{head}{tail}"),
+            )
+            .await;
+            assert_eq!(status, 200, "{got}");
+            assert_eq!(got["choices"], want["choices"]);
+            assert_eq!(got["usage"], want["usage"]);
+        }
+    }
+
+    /// Upstream: `completion_echo_test.zig:133  test "completions echo: beside prompt_logprobs each form keeps its own count of alternatives"`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn completions_echo_beside_prompt_logprobs_each_form_keeps_its_own_count_of_alternatives() {
+        let reply = vec![b'H' as u32, b'i' as u32];
+        let engine = Script::new(&reply, true, true);
+        let (status, wide) = post(
+            state_with(engine, "echo-wide"),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":"abc","max_tokens":2,"logprobs":2,"prompt_logprobs":1,"echo":true}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{wide}");
+        assert_eq!(
+            wide["choices"][0]["prompt_logprobs"],
+            serde_json::json!([
+                null,
+                {"98": {"logprob": -0.125, "rank": 2, "decoded_token": "b"},
+                 "122": {"logprob": -0.0, "rank": 1, "decoded_token": "z"}},
+                {"99": {"logprob": -0.25, "rank": 1, "decoded_token": "c"}},
+            ])
+        );
+        assert_eq!(
+            wide["choices"][0]["logprobs"]["top_logprobs"][1],
+            serde_json::json!({"z": -0.0, "B": -0.0625})
+        );
+        let engine = Script::new(&reply, true, true);
+        let (status, narrow) = post(
+            state_with(engine, "echo-narrow"),
+            "/v1/completions",
+            r#"{"model":"test-model","prompt":"abc","max_tokens":2,"logprobs":1,"prompt_logprobs":2,"echo":true}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{narrow}");
+        assert_eq!(
+            narrow["choices"][0]["logprobs"]["top_logprobs"][1],
+            serde_json::json!({"z": -0.0})
+        );
+        assert_eq!(
+            narrow["choices"][0]["prompt_logprobs"][1]
+                .as_object()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            narrow["choices"][0]["prompt_logprobs"][2]
+                .as_object()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    /// Upstream: `completion_echo_test.zig:186  test "completions echo: refused by name before anything is submitted, while chat routes still ignore the field"`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn completions_echo_refused_by_name_before_anything_is_submitted_while_chat_ignores_it() {
+        let reply = vec![b'H' as u32, b'i' as u32];
+        let cases = [
+            (r#"{"prompt":"abc","echo":true,"stream":true}"#, "echo is supported on /v1/completions without streaming only", true),
+            (r#"{"prompt":"abc","echo":"yes"}"#, "echo must be a boolean or null", true),
+            (r#"{"prompt":"abc","echo":1}"#, "echo must be a boolean or null", true),
+            (r#"{"messages":[{"role":"user","content":"x"}],"echo":true}"#, "echo is supported with a prompt, not messages", true),
+            (r#"{"model":"test-model","prompt":"abc","messages":[],"echo":true}"#, "echo is supported with a prompt, not messages", true),
+            (r#"{"prompt":"abc","echo":true}"#, "echo is not supported by this model or backend", false),
+            (r#"{"prompt":"abc","echo":true,"max_tokens":0,"logprobs":1}"#, "echo is not supported by this model or backend", false),
+        ];
+        for (body, message, rows) in cases {
+            let engine = Script::new(&reply, rows, true);
+            let (status, got) = post(
+                state_with(Arc::clone(&engine), "echo-refuse"),
+                "/v1/completions",
+                body,
+            )
+            .await;
+            assert_eq!(status, 400, "{body}: {got}");
+            assert!(
+                got["error"]["message"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains(message),
+                "{body}: {got}"
+            );
+            assert_eq!(*engine.submits.lock().unwrap(), 0, "{body}");
+        }
+        let engine = Script::new(&reply, false, true);
+        let (status, got) = post(
+            state_with(engine, "echo-chat"),
+            "/v1/chat/completions",
+            r#"{"messages":[{"role":"user","content":"x"}],"max_tokens":2,"echo":true}"#,
+        )
+        .await;
+        assert_eq!(status, 200, "{got}");
+        assert!(got["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Hi"));
+    }
 }

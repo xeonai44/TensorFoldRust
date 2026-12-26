@@ -476,6 +476,29 @@ pub fn translate_owned(
     store: &crate::responses::Store,
     owner: Option<[u8; 32]>,
 ) -> Result<Request, Refused> {
+    translate_inner(body, store, owner, None, true).map(|(r, _)| r)
+}
+
+/// Socket translation: the connection cache is consulted first, then the
+/// server store only when `store_flag` is true; the returned messages are
+/// the parent's whole earlier history (upstream `SocketHistory.conversation`).
+pub(crate) fn translate_owned_for_socket(
+    body: &Value,
+    store: &crate::responses::Store,
+    owner: Option<[u8; 32]>,
+    cache: &crate::ws_cache::Cache,
+    store_flag: bool,
+) -> Result<(Request, Vec<Value>), Refused> {
+    translate_inner(body, store, owner, Some(cache), store_flag)
+}
+
+fn translate_inner(
+    body: &Value,
+    store: &crate::responses::Store,
+    owner: Option<[u8; 32]>,
+    cache: Option<&crate::ws_cache::Cache>,
+    store_flag: bool,
+) -> Result<(Request, Vec<Value>), Refused> {
     if !body.is_object() {
         return Err(Refused::request("the request body must be a JSON object"));
     }
@@ -563,7 +586,21 @@ pub fn translate_owned(
     let added = messages(input)?;
     let parent = field(body, "previous_response_id");
     let earlier = match parent {
-        Some(p) => store.conversation_owned(p, owner)?,
+        Some(p) => {
+            let from_cache = cache.and_then(|c| {
+                p.as_str().and_then(|id| c.find(id)).map(|e| e.messages.clone())
+            });
+            match from_cache {
+                Some(msgs) => msgs,
+                None if cache.is_some() && !store_flag => {
+                    return Err(Refused::request(match p.as_str() {
+                        Some(id) => format!("Previous response with id '{id}' not found."),
+                        None => "previous_response_id must be a string".into(),
+                    }));
+                }
+                None => store.conversation_owned(p, owner)?,
+            }
+        }
         None => Vec::new(),
     };
     let offered = tools(body.get("tools"))?;
@@ -580,7 +617,7 @@ pub fn translate_owned(
             msgs.push(json!({"role": "system", "content": s}));
         }
     }
-    msgs.extend(earlier);
+    msgs.extend(earlier.iter().cloned());
     msgs.extend(added.iter().cloned());
     chat.insert("messages".into(), Value::Array(msgs));
     if let Some(o) = &choice.offered {
@@ -668,14 +705,17 @@ pub fn translate_owned(
         crate::responses_background_request::validate(body, store)?;
     }
     echo.insert("background".into(), json!(background));
-    Ok(Request {
-        chat: Value::Object(chat),
-        echo,
-        added,
-        store,
-        stream: truthy_field(body, "stream"),
-        background,
-    })
+    Ok((
+        Request {
+            chat: Value::Object(chat),
+            echo,
+            added,
+            store,
+            stream: truthy_field(body, "stream"),
+            background,
+        },
+        earlier,
+    ))
 }
 
 #[cfg(test)]

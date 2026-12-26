@@ -81,6 +81,7 @@ pub struct Held {
     state: Arc<AppState>,
     group: RouteGroup,
     lease: Option<request_admission::Held>,
+    idle: Option<Arc<crate::idle_unload::Manager>>,
     owned: bool,
 }
 
@@ -93,6 +94,7 @@ impl Held {
             state: Arc::clone(&self.state),
             group: self.group,
             lease: self.lease.take(),
+            idle: self.idle.clone(),
             owned: true,
         };
         self.owned = false;
@@ -110,6 +112,9 @@ impl Held {
         self.owned = false;
         if let Some(mut lease) = self.lease.take() {
             lease.release();
+        }
+        if let Some(idle) = self.idle.take() {
+            idle.end();
         }
         self.state.load.leave(self.group);
         self.state
@@ -149,10 +154,15 @@ pub fn enter(
         .generating
         .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     state.load.enter(group);
+    let idle = state.idle_manager();
+    if let Some(m) = &idle {
+        m.begin(); // engine work starts: the idle window restarts at this route's end
+    }
     let held = Held {
         state: Arc::clone(state),
         group,
         lease: None,
+        idle,
         owned: true,
     };
     let mut entered = Entered {
@@ -178,8 +188,28 @@ pub fn enter(
     }
     if let Some(body) = model_kind(state, kind) {
         entered.refusal = Some(Refusal::ModelKind(body));
+        return entered;
+    }
+    if let Some(problem) = wake(state) {
+        entered.refusal = Some(Refusal::Waiting(problem));
     }
     entered
+}
+
+/// The wake for every engine-using route: a parked server reloads under the
+/// active count `enter` raised.
+///
+/// Upstream: `request_gate.zig:87  fn wake`.
+fn wake(state: &AppState) -> Option<Waiting> {
+    let manager = state.idle_manager()?;
+    let problem = manager.wake_reload();
+    if problem.is_empty() {
+        return None;
+    }
+    Some(Waiting {
+        wait: wait_reason::reload_reason(&problem),
+        problem,
+    })
 }
 
 /// The model-kind refusal when the loaded engine cannot serve `kind`.
@@ -461,4 +491,58 @@ mod tests {
         );
         assert!(open.refusal.is_none());
     }
+
+    /// Port-added: the gate counts request starts on the idle manager and
+    /// releases them on drop, and a parked server's wake runs under that
+    /// active count.
+    #[test]
+    fn the_gate_begins_and_ends_idle_work_and_wakes_a_parked_server() {
+        use crate::idle_state::StateHost;
+        struct Tiny;
+        impl tensorfold_engine::Engine for Tiny {
+            fn info(&self) -> tensorfold_engine::Info {
+                tensorfold_engine::Info::default()
+            }
+            fn submit(
+                &self,
+                _id: tensorfold_engine::Id,
+                _request: Box<tensorfold_engine::Request<'static>>,
+                _sink: Box<dyn tensorfold_engine::EventSink + Send>,
+            ) -> Result<(), tensorfold_engine::SubmitError> {
+                Err(tensorfold_engine::SubmitError::Closed)
+            }
+            fn cancel(&self, _id: tensorfold_engine::Id) {}
+            fn status(&self, _: &mut [u32]) -> tensorfold_engine::Status {
+                tensorfold_engine::Status::default()
+            }
+            fn memory(&self, _: bool) -> Option<tensorfold_engine::Memory> {
+                None
+            }
+        }
+        let host = StateHost::new(Arc::new(Tiny), 0, |_| Ok(None), || {});
+        let manager = Arc::new(crate::idle_unload::Manager::start(
+            Arc::clone(&host) as Arc<dyn crate::idle_unload::Host>,
+            3600,
+        )
+        .unwrap());
+        let mut state_owned = AppState::new(crate::Config::new("m".into()));
+        state_owned.idle_unload = Some(Arc::clone(&manager));
+        let state = Arc::new(state_owned);
+        assert_eq!(manager.active(), 0);
+        let entered = enter(&state, None, RouteGroup::ChatCompletions, RouteKind::TEXT);
+        assert!(entered.refusal.is_none());
+        assert_eq!(manager.active(), 1);
+        drop(entered);
+        assert_eq!(manager.active(), 0);
+
+        // a failed reopen reaches the gate as a waiting refusal, never a panic
+        let refused = Refusal::Waiting(Waiting {
+            wait: wait_reason::RELOAD_FAILED,
+            problem: "the engine could not reload".into(),
+        });
+        let response = refuse_response(refused, false);
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        manager.stop_timer();
+    }
+
 }

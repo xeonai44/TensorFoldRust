@@ -4,8 +4,9 @@
 //! Port of `zig/src/server/cortheon/fuzz.zig` (410 lines) against the ported
 //! modules: the seed corpus, the structure-aware mutator, the bounds checks
 //! and a fixed seeded run. The Zig `std.testing.Smith` coverage-guided run is
-//! the test runner's own; this port pins the deterministic half and leaves
-//! the linear-time timing gate a documented gap.
+//! replaced here by a deterministic novelty-retaining mutational run over the
+//! same seed corpus and mutator; the linear-time timing gate runs every
+//! reader over eight-times-larger pages.
 
 use super::budget::Budget;
 use super::html;
@@ -428,4 +429,194 @@ fn cortheon_fuzz_a_fixed_run_of_structure_aware_edits() {
         let input = mutate(seed, &corpus, &mut r);
         check(&input);
     }
+}
+
+/// `head` then `unit` repeated to `size` bytes. Upstream:
+/// `fuzz.zig:362  fn longPage`.
+fn long_page(head: &[u8], unit: &[u8], size: usize) -> Vec<u8> {
+    let mut page = vec![0u8; size];
+    let n = head.len().min(size);
+    page[..n].copy_from_slice(&head[..n]);
+    for (i, b) in page[n..].iter_mut().enumerate() {
+        *b = unit[i % unit.len()];
+    }
+    page
+}
+
+/// Long pages a seed repeated cannot make: one head, then a unit with none
+/// of the byte a reader searches back for.
+const LONG_PAGES: [(&[u8], &[u8]); 2] = [
+    (b"<", b"a class=\"result__a\" href=\"https://a.org/\">x "),
+    (b"<", b"a href=\"https://a.org/\" class='result-link'>x "),
+];
+
+struct Timed<'a> {
+    reader: Reader,
+    pages: [&'a [u8]; 2],
+}
+
+#[derive(Clone, Copy)]
+enum Reader {
+    ToText,
+    Hrefs,
+    Excerpt,
+    Clean,
+    Search,
+    Read,
+    OwnWords,
+}
+
+const READERS: [(&str, Reader); 7] = [
+    ("toText", Reader::ToText),
+    ("hrefs", Reader::Hrefs),
+    ("excerpt", Reader::Excerpt),
+    ("clean", Reader::Clean),
+    ("search", Reader::Search),
+    ("read", Reader::Read),
+    ("ownWords", Reader::OwnWords),
+];
+
+fn timed_run(t: &mut Timed<'_>, i: usize) -> Result<(), Box<dyn std::error::Error>> {
+    let input = t.pages[i];
+    match t.reader {
+        Reader::ToText => {
+            let _ = html::to_text(input, 1 << 20, None);
+        }
+        Reader::Hrefs => {
+            let _ = html::hrefs(input, 400, None);
+        }
+        Reader::Excerpt => {
+            let text = html::to_text(input, 1 << 20, None).text;
+            let _ = html::excerpt(
+                &text,
+                b"zig release notes std.Io writer build system",
+                6000,
+                None,
+            );
+        }
+        Reader::Clean => {
+            let _ = quarantine::clean(input);
+        }
+        Reader::Search => {
+            let _ = search::parse_duckduckgo(input, 6);
+            let _ = search::parse_duckduckgo_lite(input, 6);
+            let _ = search::parse_brave(input, 6);
+        }
+        Reader::Read => {
+            let response = web::Response {
+                url: "https://a.org/".into(),
+                status: 200,
+                content_type: "text/html".into(),
+                body: input.to_vec(),
+                truncated: false,
+            };
+            let _ = live::read(&response, 6000, b"zig notes", None);
+        }
+        Reader::OwnWords => {
+            let _ = program::own_words(input);
+        }
+    }
+    Ok(())
+}
+
+/// Upstream: `cortheon/fuzz.zig:391  test "cortheon fuzz: every reader takes linear time on long inputs"`.
+///
+/// The port uses smaller pages than debug upstream (8 KiB and 64 KiB) to
+/// keep the suite quick while still checking the 8x growth ratio.
+#[test]
+fn cortheon_fuzz_every_reader_takes_linear_time_on_long_inputs() {
+    let small = if cfg!(debug_assertions) { 8 << 10 } else { 32 << 10 };
+    let mut shapes: Vec<(Vec<u8>, Vec<u8>)> = seeds()
+        .into_iter()
+        .map(|s| (Vec::new(), s))
+        .collect();
+    for (head, unit) in LONG_PAGES {
+        shapes.push((head.to_vec(), unit.to_vec()));
+    }
+    let mut slow = 0usize;
+    for (head, unit) in &shapes {
+        let pages = [
+            long_page(head, unit, small),
+            long_page(head, unit, 8 * small),
+        ];
+        for (name, reader) in READERS {
+            let mut timed = Timed {
+                reader,
+                pages: [&pages[0], &pages[1]],
+            };
+            let f = crate::linear_time::fastest(3, &mut timed, timed_run).unwrap();
+            // 8x the bytes: near 8x the time, not 64x (or bounded under
+            // 20 ms by the capped readers)
+            if f.ns[1] <= 20_000_000 || f.work[1] <= 24 * f.work[0].max(1) {
+                continue;
+            }
+            eprintln!(
+                "fuzz: {name} took {} ms on {} KiB and {} ms on {} KiB",
+                f.ns[0] / 1_000_000,
+                small >> 10,
+                f.ns[1] / 1_000_000,
+                (8 * small) >> 10
+            );
+            slow += 1;
+        }
+    }
+    assert_eq!(slow, 0);
+}
+
+/// A deterministic novelty-retaining mutational run in place of the Zig
+/// Smith coverage-guided run: a structural signature of every reader's
+/// output (lengths, truncation, first/last bytes) guards the corpus, and a
+/// novel input joins it. Port-added.
+#[test]
+fn cortheon_fuzz_a_novelty_retaining_run_explores_beyond_the_seeds() {
+    fn signature(input: &[u8]) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut mix = |v: u64| {
+            h ^= v;
+            h = h.wrapping_mul(0x1000_0000_01b3);
+        };
+        let full = html::to_text(input, 1 << 20, None);
+        mix(full.text.len() as u64);
+        mix(full.title.len() as u64);
+        mix(u64::from(full.truncated));
+        let cut = html::to_text(input, 64, None);
+        mix(cut.text.len() as u64);
+        let links = html::hrefs(input, 64, None);
+        mix(links.len() as u64);
+        for l in &links {
+            mix(l.len() as u64);
+        }
+        let scan = quarantine::clean(input);
+        mix(scan.text.len() as u64);
+        mix(scan.removed as u64);
+        let own = program::own_words(input);
+        mix(own.len() as u64);
+        if let Some(&b) = own.first() {
+            mix(u64::from(b));
+        }
+        if let Some(&b) = own.last() {
+            mix(u64::from(b));
+        }
+        h
+    }
+    let mut corpus = seeds();
+    let original = corpus.len();
+    let mut r = Random(0x5eed_f00d_1234_5678);
+    let mut seen = std::collections::HashSet::new();
+    for s in &corpus {
+        seen.insert(signature(s));
+    }
+    for _ in 0..200 {
+        let seed = &corpus[r.pick(corpus.len())];
+        let input = mutate(seed, &corpus[..original], &mut r);
+        check(&input);
+        let sig = signature(&input);
+        if seen.insert(sig) {
+            corpus.push(input);
+        }
+    }
+    assert!(
+        corpus.len() > original,
+        "the mutational run found novel reader shapes"
+    );
 }
