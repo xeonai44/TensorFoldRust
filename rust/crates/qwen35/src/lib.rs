@@ -25,6 +25,8 @@ pub mod checkpoint;
 pub mod draft_prior;
 pub mod forward;
 pub mod host;
+pub mod cuda_sm110;
+pub mod cuda_drafter;
 pub mod loader;
 pub mod kernels;
 pub mod loop_arith;
