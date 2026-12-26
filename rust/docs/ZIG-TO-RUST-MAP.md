@@ -10220,3 +10220,27 @@ Eight new crates + LFM2 image/vision host + Llama contracts/snapshot/CacheShape 
 T1483, T1486–T1493 were merged together on the integration branch and gated as one combined tree.
 
 Gate: lanes 967 / 0, core 1727 / 0 (1 ignored), engine 70 / 0, server 1322 / 0, CLI/native 358 / 0, workspace 7805 / 0, strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighty-third tranche of the synced census -- DeepSeek V4.1 config/knobs/longpf/session budget/graphs/kv transaction and H3 cuda_lib host)
+
+deepseekv41 `config` + fixtures, `serve_knobs`, `knob_types`, `longpf`, `session_budget`, `graphs`, `kv_state`; h3 `cuda_lib` host surface; ~36 tests; cross-rank/draft/kv-placement/FFI gaps documented (ADR-234).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighty-fourth tranche of the synced census -- server Ollama/WS/sampling/structural tag/tool JSON+LFM2 grammar/drafter/prompt/message starts/systemone/myelin and trace/confidential wiring)
+
+Server modules + FIM/parallel-results/request-reply Trace/confidential SSE/stored failure/CLI device-start-confidential wiring; server 1386 (+64), CLI 112 (+1) (ADR-235).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighty-fifth tranche of the synced census -- CLI proxy-aware pulls, runs progress, EXLR8 rlimit/resume/tree/parallel, tfq3 env/cache host, HTTP/tunnel transports, XPU main shell, resident/tune)
+
+CLI `pull_route`/`pull_tfq5`/`pull_runs`/`pull_exlr8`/`pull_exlr8_plan`/`tfq3`/`pull`/`hub`/`pull_http`/`pull_tunnel`/`xpu_main`, new `resident`/`tune`; CLI lib 279, bin 134 (ADR-236).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighty-sixth tranche of the synced census -- family batch eleven: cuda_hc/cuda_ple_fp8/looped_memory/hip_costs/exl3_weights/cuda_mxfp8/mcdma_link/prefill_contract_ref/lora host)
+
+flashnext `cuda_hc`/`cuda_ple_fp8`, qwen35 `looped_memory`/`hip_costs`, hy4flash `exl3_weights`, glm `cuda_mxfp8`, cluster `mcdma_link` + config, deepseekv41 `prefill_contract_ref`, moss `lora` host; fabric/cluster layout_align=16384; ~76 tests (ADR-237).
+
+## Ported (Phase 3, three-thousand-one-hundred-and-eighty-seventh tranche of the synced census -- server systemone/drama voice tool/prefill routes/token-stream capture/instruct sampling/tool JSON cut)
+
+Server `systemone` routes, `drama_voice_tool`, prefill route wiring/tests, live token-stream capture/anchors, instruct-sampling CLI/defaults, Anthropic prefill flag, tool finish_cut JSON fallback; server 1396 (+10) (ADR-238).
+
+## Gate follow-up to the three-thousand-one-hundred-and-eighty-third through eighty-seventh tranches
+
+T1494–T1498 were merged together on the integration branch and gated as one combined tree; exact combined counts recorded below.
