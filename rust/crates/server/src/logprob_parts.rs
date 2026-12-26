@@ -1113,6 +1113,7 @@ fn tool_ranges(
             start: at,
             end,
             payload: answer[at..end].to_string(),
+            complete: true,
         });
         pos = end;
         code.jump_to(pos);
@@ -1122,6 +1123,7 @@ fn tool_ranges(
             start: at,
             end: answer.len(),
             payload: answer[at..].to_string(),
+            complete: true,
         });
     }
     envelopes.sort_by_key(|e| e.start);

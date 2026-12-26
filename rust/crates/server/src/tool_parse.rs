@@ -33,6 +33,7 @@ const GLM_VE: &str = "\x3c\x2f\x61\x72\x67\x5f\x76\x61\x6c\x75\x65\x3e";
 pub type Invalid = ();
 
 /// One parsed call. Upstream: `Call` (tool_parse.zig:18).
+#[derive(Debug)]
 struct Call {
     name: String,
     arguments: Value,
@@ -45,15 +46,22 @@ pub(crate) struct Envelope {
     pub(crate) start: usize,
     pub(crate) end: usize,
     pub(crate) payload: String,
+    pub(crate) complete: bool,
 }
 
 /// What `parse` returns: the content without the calls' markup, and the
 /// OpenAI-format calls (None when the reply makes none). Upstream:
 /// `Parsed` (tool_parse.zig:21).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Parsed {
     pub content: String,
     pub calls: Option<Vec<Value>>,
+    pub rejected_envelopes: usize,
+    pub kept_unoffered: usize,
+    pub kept_malformed: usize,
+    /// The names the model wrote for kept calls that named an unoffered
+    /// tool: eight at most, 64 UTF-8 bytes each.
+    pub unoffered_names: Vec<String>,
 }
 
 /// The offered tools by lowercase name: the original spelling.
@@ -90,106 +98,271 @@ fn all_space(s: &str) -> bool {
 }
 
 /// (start, end, payload) of each tool-call block in order; a block inside an
-/// earlier one is part of it. Upstream: `envelopes` (tool_parse.zig:52) -
-/// the four families, sorted by start then end then payload, the overlaps
-/// dropped.
+/// earlier one is part of it. Upstream: `envelopes` (tool_parse.zig:52).
 pub(crate) fn envelopes(text: &str) -> Vec<Envelope> {
-    let mut found: Vec<Envelope> = Vec::new();
+    let mut kept: Vec<Envelope> = Vec::new();
     let mut pos: usize = 0;
-    // Qwen's markup, any case
-    while let Some(s) = find_ci(text, OPENER, pos) {
-        let Some(e) = find_ci(text, CLOSER, s + 11) else { break };
-        found.push(Envelope {
-            start: s,
-            end: e + 12,
-            payload: py_strip(&text[s + 11..e]).to_string(),
-        });
-        pos = e + 12;
-    }
-    // The custom XML family: <NAME:tool_call> ... </NAME:tool_call>, any case
-    while let Some(s) = text[pos..].find('<').map(|at| at + pos) {
-        pos = s + 1;
-        let bytes = text.as_bytes();
-        let mut j = s + 1;
-        if j >= bytes.len() || !(bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+    let mut code = crate::reply_code::Scanner::default();
+    let mut closers = crate::tool_closers::Closers::new(text);
+    let mut no_tc = false;
+    let mut no_gemma = false;
+    while let Some(s) = text[pos..].find('<').map(|i| i + pos) {
+        if let crate::reply_code::Status::Skip(to) = code.check(text.as_bytes(), s, true) {
+            pos = to;
             continue;
         }
-        j += 1;
-        while j < bytes.len() && (word(bytes[j]) || bytes[j] == b'.' || bytes[j] == b'-') {
-            j += 1;
-        }
-        if !text[j..].to_ascii_lowercase().starts_with(":tool_call>") {
-            continue;
-        }
-        let closer = format!("</{}:tool_call>", &text[s + 1..j]);
-        let Some(e) = find_ci(text, &closer, j + 11) else { continue };
-        found.push(Envelope {
-            start: s,
-            end: e + closer.len(),
-            payload: py_strip(&text[j + 11..e]).to_string(),
-        });
-        pos = e + closer.len();
-    }
-    pos = 0;
-    // Gemma's markup, exact case
-    while let Some(s) = find(text, "<|tool_call>", pos) {
-        let Some(e) = find(text, "<tool_call|>", s + 12) else { break };
-        found.push(Envelope {
-            start: s,
-            end: e + 12,
-            payload: py_strip(&text[s + 12..e]).to_string(),
-        });
-        pos = e + 12;
-    }
-    // DSML's structured blocks, every spelling, exact case; the payload keeps
-    // its wrapper
-    pos = 0;
-    while let Some(o) = crate::tool_dsml::find_open(text, pos) {
-        let Some(end) = crate::tool_dsml::block_end(text, o) else {
-            break;
-        };
-        found.push(Envelope {
-            start: o.at,
-            end,
-            payload: text[o.at..end].to_string(),
-        });
-        pos = end;
-    }
-    // an unclosed DSML block owns the rest of the reply: nothing nested in it
-    // is an envelope of its own
-    let mut unclosed_dsml = text.len();
-    let mut scan = 0usize;
-    while let Some(o) = crate::tool_dsml::find_open(text, scan) {
-        match crate::tool_dsml::block_end(text, o) {
-            Some(end) => scan = end,
-            None => {
-                unclosed_dsml = o.at;
-                break;
+        let env: Option<Envelope> = (|| {
+            if let Some(sp) = crate::tool_dsml::opened_by(&text[s..]) {
+                let e = crate::tool_dsml::block_end(
+                    text,
+                    crate::tool_dsml::Opener { at: s, spelling: sp },
+                );
+                let end = e.unwrap_or(text.len());
+                return Some(Envelope {
+                    start: s,
+                    end,
+                    payload: text[s..end].to_string(),
+                    complete: e.is_some(),
+                });
             }
-        }
-    }
-    found.retain(|env| env.start < unclosed_dsml);
-    found.sort_by(|x, y| {
-        (x.start, x.end, x.payload.as_bytes()).cmp(&(y.start, y.end, y.payload.as_bytes()))
-    });
-    let mut kept: Vec<Envelope> = Vec::with_capacity(found.len());
-    for env in found {
-        if kept.is_empty() || env.start >= kept.last().unwrap().end {
-            kept.push(env);
+            if !no_tc && starts_with_ignore_case(&text[s..], b"<tool_call>") {
+                if let Some(e) = crate::tool_json_close::find(text, s + 11) {
+                    // the closer a nearer opener claims belongs to it: this one never closed (#6031)
+                    if let Some(n) = opened_before(text, s + 11, e, b"<tool_call>", true, &mut code) {
+                        return Some(Envelope {
+                            start: s,
+                            end: n,
+                            payload: String::new(),
+                            complete: false,
+                        });
+                    }
+                    return Some(Envelope {
+                        start: s,
+                        end: e + 12,
+                        payload: py_strip(&text[s + 11..e]).to_string(),
+                        complete: true,
+                    });
+                }
+                no_tc = true;
+            }
+            if !no_gemma && text[s..].starts_with("<|tool_call>") {
+                if let Some(e) = find(text, "<tool_call|>", s + 12) {
+                    if let Some(n) =
+                        opened_before(text, s + 12, e, b"<|tool_call>", false, &mut code)
+                    {
+                        return Some(Envelope {
+                            start: s,
+                            end: n,
+                            payload: String::new(),
+                            complete: false,
+                        });
+                    }
+                    return Some(Envelope {
+                        start: s,
+                        end: e + 12,
+                        payload: py_strip(&text[s + 12..e]).to_string(),
+                        complete: true,
+                    });
+                }
+                no_gemma = true;
+            }
+            let bytes = text.as_bytes();
+            let mut j = s + 1;
+            if j >= bytes.len() || !(bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+                return None;
+            }
+            j += 1;
+            while j < bytes.len() && crate::tool_closers::name_byte(bytes[j]) {
+                j += 1;
+            }
+            if !starts_with_ignore_case(&text[j..], b":tool_call>") {
+                return None;
+            }
+            let e = closers.next(&text[s + 1..j], j + 11)?;
+            if let Some(n) = ns_opened_before(text, j + 11, e, &mut code) {
+                return Some(Envelope {
+                    start: s,
+                    end: n,
+                    payload: String::new(),
+                    complete: false,
+                });
+            }
+            Some(Envelope {
+                start: s,
+                end: e + j - s + 12,
+                payload: py_strip(&text[j + 11..e]).to_string(),
+                complete: true,
+            })
+        })();
+        if let Some(item) = env {
+            pos = item.end;
+            code.jump_to(pos);
+            kept.push(item);
+        } else {
+            pos = s + 1;
         }
     }
     kept
 }
 
+/// Whether `text` starts with the ASCII (or mixed) needle, case-insensitively,
+/// on bytes (upstream `startsWithIgnoreCase`).
+fn starts_with_ignore_case(text: &str, needle: &[u8]) -> bool {
+    let bytes = text.as_bytes();
+    needle.len() <= bytes.len() && bytes[..needle.len()].eq_ignore_ascii_case(needle)
+}
+
+/// A GLM/XML value span opening at `at`: its content's start and matching
+/// close tag. Upstream: `bounds.dataSpan` (tool_parse_bounds.zig:16).
+fn data_span(text: &str, at: usize) -> Option<(usize, &'static str)> {
+    let tail = &text.as_bytes()[at..];
+    if tail.len() >= 11 && tail[..11].eq_ignore_ascii_case(b"<arg_value>") {
+        return Some((at + 11, "</arg_value>"));
+    }
+    if tail.len() >= 9 && tail[..9].eq_ignore_ascii_case(b"<arg_key>") {
+        return Some((at + 9, "</arg_key>"));
+    }
+    if tail.len() >= 11 && tail[..11].eq_ignore_ascii_case(b"<parameter=") {
+        let g = find(text, ">", at + 11)?;
+        return Some((g + 1, "</parameter>"));
+    }
+    None
+}
+
+/// A same-family opener between `from` and `closer` claims that closer: the
+/// earlier opener never closed (#6031). Upstream: `bounds.openedBefore`.
+fn opened_before(
+    text: &str,
+    from: usize,
+    closer: usize,
+    opener: &[u8],
+    ci: bool,
+    code: &mut crate::reply_code::Scanner,
+) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = from;
+    while i < closer && matches!(bytes.get(i), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+        i += 1;
+    }
+    let json_led = i < closer && matches!(bytes.get(i), Some(b'{' | b'['));
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < closer {
+        let ch = bytes[i];
+        if json_led && in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == b'\\' {
+                escaped = true;
+            } else if ch == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if ch != b'<' {
+            if json_led && ch == b'"' {
+                in_string = true;
+            }
+            i += 1;
+            continue;
+        }
+        if let crate::reply_code::Status::Skip(to) = code.check(bytes, i, true) {
+            i = to.max(i + 1);
+            continue;
+        }
+        if let Some((past_open, close)) = data_span(text, i) {
+            let end = find_ci(text, close, past_open)?;
+            i = end + close.len();
+            continue;
+        }
+        let tail = &bytes[i..];
+        let hit = if ci {
+            tail.len() >= opener.len() && tail[..opener.len()].eq_ignore_ascii_case(opener)
+        } else {
+            tail.starts_with(opener)
+        };
+        if hit {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The next `<name:tool_call>` opener before `closer`, by the same test
+/// `envelopes` applies. Upstream: `bounds.nsOpenedBefore`.
+fn ns_opened_before(
+    text: &str,
+    from: usize,
+    closer: usize,
+    code: &mut crate::reply_code::Scanner,
+) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut at = from;
+    while at < closer {
+        let s = text[at..].find('<').map(|i| i + at)?;
+        if s >= closer {
+            return None;
+        }
+        if let crate::reply_code::Status::Skip(to) = code.check(bytes, s, true) {
+            at = to;
+            continue;
+        }
+        if let Some((past_open, close)) = data_span(text, s) {
+            let end = find_ci(text, close, past_open)?;
+            at = end + close.len();
+            continue;
+        }
+        let mut j = s + 1;
+        if j < bytes.len() && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+            j += 1;
+            while j < bytes.len() && crate::tool_closers::name_byte(bytes[j]) {
+                j += 1;
+            }
+            if starts_with_ignore_case(&text[j..], b":tool_call>") {
+                return Some(s);
+            }
+        }
+        at = s + 1;
+    }
+    None
+}
+
+/// Keeps one unoffered name as the model wrote it: once, eight names at
+/// most, 64 UTF-8 bytes each. Upstream: `keepName` (tool_parse.zig:200).
+fn keep_name(names: &mut Vec<String>, raw: &str) {
+    let mut end = raw.len().min(64);
+    let bytes = raw.as_bytes();
+    while end > 0 && end < raw.len() && (bytes[end] & 0xc0) == 0x80 {
+        end -= 1;
+    }
+    let name = &raw[..end];
+    if name.is_empty() || names.len() >= 8 {
+        return;
+    }
+    if names.iter().any(|kept| kept == name) {
+        return;
+    }
+    names.push(name.to_string());
+}
+
 /// `parse_tool_calls_from_content`: the reply's content and its calls (None
-/// when it makes none). Upstream: `parse` (tool_parse.zig:98) - a one-call
-/// reply (`max_calls`) drops what it will not take; unlimited replies keep a
-/// malformed call as text.
+/// when it makes none). Upstream: `parse` (tool_parse.zig:98).
 pub fn parse(text: &str, tools: &[Value], max_calls: Option<usize>) -> Parsed {
+    parse_mode(text, tools, max_calls, true)
+}
+
+fn parse_mode(
+    text: &str,
+    tools: &[Value],
+    max_calls: Option<usize>,
+    allow_bare: bool,
+) -> Parsed {
     if tools.is_empty() {
         return Parsed {
             content: text.to_string(),
-            calls: None,
+            ..Parsed::default()
         };
     }
     let mut known: Known = HashMap::new();
@@ -197,32 +370,45 @@ pub fn parse(text: &str, tools: &[Value], max_calls: Option<usize>) -> Parsed {
         let name = crate::tool_specs::tool_name(tool);
         known.insert(name.to_ascii_lowercase(), name);
     }
-    let schemas = tool_params::schemas(tools);
-    let envs = envelopes(text);
-    if envs.is_empty() {
+    if allow_bare {
         if let Some(calls) = bare_calls(text, &known, max_calls) {
             return Parsed {
                 content: String::new(),
                 calls: Some(calls),
+                ..Parsed::default()
             };
         }
+    }
+    let schemas = tool_params::schemas(tools);
+    let envs = envelopes(text);
+    if envs.is_empty() {
         return Parsed {
             content: text.to_string(),
-            calls: None,
+            ..Parsed::default()
         };
     }
     let mut calls: Vec<Value> = Vec::new();
     let mut residue = String::new();
+    let mut kept_names: Vec<String> = Vec::new();
     let mut cursor: usize = 0;
-    for env in &envs {
+    let mut rejected: usize = 0;
+    let mut kept_unoffered: usize = 0;
+    let mut kept_malformed: usize = 0;
+    'next_envelope: for env in &envs {
         residue.push_str(&text[cursor..env.start]);
         cursor = env.end;
+        if !env.complete {
+            residue.push_str(&text[env.start..env.end]);
+            continue;
+        }
         if let Some(m) = max_calls {
             if calls.len() >= m {
                 continue;
             }
         }
-        let parsed: Option<Vec<Call>> = if let Some(block) = crate::tool_dsml::whole(&env.payload) {
+        let parsed: Option<Vec<Call>> = if let Some(block) =
+            crate::tool_dsml::whole(&env.payload)
+        {
             crate::tool_dsml::calls(block.inner, block.spelling)
                 .ok()
                 .map(|list| {
@@ -239,30 +425,55 @@ pub fn parse(text: &str, tools: &[Value], max_calls: Option<usize>) -> Parsed {
                 Err(_) => None,
             }
         };
-        let good = parsed.as_ref().is_some_and(|list| {
-            !list.is_empty() && list.iter().all(|c| call_name(&c.name, &known).is_some())
+        let reject_unoffered = parsed.as_ref().is_some_and(|list| {
+            !list.is_empty()
+                && list
+                    .iter()
+                    .any(|c| call_name(&c.name, &known).is_none())
         });
-        if !good {
-            // a malformed or unoffered call stays text when calls are
-            // unlimited, and drops out of a one-call reply
-            if max_calls.is_none() {
-                residue.push_str(&text[env.start..env.end]);
-            }
+        if parsed.as_ref().is_none_or(Vec::is_empty) {
+            residue.push_str(&text[env.start..env.end]);
+            rejected += 1;
+            kept_malformed += 1;
             continue;
         }
-        for c in parsed.unwrap() {
-            if max_calls.is_none() || calls.len() < max_calls.unwrap() {
-                calls.push(openai_call(
-                    &call_name(&c.name, &known).unwrap(),
-                    &c.arguments,
-                ));
+        if reject_unoffered {
+            for c in parsed.as_ref().expect("checked") {
+                if call_name(&c.name, &known).is_none() {
+                    keep_name(&mut kept_names, py_strip(&c.name));
+                }
             }
+            residue.push_str(&text[env.start..env.end]);
+            rejected += 1;
+            kept_unoffered += 1;
+            continue;
+        }
+        for c in parsed.expect("checked") {
+            if let Some(m) = max_calls {
+                if calls.len() >= m {
+                    continue;
+                }
+            }
+            let Some(offered) = call_name(&c.name, &known) else {
+                continue;
+            };
+            if !tool_params::finite_decoded(&c.arguments) {
+                residue.push_str(&text[env.start..env.end]);
+                rejected += 1;
+                kept_malformed += 1;
+                continue 'next_envelope;
+            }
+            calls.push(openai_call(&offered, &c.arguments));
         }
     }
     residue.push_str(&text[cursor..]);
     Parsed {
         content: py_strip(&residue).to_string(),
         calls: if calls.is_empty() { None } else { Some(calls) },
+        rejected_envelopes: rejected,
+        kept_unoffered,
+        kept_malformed,
+        unoffered_names: kept_names,
     }
 }
 
@@ -272,38 +483,47 @@ pub fn parse(text: &str, tools: &[Value], max_calls: Option<usize>) -> Parsed {
 /// `<tool_call>`/`</tool_call>` pairs (the reply_code/DSML guards are a gap).
 pub(crate) fn open_call(text: &str) -> Option<usize> {
     let mut pos = 0usize;
-    let mut open: Option<usize> = None;
+    let mut code = crate::reply_code::Scanner::default();
+    let mut dsml = crate::tool_dsml::find_open(text, 0);
     while let Some(s) = find_ci(text, OPENER, pos) {
-        match find_ci(text, CLOSER, s + OPENER.len()) {
-            Some(e) => {
-                if open.is_none() {
-                    pos = e + CLOSER.len();
+        if dsml.is_some_and(|o| o.at < pos) {
+            dsml = crate::tool_dsml::find_open(text, pos);
+        }
+        if let Some(outer) = dsml {
+            if outer.at < s {
+                if let crate::reply_code::Status::Skip(to) =
+                    code.check(text.as_bytes(), outer.at, true)
+                {
+                    pos = to;
                     continue;
                 }
-                // a closer inside a later open pairs with the earlier one in the
-                // simple scanner; advance past the pair
-                pos = e + CLOSER.len();
-            }
-            None => {
-                open = Some(s);
-                pos = s + OPENER.len();
+                pos = crate::tool_dsml::block_end(text, outer)?;
+                code.jump_to(pos);
+                continue;
             }
         }
-    }
-    // a complete call before an open tail was already stepped over
-    let mut last_open = None;
-    pos = 0;
-    while let Some(s) = find_ci(text, OPENER, pos) {
-        match find_ci(text, CLOSER, s + OPENER.len()) {
-            Some(e) => pos = e + CLOSER.len(),
-            None => {
-                last_open = Some(s);
-                pos = s + OPENER.len();
-            }
+        if let crate::reply_code::Status::Skip(to) = code.check(text.as_bytes(), s, true) {
+            pos = to;
+            continue;
         }
+        let e = crate::tool_json_close::find(text, s + 11);
+        if let Some(n) = opened_before(
+            text,
+            s + 11,
+            e.unwrap_or(text.len()),
+            b"<tool_call>",
+            true,
+            &mut code,
+        ) {
+            pos = n;
+            code.jump_to(pos);
+            continue;
+        }
+        let Some(e) = e else { return Some(s) };
+        pos = e + 12;
+        code.jump_to(pos);
     }
-    let _ = open;
-    last_open
+    None
 }
 
 /// What closes the call `text` ends inside (the model's end token came
@@ -1158,15 +1378,17 @@ mod tests {
             "{}",
             parsed.content
         );
-        // Unlimited keeps a malformed call as text
+        // A rejected call is retained as text and counted, unlimited or one-call
         let malformed = format!("m {OPENER}not json at all{CLOSER} e");
         let parsed = parse(&malformed, &tools(), None);
         assert!(parsed.calls.is_none());
         assert_eq!(parsed.content, malformed.trim());
-        // The one-call reply drops it, leaving the spaces around it
+        assert_eq!(parsed.kept_unoffered, 1);
+        assert_eq!(parsed.rejected_envelopes, 1);
         let parsed = parse(&malformed, &tools(), Some(1));
         assert!(parsed.calls.is_none());
-        assert_eq!(parsed.content, "m  e");
+        assert_eq!(parsed.content, malformed.trim());
+        assert_eq!(parsed.kept_unoffered, 1);
     }
 
     #[test]

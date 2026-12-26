@@ -9,6 +9,7 @@
 //! Port of `src/families/flashnext/roles_gen.zig` — the 1136 entries
 //! translated mechanically, the same table.
 
+#[derive(Clone, Copy)]
 pub struct Entry {
     pub site: &'static str,
     pub function: &'static str,

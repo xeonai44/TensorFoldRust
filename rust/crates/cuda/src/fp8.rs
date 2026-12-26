@@ -124,6 +124,24 @@ pub struct Weight {
     pub npad: u32,
 }
 
+/// The lane matmul's view of a packed block-FP8 projection.
+///
+/// Upstream: `fp8.zig:78  pub fn weight`.
+#[must_use]
+pub fn weight(codes: u64, scales: u64, n: usize, k: usize) -> crate::qmmf::Weight {
+    crate::qmmf::Weight {
+        mode: crate::qmmf::Mode::Fp8g,
+        codes,
+        scales,
+        scale: 1.0,
+        n: n as u32,
+        k: k as u32,
+        npad: padded(n) as u32,
+        act: 0.0,
+        sk: 0,
+    }
+}
+
 /// fp8_lane's instances, by row tile and cluster, then the fused
 /// prompt kernel and the slice reduce. Upstream: `symbols` (fp8.zig:81)
 /// — cuobjdump -symbols of the fp8_lane fatbin.

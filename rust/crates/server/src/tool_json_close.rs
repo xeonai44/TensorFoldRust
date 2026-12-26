@@ -59,7 +59,7 @@ impl Closer {
                     if starts_ignore_case(TAG, rest) {
                         return None;
                     }
-                } else if starts_ignore_case(TAG, rest) {
+                } else if starts_ignore_case(&text[self.at..], TAG.as_bytes()) {
                     return Some(self.at);
                 }
             }

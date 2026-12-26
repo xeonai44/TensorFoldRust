@@ -18,6 +18,9 @@ pub mod config;
 pub mod config_checks;
 pub mod cuda_request_starts;
 pub mod cuda_launch_trace;
+pub mod cuda_mtp_dense;
+pub mod cuda_mtp_dense_file;
+pub mod cuda_mtp_weights;
 pub mod cuda_mtp_prompt;
 pub mod cuda_prefill;
 pub mod cuda_signatures;
@@ -25,6 +28,15 @@ pub mod checkpoint;
 pub mod draft_prior;
 pub mod forward;
 pub mod host;
+pub mod cuda_sm110;
+pub mod cuda_geometry;
+pub mod cuda_rope;
+pub mod cuda_drafter;
+pub mod cuda_draft_config;
+pub mod cuda_drafter_open;
+pub mod cuda_mtp_memory;
+pub mod cuda_native_plan;
+pub mod cuda_modelopt;
 pub mod loader;
 pub mod kernels;
 pub mod loop_arith;
@@ -59,6 +71,11 @@ pub enum Error {
     UnsupportedQwenGeometry,
     UnsupportedQwenQuantization,
     UnsupportedQwenRotary,
+    SenseNovaPocket,
+    SenseNovaMoe,
+    SenseNovaMtp,
+    UnsupportedLearningFormat,
+    UnsupportedSenseNovaMhc,
     UnexpectedQwenTensor,
     QwenHeadTiednessMismatch,
     InvalidQwenPrompt,
@@ -93,6 +110,11 @@ impl std::fmt::Display for Error {
             Error::UnsupportedQwenGeometry => f.write_str("unsupported Qwen geometry"),
             Error::UnsupportedQwenQuantization => f.write_str("unsupported Qwen quantization"),
             Error::UnsupportedQwenRotary => f.write_str("unsupported Qwen rotary layout"),
+            Error::SenseNovaPocket => f.write_str("SenseNova pocket"),
+            Error::SenseNovaMoe => f.write_str("SenseNova MoE"),
+            Error::SenseNovaMtp => f.write_str("SenseNova MTP"),
+            Error::UnsupportedLearningFormat => f.write_str("unsupported learning format"),
+            Error::UnsupportedSenseNovaMhc => f.write_str("unsupported SenseNova mHC"),
             Error::UnexpectedQwenTensor => f.write_str("unexpected Qwen tensor dtype or shape"),
             Error::QwenHeadTiednessMismatch => {
                 f.write_str("the checkpoint's head tiedness disagrees with config.json")

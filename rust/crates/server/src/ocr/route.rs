@@ -1208,4 +1208,326 @@ mod route_http_tests {
         assert_eq!(page["blocks"].as_array().unwrap().len(), 0);
         assert_eq!(page["tables"].as_array().unwrap().len(), 0);
     }
+
+    /// Port of `ocr/prompt_ids_test.zig`: a page's OCR prompt ids equal a
+    /// chat request's for the same image and reader prompt, thinking off.
+    const DOTS_PROMPT_EXACT: &str = "Give the layout of this document image: every layout element's bbox, its category and the text inside the bbox.\n\n1. Bbox: [x1, y1, x2, y2]\n\n2. Category: one of ['Caption', 'Footnote', 'Formula', 'List-item', 'Page-footer', 'Page-header', 'Picture', 'Section-header', 'Table', 'Text', 'Title'].\n\n3. Text:\n    - Picture: leave the text field out.\n    - Formula: write it as LaTeX.\n    - Table: write it as HTML.\n    - Every other category: write it as Markdown.\n\n4. Copy the text exactly as printed, with no translation, and list the elements in reading order.\n\n5. Answer with a single JSON object and nothing else.\n";
+    const GLM_PROMPT: &str = "Text Recognition:";
+
+    struct NoBlocksOcr {
+        prompt: String,
+    }
+    impl Ocr for NoBlocksOcr {
+        fn prompt(&self) -> &str {
+            &self.prompt
+        }
+        fn geometry(&self) -> Geometry {
+            Geometry::Block
+        }
+        fn parse(&self, _text: &[u8], _original: Size, _frame: Size) -> Result<Vec<OcrBlock>, ParseError> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct Recorded {
+        prompt: Vec<u32>,
+        images: Vec<(u64, u32, u32)>,
+        greedy: bool,
+    }
+
+    struct Recorder {
+        reader: String,
+        seen: Mutex<Vec<Recorded>>,
+    }
+    impl Recorder {
+        fn engine(self: &Arc<Self>) -> Arc<dyn Engine> {
+            Arc::clone(self) as Arc<dyn Engine>
+        }
+    }
+    impl Engine for Recorder {
+        fn info(&self) -> Info {
+            Info {
+                context_window: 1 << 16,
+                vision: Some(Arc::new(RecorderVision) as Arc<dyn Vision>),
+                ocr: Some(Arc::new(NoBlocksOcr {
+                    prompt: self.reader.clone(),
+                }) as Arc<dyn Ocr>),
+                ..Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: Id,
+            request: Box<EngineRequest<'static>>,
+            mut sink: Box<dyn EventSink + Send>,
+        ) -> Result<(), SubmitError> {
+            self.seen.lock().unwrap().push(Recorded {
+                prompt: request.prompt.to_vec(),
+                images: request
+                    .images
+                    .iter()
+                    .map(|im| (im.hash, im.at, im.tokens))
+                    .collect(),
+                greedy: request.sampling.is_none(),
+            });
+            let tokens = [b'o' as u32, b'k' as u32];
+            sink.event(id, Event::Prefilled(0));
+            sink.event(id, Event::Tokens(&tokens));
+            sink.event(
+                id,
+                Event::Finished(Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+        fn cancel(&self, _id: Id) {}
+        fn status(&self, _tokens: &mut [u32]) -> Status {
+            Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    struct RecorderVision;
+    impl Vision for RecorderVision {
+        fn prepare(&self, bytes: &[u8], _max_tokens: u32) -> Result<PreparedImage, PrepareError> {
+            let mut hash: u64 = 0xcbf29ce484222325;
+            for &b in bytes {
+                hash ^= u64::from(b);
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            Ok(PreparedImage {
+                pixels: Vec::new(),
+                gh: 1,
+                gw: 1,
+                tokens: 1,
+                hash,
+                frame: Some(Size { width: 32, height: 16 }),
+                ..Default::default()
+            })
+        }
+        fn image_token(&self) -> u32 {
+            256
+        }
+        fn image_tokens(&self) -> u32 {
+            64
+        }
+        fn max_images(&self) -> u32 {
+            4
+        }
+    }
+
+    fn chat_body(url: &str, prompt: &str, thinking_off: bool) -> Vec<u8> {
+        let mut body = serde_json::json!({
+            "model": "m",
+            "temperature": 0,
+            "messages": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": url}},
+                {"type": "text", "text": prompt},
+            ]}],
+        });
+        if thinking_off {
+            body["chat_template_kwargs"] = serde_json::json!({"enable_thinking": false});
+        }
+        serde_json::to_vec(&body).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ocr_prompt_ids_a_pages_prompt_ids_equal_a_chat_requests_for_the_same_image_and_reader_prompt() {
+        // pinned prompts (families/dots_mocr/prompt.txt and glm_ocr/ocr.zig)
+        let mut digest = <sha2::Sha256 as sha2::Digest>::new();
+        sha2::Digest::update(&mut digest, DOTS_PROMPT_EXACT.as_bytes());
+        let hex: String = sha2::Digest::finalize(digest)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(hex, "c06a55ac6420f7b725306c52be3c5fe0822c0ae80b2a8565fc07607d9d0f5308");
+        let mut digest = <sha2::Sha256 as sha2::Digest>::new();
+        sha2::Digest::update(&mut digest, GLM_PROMPT.as_bytes());
+        let hex: String = sha2::Digest::finalize(digest)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(hex, "77e8207573e1b8ba857d25db3a5080ae8651d6ddc2ea79007af5ca7958b80017");
+
+        let png = crate::ocr::test_support::png(32, 16);
+        let url = crate::pdf::make_data_url("image/png", &png);
+        for prompt in [DOTS_PROMPT_EXACT, GLM_PROMPT] {
+            let recorder = Arc::new(Recorder {
+                reader: prompt.to_string(),
+                seen: Mutex::new(Vec::new()),
+            });
+            let tokenizer = byte_tokenizer(true);
+            let dir = fixture_dir("prompt_ids");
+            std::fs::write(
+                dir.join("chat_template.jinja"),
+                "{{ 'T' if enable_thinking else 't' }}{% for m in messages %}{% if m['role'] == 'user' %}{% if m['content'] is string %}{{ m['content'] }}{% else %}{% for p in m['content'] %}{% if p['type'] == 'text' %}{{ p['text'] }}{% elif p['type'] == 'image_url' or p['type'] == 'image' %}<|image|>{% endif %}{% endfor %}{% endif %}{% endif %}{% endfor %}",
+            )
+            .unwrap();
+            let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+            let text = Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+            let mut config = crate::Config::new("m".into());
+            config.enable_thinking = true;
+            config.use_drafts = false;
+            let state = Arc::new(crate::state::AppState::new(config).with_engine(recorder.engine(), text));
+            let ocr_body = serde_json::json!({
+                "model": "m",
+                "document": {"type": "image_url", "image_url": url},
+            });
+            let (status, body) = send(
+                Arc::clone(&state),
+                "/v1/ocr",
+                Some("application/json"),
+                serde_json::to_vec(&ocr_body).unwrap(),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            let (status, body) = send(
+                Arc::clone(&state),
+                "/v1/chat/completions",
+                Some("application/json"),
+                chat_body(&url, prompt, true),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            let (status, _) = send(
+                state,
+                "/v1/chat/completions",
+                Some("application/json"),
+                chat_body(&url, prompt, false),
+            )
+            .await;
+            assert_eq!(status, 200);
+            let seen = recorder.seen.lock().unwrap();
+            assert_eq!(seen.len(), 3);
+            let (ocr, chat, thinking_on) = (&seen[0], &seen[1], &seen[2]);
+            assert_eq!(chat.prompt, ocr.prompt);
+            assert_eq!(ocr.images.len(), 1);
+            assert_eq!(chat.images.len(), ocr.images.len());
+            assert_eq!(chat.images[0], ocr.images[0]);
+            assert!(ocr.greedy && chat.greedy);
+            // the comparison is sensitive: thinking on renders other ids
+            assert_ne!(thinking_on.prompt, ocr.prompt);
+        }
+    }
+
+    /// Upstream: `ocr/mistral_sdk_test.zig:85  test "ocr mistral sdk: the Python SDK's own request gets a reply its models parse, with no unknown block"`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ocr_mistral_sdk_the_python_sdks_own_request_gets_a_reply_its_models_parse() {
+        const SDK_BODY: &str =
+            include_str!("../../fixtures/ocr-fix/mistral-python-3.7.0-ocr-image.json");
+        let page_text = "page_header 0 0 100 4\nReport head\n;;\ntitle 4 4 96 8\n# Title\n;;\nsection_header 4 8 96 11\n## Section\n;;\ntext 4 11 96 15\nBody **text**.\n;;\nlist 4 15 96 19\n- one\n- two\n;;\ntable 4 19 96 27\n<table><tr><th>a</th><th>b</th></tr><tr><td colspan=\"2\">w</td></tr></table>\n;;\nformula 4 27 96 31\n$$\nE=mc^2\n$$\n;;\ncode 4 31 96 35\n```\nx = 1\n```\n;;\ncaption 4 35 50 38\nFigure 1\n;;\nfootnote 4 38 50 41\n1. A note\n;;\npicture 60 30 96 46\n\n;;\npage_footer 0 46 100 50\nPage 1";
+        let state = harness("mistral_sdk", page_text);
+        // the model list includes the SDK's canonical id so reply_model echoes it
+        let mut state = state;
+        {
+            let st = Arc::get_mut(&mut state).unwrap();
+            st.config.model_ids = vec!["m".into(), "mistral-ocr-latest".into()];
+        }
+        let (status, r) = send(
+            state,
+            "/v1/ocr",
+            Some("application/json"),
+            SDK_BODY.as_bytes().to_vec(),
+        )
+        .await;
+        if status == 400 {
+            // only a host without libjpeg-turbo, which include_image_base64
+            // needs, skips (upstream's SkipZigTest)
+            assert!(r.to_string().contains("libjpeg-turbo"), "{r}");
+            return;
+        }
+        assert_eq!(status, 200, "{r}");
+        fn keys(o: &Value, allowed: &[&str], required: &[&str]) {
+            let obj = o.as_object().expect("object");
+            for k in obj.keys() {
+                assert!(allowed.contains(&k.as_str()), "unknown SDK key {k}");
+            }
+            for k in required {
+                assert!(obj.contains_key(*k), "missing SDK key {k}");
+            }
+        }
+        fn one_of(s: &str, set: &[&str]) -> bool {
+            set.contains(&s)
+        }
+        keys(
+            &r,
+            &["pages", "model", "usage_info", "document_annotation"],
+            &["pages", "model", "usage_info"],
+        );
+        assert_eq!(r["model"], "mistral-ocr-latest");
+        assert!(r["document_annotation"].is_null());
+        keys(&r["usage_info"], &["pages_processed", "doc_size_bytes"], &["pages_processed"]);
+        assert!(r["usage_info"]["pages_processed"].is_i64());
+        assert!(r["usage_info"]["doc_size_bytes"].is_null() || r["usage_info"]["doc_size_bytes"].is_i64());
+        let pages = r["pages"].as_array().unwrap();
+        assert_eq!(pages.len(), 1);
+        let page = &pages[0];
+        keys(
+            page,
+            &[
+                "index", "markdown", "images", "dimensions", "tables", "hyperlinks",
+                "header", "footer", "confidence_scores", "blocks",
+            ],
+            &["index", "markdown", "images", "dimensions"],
+        );
+        assert!(page["index"].is_i64());
+        assert!(page["markdown"].is_string());
+        assert!(page["images"].is_array() && page["tables"].is_array());
+        assert!(page.get("hyperlinks").is_none());
+        let dims = &page["dimensions"];
+        keys(dims, &["dpi", "height", "width"], &["dpi", "height", "width"]);
+        for k in ["dpi", "height", "width"] {
+            assert!(dims[k].is_i64(), "{k}");
+        }
+        assert_eq!(dims["width"], 48);
+        let blocks = page["blocks"].as_array().unwrap();
+        assert_eq!(blocks.len(), 12);
+        let block_types = [
+            "aside_text", "caption", "code", "equation", "footer", "header", "image",
+            "list", "references", "signature", "table", "text", "title",
+        ];
+        let box_keys = ["top_left_x", "top_left_y", "bottom_right_x", "bottom_right_y"];
+        let mut seen: Vec<&str> = Vec::new();
+        for b in blocks {
+            let kind = b["type"].as_str().expect("block type");
+            assert!(one_of(kind, &block_types), "unknown block type {kind}");
+            let extra = if kind == "image" {
+                vec!["image_id"]
+            } else if kind == "table" {
+                vec!["table_id"]
+            } else {
+                Vec::new()
+            };
+            keys(
+                b,
+                &[
+                    "top_left_x", "top_left_y", "bottom_right_x", "bottom_right_y",
+                    "content", "confidence_scores", "type", "image_id", "table_id",
+                ],
+                &[
+                    "top_left_x", "top_left_y", "bottom_right_x", "bottom_right_y",
+                    "content", "type",
+                ],
+            );
+            for k in ["image_id", "table_id"] {
+                if b.get(k).is_some() {
+                    assert!(extra.contains(&k), "{kind} carries {k}");
+                }
+            }
+            for k in box_keys {
+                assert!(b[k].is_i64(), "{k}");
+            }
+            if !seen.contains(&kind) {
+                seen.push(kind);
+            }
+        }
+        assert_eq!(seen.len(), 10);
+    }
+
 }

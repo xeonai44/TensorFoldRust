@@ -39,13 +39,19 @@ pub fn parse(bytes: &[u8]) -> Result<Array<'_>, NpyError> {
     }
     let major = bytes[6];
     let (header_len, at) = if major == 1 {
+        if bytes.len() < 10 {
+            return Err(NpyError::BadHeader);
+        }
         (
             u16::from_le_bytes([bytes[8], bytes[9]]) as usize,
             10usize,
         )
     } else {
+        let Some(len) = bytes.get(8..12) else {
+            return Err(NpyError::BadHeader);
+        };
         (
-            u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize,
+            u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize,
             12usize,
         )
     };
@@ -126,6 +132,21 @@ mod tests {
         assert_eq!(a.descr, "<u2");
         assert_eq!(a.count(), 6);
         assert_eq!(a.data.len(), 12);
+    }
+
+    /// Upstream: `zig/src/cli/cuda_checks.zig:test "security: CUDA oracle
+    /// files reject incomplete NumPy headers"`. `npy::parse` is the shared
+    /// reader the CUDA oracle files ride.
+    #[test]
+    fn incomplete_numpy_headers_are_rejected_as_bad_header() {
+        for data in [
+            b"\x93NUMPY\x02\x00\x00\x00".as_slice(),
+            b"\x93NUMPY\x01\x00\xff\xff".as_slice(),
+        ] {
+            assert_eq!(parse(data), Err(NpyError::BadHeader));
+        }
+        // A v2 header cut before its 12-byte prefix is BadHeader, not a panic.
+        assert_eq!(parse(b"\x93NUMPY\x02\x00"), Err(NpyError::NotNpy));
     }
 
     #[test]

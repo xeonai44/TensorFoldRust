@@ -202,6 +202,11 @@ pub struct AppState {
     pub engineless_problem: String,
     /// The engine the chat route drives (the LaneHost behind the contract).
     pub engine: Option<Arc<dyn Engine>>,
+    /// The idle-unload manager when --idle-unload started one; request_gate
+    /// holds its active count and cache_flush checks its parked state.
+    pub idle_unload: Option<Arc<crate::idle_unload::Manager>>,
+    /// How the idle-unload startup ended (test/request-gate observability).
+    pub idle_startup: crate::idle_unload::Startup,
     /// The model's text (tokenizer, template, eos); None while engine-less.
     pub text: Option<Arc<Text>>,
     /// The request counters and histograms the /metrics scrape reads.
@@ -242,6 +247,9 @@ pub struct AppState {
     /// The engine's request ids, one a request (the cancel queue keys
     /// them; upstream's ``input.id`` carries the reply's own).
     next_request_id: std::sync::atomic::AtomicU64,
+    /// Responses socket cache bytes across every open socket
+    /// (server.zig:90 srv.ws_cache_bytes).
+    pub ws_cache_bytes: Arc<std::sync::atomic::AtomicUsize>,
     /// The Sliding Weights fact graph (server.zig:86's srv.slide), from
     /// the config's slide-graph file or memory.
     pub slide: crate::slide_graph::Graph,
@@ -312,6 +320,8 @@ impl AppState {
             auth: Auth::open(),
             engineless_problem,
             engine: None,
+            idle_unload: None,
+            idle_startup: crate::idle_unload::Startup::Disabled,
             text: None,
             metrics: crate::metrics::Metrics::new(),
             load: crate::load_ledger::Ledger::new(),
@@ -327,6 +337,7 @@ impl AppState {
             draining: std::sync::atomic::AtomicBool::new(false),
             next_request_id: std::sync::atomic::AtomicU64::new(0),
             slide: slide_graph,
+            ws_cache_bytes: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             memory: None,
             keepalive: std::sync::Mutex::new(None),
             #[cfg(target_os = "macos")]

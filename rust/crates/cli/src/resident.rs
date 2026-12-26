@@ -77,6 +77,7 @@ pub fn resident_bytes(
 ///
 /// # Errors
 /// The file's I/O or header encoding.
+#[allow(dead_code)] // test fixture shared by info and resident tests
 pub fn shard(dir: &Path, name: &str, tensors: &[(&str, usize)]) -> std::io::Result<()> {
     let mut header = String::from("{");
     let mut at: usize = 0;

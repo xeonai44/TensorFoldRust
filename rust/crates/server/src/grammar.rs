@@ -10,6 +10,87 @@ use tensorfold_engine::StructureKind;
 /// `grammar.max_text` (524288).
 pub const MAX_TEXT: usize = 524288;
 
+/// The deepest parenthesis nesting a grammar or regex may carry before the
+/// compiler's fixed-size stack is at risk.
+/// Upstream: `grammar.zig:11  pub const max_nesting`.
+pub const MAX_NESTING: usize = 128;
+
+/// Reject recursive-descent inputs before they reach xgrammar's fixed-size
+/// compile-thread stack. Upstream: `grammar.zig:13  pub fn checkNesting`.
+///
+/// # Errors
+/// The refusal naming the field and the nesting limit.
+pub fn check_nesting(kind: StructureKind, text: &str, field: &str) -> Result<(), String> {
+    if kind != StructureKind::Grammar && kind != StructureKind::Regex {
+        return Ok(());
+    }
+    let mut depth: usize = 0;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut character_class = false;
+    for ch in text.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        if kind == StructureKind::Grammar && (ch == '"' || ch == '\'') {
+            quote = Some(ch);
+            continue;
+        }
+        if kind == StructureKind::Regex {
+            if ch == '[' && !character_class {
+                character_class = true;
+                continue;
+            }
+            if ch == ']' && character_class {
+                character_class = false;
+                continue;
+            }
+            if character_class {
+                continue;
+            }
+        }
+        if ch == '(' {
+            depth += 1;
+            if depth > MAX_NESTING {
+                return Err(format!(
+                    "{field}: nesting exceeds the {MAX_NESTING}-level limit"
+                ));
+            }
+        } else if ch == ')' {
+            depth = depth.saturating_sub(1);
+        }
+    }
+    Ok(())
+}
+
+/// The text vocabulary within the grammar ABI range: text_config,
+/// llm_config, then root. Upstream: `grammar.zig:29  pub fn vocabSize`.
+#[must_use]
+pub fn vocab_size(cfg: &Value) -> Option<u32> {
+    for part in [cfg.get("text_config"), cfg.get("llm_config"), Some(cfg)] {
+        let Some(p) = part else { continue };
+        let Some(v) = p.get("vocab_size") else {
+            continue;
+        };
+        let Some(n) = v.as_i64() else { continue };
+        if n > 0 && n <= i64::from(i32::MAX) {
+            return Some(n as u32);
+        }
+    }
+    None
+}
+
 /// Upstream: `fields` (grammar.zig:9).
 pub const FIELDS: [&str; 6] = [
     "response_format",
@@ -369,4 +450,71 @@ mod tests {
         }))
         .is_ok());
     }
+
+    /// Upstream: `grammar.zig:123  test "grammar vocabulary reads Nemotron Omni's text model"`.
+    #[test]
+    fn grammar_vocabulary_reads_nemotron_omnis_text_model() {
+        let cfg: Value = serde_json::from_str(
+            r#"{"model_type":"nemotron_h_omni","llm_config":{"model_type":"nemotron_h","vocab_size":131072}}"#,
+        )
+        .unwrap();
+        assert_eq!(vocab_size(&cfg), Some(131072));
+    }
+
+    /// Upstream: `grammar.zig:134  test "grammar vocabulary preserves nested text and root precedence"`.
+    #[test]
+    fn grammar_vocabulary_preserves_nested_text_and_root_precedence() {
+        let cases = [
+            (r#"{"vocab_size":32000}"#, Some(32000)),
+            (r#"{"text_config":{"vocab_size":32001},"vocab_size":32000}"#, Some(32001)),
+            (r#"{"text_config":{},"vocab_size":32000}"#, Some(32000)),
+            (r#"{"text_config":null,"vocab_size":32000}"#, Some(32000)),
+            (r#"{"llm_config":{"vocab_size":131072},"vocab_size":32000}"#, Some(131072)),
+            (r#"{"llm_config":null,"vocab_size":32000}"#, Some(32000)),
+            (r#"{"text_config":{"vocab_size":-1},"llm_config":{"vocab_size":131072}}"#, Some(131072)),
+            (r#"{"vocab_size":2147483647}"#, Some(2147483647)),
+            (r#"{"vocab_size":2147483648}"#, None),
+            (r#"{"vocab_size":4294967295}"#, None),
+            (r#"{"text_config":{"vocab_size":2147483648},"llm_config":{"vocab_size":131072}}"#, Some(131072)),
+            (
+                r#"{"text_config":{"vocab_size":32001},"llm_config":{"vocab_size":131072},"vocab_size":32000}"#,
+                Some(32001),
+            ),
+            (r#"{}"#, None),
+            (r#"{"vocab_size":-1}"#, None),
+            (r#"{"vocab_size":0}"#, None),
+            (r#"{"vocab_size":4294967296}"#, None),
+            (r#"{"vocab_size":"131072"}"#, None),
+            (r#"{"vocab_size":true}"#, None),
+        ];
+        for (src, want) in cases {
+            let cfg: Value = serde_json::from_str(src).unwrap();
+            assert_eq!(vocab_size(&cfg), want, "{src}");
+        }
+    }
+
+    /// Upstream: `grammar.zig:171  test "grammar and regex nesting is refused before compiler recursion"`.
+    #[test]
+    fn grammar_and_regex_nesting_is_refused_before_compiler_recursion() {
+        let deep = "(".repeat(MAX_NESTING + 1);
+        let err = check_nesting(StructureKind::Grammar, &deep, "grammar").unwrap_err();
+        assert!(err.contains("grammar: nesting exceeds"));
+        assert_eq!(
+            check_nesting(StructureKind::JsonSchema, &deep, "schema"),
+            Ok(())
+        );
+        let bounded = "(".repeat(MAX_NESTING);
+        assert_eq!(check_nesting(StructureKind::Regex, &bounded, "regex"), Ok(()));
+        let literals = "root ::= \"((((((((\"";
+        assert_eq!(
+            check_nesting(StructureKind::Grammar, literals, "grammar"),
+            Ok(())
+        );
+        let regex_class = "[()\\\\(]{2}";
+        assert_eq!(
+            check_nesting(StructureKind::Regex, regex_class, "regex"),
+            Ok(())
+        );
+    }
+
 }

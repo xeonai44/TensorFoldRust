@@ -108,6 +108,8 @@ struct MetricsInner {
     prefill: Option<Histogram>,
     tpot: Option<Histogram>,
     requests: Vec<(String, u16, u64)>,
+    kept_unoffered: u64,
+    kept_malformed: u64,
     cache: crate::cache_why::Counts,
 }
 
@@ -196,6 +198,14 @@ impl Metrics {
         self.state.lock().unwrap().disconnects += 1;
     }
 
+    /// Tool-call envelopes a finished reply kept as text, by an unoffered
+    /// name and by malformed markup. Upstream: `metrics.zig:122 keptToolCalls`.
+    pub fn kept_tool_calls(&self, unoffered: usize, malformed: usize) {
+        let mut m = self.state.lock().unwrap();
+        m.kept_unoffered += unoffered as u64;
+        m.kept_malformed += malformed as u64;
+    }
+
     /// The counters the /stats route and parked fallback read: (cached, median latency ms rounded to the bucket edge, median ttft ms rounded to the bucket edge).
     pub fn stats_timing(&self) -> (u64, Option<f64>, Option<f64>) {
         let m = self.state.lock().unwrap();
@@ -228,6 +238,8 @@ impl Metrics {
         gauge(&mut out, "generation_tokens_total", "counter", "Generated tokens of finished requests.", m.generation);
         gauge(&mut out, "mtp_drafted_total", "counter", "Draft tokens verified on finished requests.", m.drafted);
         gauge(&mut out, "mtp_accepted_total", "counter", "Draft tokens kept on finished requests.", m.accepted);
+        gauge(&mut out, "kept_tool_calls_unoffered_total", "counter", "Tool-call envelopes kept as text because they named a tool the request did not offer.", m.kept_unoffered);
+        gauge(&mut out, "kept_tool_calls_malformed_total", "counter", "Tool-call envelopes kept as text because their markup did not parse.", m.kept_malformed);
         if let Some(h) = &m.latency {
             histogram(&mut out, "request_latency_seconds", "Seconds from arrival to the reply leaving.", h);
         }
@@ -301,6 +313,8 @@ impl Metrics {
         pools(&mut out, "kv_cache_usage_ratio", "pool", streams, window);
         gauge(&mut out, "mtp_drafted_total", "counter", "Draft tokens verified on finished requests.", m.drafted);
         gauge(&mut out, "mtp_accepted_total", "counter", "Draft tokens kept on finished requests.", m.accepted);
+        gauge(&mut out, "kept_tool_calls_unoffered_total", "counter", "Tool-call envelopes kept as text because they named a tool the request did not offer.", m.kept_unoffered);
+        gauge(&mut out, "kept_tool_calls_malformed_total", "counter", "Tool-call envelopes kept as text because their markup did not parse.", m.kept_malformed);
         if let Some(h) = &m.latency {
             histogram(&mut out, "request_latency_seconds", "Seconds from arrival to the reply leaving.", h);
         }

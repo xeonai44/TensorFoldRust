@@ -8,6 +8,8 @@ pub mod cuda_pair_layout;
 pub mod cuda_decode_settings;
 pub mod cuda_env;
 pub mod cuda_pages;
+pub mod cuda_snapshot_layout;
+pub mod cuda_latent;
 pub mod cuda_share;
 pub mod cuda_start;
 pub mod prompt_images;

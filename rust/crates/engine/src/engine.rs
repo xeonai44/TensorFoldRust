@@ -869,6 +869,14 @@ pub trait Engine: Send + Sync {
         Err(EncodeVoiceError::Failed)
     }
 
+    /// The concrete backend behind this contract object, for optional host
+    /// ports the dependency-free contract crate cannot name (the Myelin
+    /// control surface on a `LaneHost`). Default: an opaque unit, so
+    /// existing engines and test stubs need no change.
+    fn as_any(&self) -> &dyn std::any::Any {
+        &()
+    }
+
     /// The engine's refusal of a whole request: the returned message, up to
     /// `REFUSAL_BYTES`; None: accepted.
     ///

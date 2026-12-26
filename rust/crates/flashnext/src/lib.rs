@@ -20,6 +20,7 @@ pub mod config;
 pub mod constraint_state;
 pub mod constraint_run;
 pub mod cuda_config;
+pub mod cuda_kv_arena;
 pub mod cuda_modelopt_experts;
 pub mod cuda_modelopt_threads;
 pub mod cuda_projection_load;
@@ -106,6 +107,8 @@ pub mod scale_index;
 pub mod scale_pairs;
 pub mod shape;
 pub mod shape_edit;
+pub mod shape_sources;
+pub mod shape_roles;
 #[cfg(target_os = "macos")]
 pub mod snapshot;
 pub mod sources;

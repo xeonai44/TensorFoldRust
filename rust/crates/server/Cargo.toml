@@ -10,9 +10,14 @@ rust-version.workspace = true
 tensorfold-engine = { path = "../engine" }
 tensorfold-uocr = { path = "../uocr" }
 axum.workspace = true
+# The Responses WebSocket upgrade: hyper and hyper-util are already in the
+# workspace lock through axum; the server takes them directly for the
+# upgraded stream and the TokioIo bridge.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 # axum's own transitive frame type (trailers); already in the workspace lock.
 http-body = "1"
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util", "sync", "time"] }
 serde.workspace = true
 serde_json.workspace = true
 tensorfold-core = { path = "../core" }

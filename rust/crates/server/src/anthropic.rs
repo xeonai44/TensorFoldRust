@@ -554,7 +554,7 @@ pub async fn messages(
         Ok(tools) => tools,
         Err(m) => return send_error(&m, 400),
     };
-    let _ = crate::chat::attach_calls(&mut reply, &tools, &policy);
+    let _ = crate::chat::attach_calls_with_metrics(&mut reply, &tools, &policy, Some(&state.metrics));
     if let Some(refused) = &reply.failed {
         return send_error(&refused.message, refused.status());
     }

@@ -22,13 +22,43 @@ pub struct Family {
     pub formats: &'static [&'static str],
 }
 
-/// The port's registry: the families this build serves (the Zig build's own
-/// `engines.families` — upstream's native_engines registry).
-const FAMILIES: [Family; 1] = [Family {
-    model_type: "qwen3_5",
-    title: "Qwen3.5-2B",
-    formats: &["mlx-affine-4bit-group64"],
-}];
+/// The port's registry: the families this host build can describe. The
+/// upstream Zig build links every native family and derives titles from
+/// `hub.zig`'s display table; the Rust host slice lists the families its CLI
+/// and docs know (port-added: titles the Zig build resolves from its linked
+/// registry).
+const FAMILIES: &[Family] = &[
+    Family {
+        model_type: "qwen3_5",
+        title: "Qwen3.5-2B",
+        formats: &["mlx-affine-4bit-group64"],
+    },
+    Family {
+        model_type: "nemotron_h",
+        title: "Nemotron 3.5 Lightning",
+        formats: &["mlx-affine-4bit-group64"],
+    },
+    Family {
+        model_type: "nemotron_h_omni",
+        title: "Nemotron 3.5 Super VL",
+        formats: &["modelopt-nvfp4", "modelopt-mixed", "mlx-affine-4bit-group64"],
+    },
+    Family {
+        model_type: "qwen4_exp",
+        title: "Qwen3.8 Flash Next",
+        formats: &["mlx-affine-4bit-group64", "tfq3"],
+    },
+    Family {
+        model_type: "qwen4",
+        title: "Qwen4",
+        formats: &["tfq5"],
+    },
+    Family {
+        model_type: "qwen4_text",
+        title: "Qwen4",
+        formats: &["tfq5"],
+    },
+];
 
 /// The family that serves `model_type` from the engine registry, or None when
 /// this build cannot serve it. Upstream: `family` (hub.zig:19).
@@ -91,24 +121,58 @@ pub fn hex_sha(text: &str) -> bool {
             .all(|ch| ch.is_ascii_hexdigit())
 }
 
+/// The shared branch, tag and SHA component validation used by info and serve.
+/// Upstream: `hub.zig:68  pub const revisionOk`.
+#[must_use]
+pub fn revision_ok(text: &str) -> bool {
+    tensorfold_core::checkpoint_names::revision_ok(text)
+}
+
 /// The cached snapshot serving `repo`: refs/main's revision, else the newest
 /// snapshot with a config.json. Upstream: `cachedSnapshot` (hub.zig:63).
 pub fn cached_snapshot(hub: &Path, repo: &str) -> Option<PathBuf> {
+    cached_snapshot_rev(hub, repo, None)
+}
+
+/// The cached snapshot at one explicit revision, or the ordinary main/newest
+/// lookup when revision is None. Upstream: `cachedSnapshotRev`
+/// (hub.zig:73).
+pub fn cached_snapshot_rev(hub: &Path, repo: &str, revision: Option<&str>) -> Option<PathBuf> {
     let dir_name = repo_dir_name(repo)?;
-    let root = hub.join(dir_name);
-    let ref_path = root.join("refs/main");
+    let base = hub.join(dir_name);
+    let snapshots = base.join("snapshots");
+    if let Some(requested) = revision {
+        if !revision_ok(requested) {
+            return None;
+        }
+        if hex_sha(requested) {
+            let snapshot = snapshots.join(requested);
+            return snapshot.is_dir().then_some(snapshot);
+        }
+        if let Ok(text) = std::fs::read_to_string(base.join("refs").join(requested)) {
+            let rev = text.trim();
+            if hex_sha(rev) {
+                let snapshot = snapshots.join(rev);
+                if snapshot.is_dir() {
+                    return Some(snapshot);
+                }
+            }
+        }
+        let snapshot = snapshots.join(requested);
+        return snapshot.is_dir().then_some(snapshot);
+    }
+    let ref_path = base.join("refs/main");
     if let Ok(text) = std::fs::read_to_string(&ref_path) {
         let rev = text.trim();
         // Only a 40-hex git sha is ever joined into a cache path.
         if hex_sha(rev) {
-            let snapshot = root.join("snapshots").join(rev);
+            let snapshot = snapshots.join(rev);
             if snapshot.is_dir() {
                 return Some(snapshot);
             }
         }
     }
     // Else the newest snapshot with a config.json or a Diffusers model_index.json.
-    let snapshots = root.join("snapshots");
     let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
     for entry in std::fs::read_dir(&snapshots).ok()?.flatten() {
         let snapshot = entry.path();
@@ -171,63 +235,132 @@ pub fn model_type(dir: &Path) -> String {
 fn model_type_of(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("config.json")).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
-    value
-        .get("model_type")
-        .and_then(Value::as_str)
-        .map(str::to_string)
+    value.get("model_type").and_then(Value::as_str).map(|t| {
+        tensorfold_core::checkpoint_config::canonical_model_type(t).to_string()
+    })
 }
 
 /// config.json's quantization: bits and group size, when the checkpoint is
-/// MLX-affine quantized. Upstream: `quantization` (hub.zig:126).
+/// MLX-affine quantized. Upstream: `quantization` (hub.zig:126). Negative,
+/// zero or non-integer metadata is refused without a cast trap (upstream
+/// `security: negative quantization metadata is refused without a cast trap`).
 pub fn quantization(dir: &Path) -> Option<(u64, u64)> {
     let text = std::fs::read_to_string(dir.join("config.json")).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     let q = value.get("quantization")?;
-    let bits = q.get("bits").and_then(Value::as_u64)?;
-    let group = q
-        .get("group_size")
-        .and_then(Value::as_u64)
-        .unwrap_or(32);
+    if !q.is_object() {
+        return None;
+    }
+    let bits = q.get("bits").and_then(Value::as_u64).filter(|b| *b > 0)?;
+    let group = match q.get("group_size") {
+        None => 32,
+        Some(v) => v.as_u64().filter(|g| *g > 0)?,
+    };
     Some((bits, group))
 }
 
-/// Bytes of the files under `dir`, symlinks followed.
-/// Upstream: `sizeOf` (hub.zig:139) — statFile follows the cache's symlinks
-/// into blobs.
+/// Bolt identity and sorted modelopt algorithms from one config.json read.
+/// Upstream: `ConfigDetails` / `configDetails` (hub.zig:167).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConfigDetails {
+    pub is_bolt: bool,
+    pub modelopt_formats: Option<Vec<String>>,
+}
+
+/// Upstream: `configDetails` (hub.zig:167).
+#[must_use]
+pub fn config_details(dir: &Path) -> ConfigDetails {
+    let Some(bytes) = tensorfold_core::checkpoint_config::optional(dir) else {
+        return ConfigDetails::default();
+    };
+    let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) else {
+        return ConfigDetails::default();
+    };
+    let Some(root) = parsed.as_object() else {
+        return ConfigDetails::default();
+    };
+    let is_bolt = root.get("model_type").and_then(Value::as_str) == Some("nemotron_h_omni")
+        && root
+            .get("llm_config")
+            .and_then(Value::as_object)
+            .and_then(|llm| llm.get("model_type"))
+            .and_then(Value::as_str)
+            == Some("nemotron_h_puzzle");
+    let mut result = ConfigDetails {
+        is_bolt,
+        modelopt_formats: None,
+    };
+    let Some(qc) = root.get("quantization_config").and_then(Value::as_object) else {
+        return result;
+    };
+    let mut formats: Vec<String> = Vec::new();
+    if let Some(layers) = qc.get("quantized_layers") {
+        let Some(layers) = layers.as_object() else {
+            return result;
+        };
+        for value in layers.values() {
+            let Some(layer) = value.as_object() else {
+                return result;
+            };
+            let Some(algorithm) = layer.get("quant_algo").and_then(Value::as_str) else {
+                return result;
+            };
+            if algorithm.is_empty() {
+                return result;
+            }
+            if !formats.iter().any(|f| f == algorithm) {
+                formats.push(algorithm.to_string());
+            }
+        }
+    } else {
+        let Some(algorithm) = qc.get("quant_algo").and_then(Value::as_str) else {
+            return result;
+        };
+        if algorithm.is_empty() || algorithm == "MIXED_PRECISION" {
+            return result;
+        }
+        formats.push(algorithm.to_string());
+    }
+    if formats.is_empty() {
+        return result;
+    }
+    formats.sort();
+    result.modelopt_formats = Some(formats);
+    result
+}
+
+/// Bytes of the files under `dir`, symlinks followed, hidden entries left
+/// out (a download's `.cache`, `--slide`'s snapshot). Upstream: `sizeOf`
+/// (hub.zig:139).
 pub fn size_of(dir: &Path) -> u64 {
-    let mut total: u64 = 0;
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
     fn walk(dir: &Path, total: &mut u64) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
             let path = entry.path();
             match entry.file_type() {
-                Ok(t) if t.is_file() => {
-                    if let Ok(meta) = std::fs::metadata(&path) {
-                        *total += meta.len();
-                    }
-                }
-                Ok(t) if t.is_symlink() => {
-                    if let Ok(meta) = std::fs::metadata(&path) {
-                        *total += meta.len();
-                    }
-                }
                 Ok(t) if t.is_dir() => walk(&path, total),
+                Ok(t) if t.is_file() || t.is_symlink() => {
+                    if let Ok(meta) = std::fs::metadata(&path) {
+                        if meta.is_dir() {
+                            walk(&path, total);
+                        } else {
+                            *total += meta.len();
+                        }
+                    }
+                }
                 _ => {}
             }
         }
     }
-    for entry in entries.flatten() {
-        let path = entry.path();
-        match entry.file_type() {
-            Ok(t) if t.is_dir() => walk(&path, &mut total),
-            _ => {
-                if let Ok(meta) = std::fs::metadata(&path) {
-                    total += meta.len();
-                }
-            }
-        }
-    }
+    let mut total: u64 = 0;
+    walk(dir, &mut total);
     total
 }
 
@@ -265,7 +398,8 @@ pub fn resolve(model: &str) -> Result<PathBuf, String> {
 }
 
 /// models--org--name back to org/name. Upstream: models.zig's
-/// `repoFromDirName`.
+/// `repoFromDirName`. Also used by the binary's private hub copy.
+#[allow(dead_code)]
 pub fn repo_from_dir_name(name: &str) -> Option<String> {
     let rest = name.strip_prefix("models--")?;
     let sep = rest.find("--")?;
@@ -345,5 +479,189 @@ mod tests {
         );
         assert!(repo_from_dir_name("models--no-sep").is_none());
         let _ = std::fs::remove_dir_all(&hub);
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-hub-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Upstream: `hub.zig:test "security: negative quantization metadata is
+    /// refused without a cast trap"`.
+    #[test]
+    fn security_negative_quantization_metadata_is_refused_without_a_cast_trap() {
+        let dir = scratch("quant");
+        for data in [
+            r#"{"quantization":{"bits":-1,"group_size":32}}"#,
+            r#"{"quantization":{"bits":4,"group_size":-1}}"#,
+            r#"{"quantization":{"bits":0,"group_size":32}}"#,
+            r#"{"quantization":{"bits":4,"group_size":0}}"#,
+        ] {
+            std::fs::write(dir.join("config.json"), data).unwrap();
+            assert_eq!(quantization(&dir), None, "{data}");
+        }
+        std::fs::write(dir.join("config.json"), r#"{"quantization":{"bits":4}}"#).unwrap();
+        assert_eq!(quantization(&dir), Some((4, 32)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream: `hub.zig:test "qwen4_moe: the official model_type reads as
+    /// qwen4_exp and resolves to Flash Next"`.
+    #[test]
+    fn qwen4_moe_the_official_model_type_reads_as_qwen4_exp_and_resolves_to_flash_next() {
+        let dir = scratch("qwen4-moe");
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"model_type": "qwen4_moe"}"#,
+        )
+        .unwrap();
+        assert_eq!(model_type(&dir), "qwen4_exp");
+        assert_eq!(family(&model_type(&dir)).unwrap().title, "Qwen3.8 Flash Next");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream: `hub.zig:test "a checkpoint's size counts shards in a folder
+    /// inside it"`. Port-added: hidden entries (`.cache`, `--slide`'s
+    /// snapshot) are left out.
+    #[test]
+    fn a_checkpoints_size_counts_shards_in_a_folder_inside_it_and_skips_hidden_entries() {
+        let dir = scratch("size");
+        std::fs::create_dir_all(dir.join("tensors")).unwrap();
+        std::fs::write(dir.join("config.json"), "{}").unwrap();
+        std::fs::write(dir.join("tensors/model-00001-of-00001.safetensors"), "xxxxxxx").unwrap();
+        assert_eq!(size_of(&dir), 9);
+        std::fs::create_dir_all(dir.join(".tensorfold-original/tensors")).unwrap();
+        std::fs::write(
+            dir.join(".tensorfold-original/tensors/model-00001-of-00001.safetensors"),
+            "yyyyyyy",
+        )
+        .unwrap();
+        assert_eq!(size_of(&dir), 9);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream: `hub.zig:test "info names Bolt and its sorted modelopt
+    /// formats"` (the configDetails read behind it).
+    #[test]
+    fn config_details_name_bolt_and_sorted_modelopt_formats() {
+        let dir = scratch("details");
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{
+              "model_type": "nemotron_h_omni",
+              "llm_config": {"model_type": "nemotron_h_puzzle"},
+              "quantization_config": {
+                "quant_algo": "MIXED_PRECISION",
+                "quantized_layers": {
+                  "language_model.layers.0": {"quant_algo": "Q8_0"},
+                  "language_model.layers.1": {"quant_algo": "IQ2_XXS"},
+                  "language_model.layers.2": {"quant_algo": "W4A16_NVFP4"},
+                  "language_model.lm_head": {"quant_algo": "Q8_0"}
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+        let d = config_details(&dir);
+        assert!(d.is_bolt);
+        assert_eq!(
+            d.modelopt_formats,
+            Some(vec![
+                "IQ2_XXS".to_string(),
+                "Q8_0".to_string(),
+                "W4A16_NVFP4".to_string()
+            ])
+        );
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"model_type":"nemotron_h_omni","quantization_config":{"quant_algo":"NVFP4"}}"#,
+        )
+        .unwrap();
+        let d = config_details(&dir);
+        assert!(!d.is_bolt);
+        assert_eq!(d.modelopt_formats, Some(vec!["NVFP4".to_string()]));
+        for bad in [
+            r#"{"model_type":"nemotron_h_omni","quantization_config":{"quantized_layers":[]}}"#,
+            r#"{"model_type":"nemotron_h_omni","quantization_config":{"quantized_layers":{"layer":{}}}}"#,
+            r#"{"model_type":"nemotron_h_omni","quantization_config":{"quant_algo":4}}"#,
+            r#"{"model_type":"nemotron_h_omni","quantization_config":{"quant_algo":""}}"#,
+            r#"{"model_type":"nemotron_h_omni","quantization_config":{"quantized_layers":{"layer":{"quant_algo":""}}}}"#,
+        ] {
+            std::fs::write(dir.join("config.json"), bad).unwrap();
+            assert_eq!(config_details(&dir).modelopt_formats, None, "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Upstream: `hub.zig:test "hub revisions: cache lookup rejects invalid
+    /// revisions and accepts named refs"`.
+    #[test]
+    fn hub_revisions_cache_lookup_rejects_invalid_revisions_and_accepts_named_refs() {
+        let root = scratch("revs");
+        let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        std::fs::create_dir_all(root.join(format!("models--Org--Repo/snapshots/{sha}"))).unwrap();
+        std::fs::create_dir_all(root.join("models--Org--Repo/refs")).unwrap();
+        std::fs::write(
+            root.join("models--Org--Repo/refs/release-1.2_3"),
+            format!("{sha}\n"),
+        )
+        .unwrap();
+        for revision in ["", ".", "..", "../x", "a/b", "a\\b", ".hidden", "a..b", "a@b"] {
+            assert_eq!(
+                cached_snapshot_rev(&root, "Org/Repo", Some(revision)),
+                None,
+                "{revision:?}"
+            );
+        }
+        let named = cached_snapshot_rev(&root, "Org/Repo", Some("release-1.2_3")).unwrap();
+        assert_eq!(named, root.join(format!("models--Org--Repo/snapshots/{sha}")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Upstream: `hub.zig:tests "hub revisions: a full SHA ignores a
+    /// conflicting cached ref"` and "a missing full SHA never falls back".
+    #[test]
+    fn hub_revisions_a_full_sha_ignores_a_conflicting_ref_and_never_falls_back() {
+        for present in [true, false] {
+            let root = scratch("sha");
+            let sha_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            let sha_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+            if present {
+                std::fs::create_dir_all(root.join(format!("models--Org--Repo/snapshots/{sha_a}")))
+                    .unwrap();
+            }
+            std::fs::create_dir_all(root.join(format!("models--Org--Repo/snapshots/{sha_b}")))
+                .unwrap();
+            std::fs::write(
+                root.join(format!("models--Org--Repo/snapshots/{sha_b}/config.json")),
+                "{}",
+            )
+            .unwrap();
+            std::fs::create_dir_all(root.join("models--Org--Repo/refs")).unwrap();
+            std::fs::write(
+                root.join(format!("models--Org--Repo/refs/{sha_a}")),
+                format!("{sha_b}\n"),
+            )
+            .unwrap();
+            let pinned = cached_snapshot_rev(&root, "Org/Repo", Some(sha_a));
+            if present {
+                assert_eq!(
+                    pinned,
+                    Some(root.join(format!("models--Org--Repo/snapshots/{sha_a}")))
+                );
+            } else {
+                assert_eq!(pinned, None);
+            }
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 }

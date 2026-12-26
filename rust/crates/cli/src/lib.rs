@@ -1,5 +1,15 @@
 
 pub mod plan_options;
+pub mod plan;
+pub mod info;
+pub mod cuda_checks;
+pub mod cuda_kl;
+pub mod cuda_main;
+pub mod cuda_segments;
+pub mod cuda_lanes;
+pub mod cuda_dory;
+pub mod cuda_ricursive;
+pub mod cuda_precision;
 pub mod cuda_startup;
 pub mod cuda_refusal;
 pub mod metal_refusal;
