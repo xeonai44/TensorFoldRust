@@ -246,6 +246,7 @@ pub mod request_admission;
 pub mod request_gate;
 pub mod request_guard;
 pub mod idle_unload;
+pub mod idle_unload_closer;
 pub mod idle_state;
 pub mod idle_unload_policy;
 pub mod serve_setup;

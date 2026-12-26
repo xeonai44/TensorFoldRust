@@ -191,6 +191,35 @@ fn mono_now() -> i128 {
     crate::clock::now_ns()
 }
 
+/// The store's limits from the CLI config fields: zero or an overflowing
+/// budget is refused (upstream `limitsFor`, `video_jobs.zig:26`).
+///
+/// # Errors
+/// `"InvalidLimits"` for a zero field or a byte budget that overflows.
+pub fn limits_for(
+    store_mib: u64,
+    ttl_seconds: u64,
+    max_jobs: u32,
+    queue_depth: u32,
+) -> Result<Limits, &'static str> {
+    if store_mib == 0 || ttl_seconds == 0 || max_jobs == 0 || queue_depth == 0 {
+        return Err("InvalidLimits");
+    }
+    let bytes = store_mib
+        .checked_mul(1 << 20)
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or("InvalidLimits")?;
+    let ttl_ns = i128::from(ttl_seconds)
+        .checked_mul(1_000_000_000)
+        .ok_or("InvalidLimits")?;
+    Ok(Limits {
+        bytes,
+        ttl_ns,
+        max_retained: max_jobs as usize,
+        queue_depth: queue_depth as usize,
+    })
+}
+
 impl Manager {
     pub fn new(limits: Limits) -> Manager {
         Manager {
@@ -216,7 +245,8 @@ impl Manager {
         self.shared.state.lock().unwrap().limits
     }
 
-    /// Validate and set the store's limits (upstream `setLimits`).
+    /// Validate and set the store's limits (upstream `setLimits`,
+    /// `video_jobs.zig:60`).
     pub fn set_limits(&self, limits: Limits) -> Result<(), &'static str> {
         if limits.bytes == 0
             || limits.ttl_ns <= 0
@@ -1347,6 +1377,46 @@ mod tests {
             Start::Closed
         ));
     }
+    /// Upstream: `video_jobs_test.zig:28  test "video_jobs_test. setLimits
+    /// refuses zero and overflowing budgets"` plus `video_jobs.zig:26
+    /// limitsFor`.
+    #[test]
+    fn set_limits_refuses_zero_and_overflowing_budgets() {
+        let limits = limits_for(1, 3600, 8, 4).expect("defaults");
+        assert_eq!(limits.bytes, 1 << 20);
+        assert_eq!(limits.ttl_ns, 3600 * 1_000_000_000i128);
+        assert_eq!(limits.max_retained, 8);
+        assert_eq!(limits.queue_depth, 4);
+        let manager = Manager::new(Limits::default());
+        manager.set_limits(limits).expect("set limits");
+        assert_eq!(manager.limits(), limits);
+        // setLimits refuses every zeroed field
+        assert_eq!(
+            manager.set_limits(Limits { bytes: 0, ..limits }),
+            Err("InvalidLimits")
+        );
+        assert_eq!(
+            manager.set_limits(Limits { ttl_ns: 0, ..limits }),
+            Err("InvalidLimits")
+        );
+        assert_eq!(
+            manager.set_limits(Limits { max_retained: 0, ..limits }),
+            Err("InvalidLimits")
+        );
+        assert_eq!(
+            manager.set_limits(Limits { queue_depth: 0, ..limits }),
+            Err("InvalidLimits")
+        );
+        // limitsFor refuses zero fields and a byte budget past usize/u64
+        assert_eq!(limits_for(0, 3600, 8, 4), Err("InvalidLimits"));
+        assert_eq!(limits_for(1, 0, 8, 4), Err("InvalidLimits"));
+        assert_eq!(limits_for(1, 3600, 0, 4), Err("InvalidLimits"));
+        assert_eq!(limits_for(1, 3600, 8, 0), Err("InvalidLimits"));
+        assert_eq!(limits_for(u64::MAX, 3600, 8, 4), Err("InvalidLimits"));
+        assert_eq!(limits_for(u64::MAX / (1 << 20) + 1, 3600, 8, 4), Err("InvalidLimits"));
+        assert_eq!(manager.limits(), limits, "refusals preserve the old limits");
+    }
+
     /// Upstream: `video_jobs_test.zig:264  test "video_jobs_test. a pinned
     /// download survives delete and stays charged until its final unpin"`.
     #[test]

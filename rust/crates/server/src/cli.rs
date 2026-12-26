@@ -2044,4 +2044,41 @@ mod tests {
             crate::voice_cli::Flags { inline_voices: true, manage: true }
         );
     }
+
+    /// Upstream: `video_jobs_test.zig:347  test "video_jobs_test. the store's
+    /// flags parse with defaults and refuse zero or past their bounds"`.
+    #[test]
+    fn video_store_flags_parse_with_defaults_and_refuse_zero_or_past_their_bounds() {
+        let plain = parse_ok(&["m"]);
+        assert_eq!(plain.video_store_mib, 512);
+        assert_eq!(plain.video_ttl_seconds, 3600);
+        assert_eq!(plain.video_max_jobs, 32);
+        assert_eq!(plain.video_queue_depth, 4);
+        let given = parse_ok(&[
+            "m",
+            "--video-store-mib",
+            "64",
+            "--video-ttl-seconds",
+            "60",
+            "--video-max-jobs",
+            "4",
+            "--video-queue-depth",
+            "2",
+        ]);
+        assert_eq!(given.video_store_mib, 64);
+        assert_eq!(given.video_ttl_seconds, 60);
+        assert_eq!(given.video_max_jobs, 4);
+        assert_eq!(given.video_queue_depth, 2);
+        for (flag, past) in [
+            ("--video-store-mib", "1048577"),
+            ("--video-ttl-seconds", "31536001"),
+            ("--video-max-jobs", "4097"),
+            ("--video-queue-depth", "257"),
+        ] {
+            for bad in ["0", past] {
+                let msg = parse_err(&["m", flag, bad]);
+                assert!(msg.contains(flag), "{flag} {bad}: {msg}");
+            }
+        }
+    }
 }

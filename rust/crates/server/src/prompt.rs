@@ -207,6 +207,11 @@ mod tests {
             ),
             (
                 tensorfold_engine::Info::default(),
+                "cache",
+                "prompt cache: device budget not reported, disk tier at cache",
+            ),
+            (
+                tensorfold_engine::Info::default(),
                 "cache\nnew\r\x1b",
                 "prompt cache: device budget not reported, disk tier at cache new  ",
             ),
