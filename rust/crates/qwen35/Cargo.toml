@@ -13,6 +13,7 @@ tensorfold-hip = { path = "../hip" }
 tensorfold-lanes = { path = "../lanes" }
 tensorfold-core = { path = "../core" }
 tensorfold-metal = { path = "../metal" }
+tensorfold-qwen27 = { path = "../qwen27" }
 tensorfold-cuda = { path = "../cuda" }
 tensorfold-safetensors = { path = "../safetensors" }
 serde_json.workspace = true
