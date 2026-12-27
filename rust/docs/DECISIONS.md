@@ -2949,3 +2949,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add host Exchange over safe `HostMemory` buffers and fabric host collectives; keep device transports separate; clippy clean.
 
 **Consequences:** DeepSeek V4.1 KV split dense/packed/dedup/history/union host exchange orchestration and its split_test host walks (including `TF_DSV41_KV_SPLIT_COMPACT`/dedup/history behaviour) are gated.
+
+## ADR-310: DeepSeek V4.1 KV split host Exchange hardening from audit
+
+**Context:** T1575 addressed the read-only audit of T1573. `parse_compact` now accepts upstream's folded `yes`/`true` (`On`) and `no`/`false` (`Off`) aliases with space/tab trimming; `HostMemory` row mode follows `Args.rslot != 0` (single-table mode ignores `HostMemory.rslot`); `gather` returns `Result` and refuses short `phys`/`send`; `dense` no longer applies a non-upstream world cap; `dense`/`pack`/`dedup`/`history` validate `psh < 32`, world/rank, tables, buffers and casts with checked arithmetic (`BadShape`, `BadPsh`, `BufferTooShort`, `RowOutsideTable`); `Exchange` checks `Args.world == comm.world()` and uses checked gather sizes; `plan_union` refuses `k == 0`, a selection remainder, `psh >= 32` and overflowing seen lengths. Added tests for dedup coverage negatives/fallback, `On` and `Off` window modes, single-table rows, nonzero-rank `var_refuse`, short gathers/buffers, high `psh` and union shape refusals; fixed HostKernels line references and comments. deepseekv41 lib 387 passed / 0 (17 ignored); strict clippy clean. Gaps unchanged: device kernel vtables, NCCL/RoCE transports and split_roce transport/MR tests.
+
+**Decision:** Harden the host `Exchange`/`HostMemory` API with explicit error enums and checked arithmetic; add negative coverage; keep the documented host adaptations (`HostMemory` ignores ABI pointer addresses; env parsers take injected raw values).
+
+**Consequences:** DeepSeek V4.1 KV split host Exchange behaves consistently with upstream host kernels on malformed inputs/aliases and has audit-driven negative-path coverage.
