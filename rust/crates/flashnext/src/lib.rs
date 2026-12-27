@@ -39,6 +39,7 @@ pub mod hip_facts;
 pub mod hip_gdn;
 pub mod hip_load;
 pub mod hip_model;
+pub mod hip_snapshot;
 pub mod hip_native;
 pub mod hip_ngram;
 pub mod hip_plan;

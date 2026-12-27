@@ -3077,3 +3077,51 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Keep the faithful host port and close the documentation/coverage audit items without changing geometry semantics.
 
 **Consequences:** The remaining `fill` host-side gap is explicit and the layout/address math and supported-shape boundaries are documented and gated.
+
+## ADR-326: FlashNext HIP snapshot host regions, save/restore and rank agreement are ported
+
+**Context:** T1601 added `flashnext::hip_snapshot`, the host subset of `zig/src/families/flashnext/hip/snapshot.zig` (224 lines) and the host-memory tests of `state_test.zig`: `Region`/`regions` (sparse layers' first `at` rows a kv head at a time, raw/pooled indexer rows, whole tail), `HostCaches` (host memory plus len/pooled/history and fresh `reset`), `Saved` (`bytes`), the `MemCopy` seam (`down`/`up`/`memset`/`sync`), `copy_out`/`copy_in` (side override on the last region, short/trailing `SnapshotMismatch`), `save`, `save_marked`, `restore` (`SnapshotTooLong`, metadata after copies), `restore_agreed` using `tensorfold_hip::collective::every_rank` over `hip::collective::Link`, plus `SnapshotError`. Added a workspace path dependency `tensorfold-hip` to flashnext (`Cargo.lock` synced). Mirrored four host tests: copy-failure sweep leaving fresh caches, unrecoverable reset -> `GroupStopped`, two-rank restore agreement over an in-memory link (resume/resume/fresh/fresh/stop), and 1000-byte bounce-buffer copy/restore equality. flashnext lib 424 passed / 0 at that commit; strict clippy clean. Gaps: cache `Pool`/`Caches.reset` internals, engine graph selection, the failing-allocator sweep, real HIP runtime/stream handles, `mmap`/`MADV_NOHUGEPAGE` host pages.
+
+**Decision:** Port snapshot region/copy semantics with a host-safe `MemCopy` seam and host caches, using the ported HIP collective agreement types for multi-rank restore agreement.
+
+**Consequences:** Snapshot byte layouts, failure recovery to fresh caches, two-rank restore agreement and bounce-buffer equivalence are gated in Rust without a device.
+
+## ADR-327: FlashNext HIP snapshot host audit hardening (single sync, error names, bounds coverage)
+
+**Context:** T1604 applied the audit findings: `HostCaches::reset` no longer syncs (only fills), so `restore_fresh` syncs once like upstream `fresh`; added `SnapshotError::UnknownSnapshot` for a rank holding no copy and forwarded actual error names (`UnknownSnapshot`, `SnapshotTooLong`, `SnapshotMismatch`, `HipFailed`) through `every_rank`; corrected snapshot/state_test line anchors; guarded the empty bounce slice; added a port-added test covering `save_marked` side-tail override and pooled/history fields, `SnapshotNotAtMark`, `SnapshotTooLong`, short/trailing `SnapshotMismatch`, save sync `HipFailed` and restore agreement `GroupStopped` on sync failure. flashnext hip_snapshot 5 passed, lib 425 passed / 0; strict clippy clean.
+
+**Decision:** Match upstream sync count and error-name propagation, and pin the untested bounds/failure branches with a host test.
+
+**Consequences:** Fresh resets no longer issue extra stream syncs, agreement diagnostics preserve the refused error name, and malformed saved marks/bytes and sync failures are gated.
+
+## ADR-328: Qwen3.5 CUDA dense shard-column plan host cut/view/own plan are ported
+
+**Context:** T1602 added `qwen35::cuda_shard_plan`, a whole-file port of `zig/src/families/qwen3_5/cuda_shard_plan.zig` (158 lines): `Part`/`ALL_PARTS`, `Dims`/`dims` for all eleven dense/head weights, `unplaced` EXL3 `Weight`, `Cut`/`cut_of` (rank spans of n and the whole weight's `plan_of` `sk`/`wk`), `view` via `pinned_columns`, and `own_plan` via `columns` + `plan_of`. Mirrored all three upstream tests: the 27B TP=2 table of spans and whole plans, worlds 1/2/4 tiling each weight's n in 128-tiles while retaining the whole plan, and unpinned half/quarter cuts planning their own `(sk, wk)` for q_proj/in_proj_qkv/in_proj_z/down_proj (and gate/up at world 4) while `view` keeps the whole plan, including the explicit q_proj 4x4, in_proj_z 8x4 and down_proj 16x4 checks. qwen35 lib 220 passed / 0; strict clippy clean. Gaps: device weight upload/launch and the registered device walks.
+
+**Decision:** Port the pure shape/column-plan arithmetic over the existing `cuda_shard` and `tensorfold_cuda::exl3` host types.
+
+**Consequences:** Qwen3.5 dense EXL3 tensor-parallel column spans and kept K-split plans are gated on the 27B shapes and all admitted worlds.
+
+## ADR-329: Qwen3.5 shard-plan audit hardening and exl3 anchor fixes
+
+**Context:** T1605 applied the audit: checked `u32` conversions for EXL3 dims and span bounds (`u32::try_from(..).expect(..)`) instead of truncating `as u32`; narrowed `unplaced` and test-only `own_plan` visibility (marking `own_plan` `#[cfg(test)]`), documented `ALL_PARTS` as a port addition, and corrected upstream anchors in `cuda_shard_plan`; also corrected stale anchors in `crates/cuda/src/exl3.rs` (`DType` 18, `Codebook` 21, `Variant` 24, `variants` 27, `Weight` 115, `Linear` 168). qwen35 cuda_shard_plan 3 passed, cuda exl3 40 passed; strict clippy clean.
+
+**Decision:** Replace lossy casts with checked conversions and align documentation with upstream lines.
+
+**Consequences:** Out-of-range EXL3 shapes/spans fail like upstream's checked casts instead of aliasing columns, and the ported docs point at the exact upstream declarations.
+
+## ADR-330: Inkling2 DSpark hidden-head fold host dot/fold is ported
+
+**Context:** T1603 added `inkling2::dspark_fold`, a port of `zig/src/families/inkling2/metal/dspark_fold.zig` (112 lines): `HIDDEN` 2304, `RANK` 256, `VOCABULARY` 201024, `FoldError::DSparkFoldShape`, `value` (BF16 bits to binary64), `dot` (binary64 accumulation rounded once through binary32 to BF16 via `bf16_round::bits`), and `fold` validating every published shape, transposing row-major `[hidden][rank]` hidden weights into rank-major columns, splitting vocabulary rows over up to eight scoped threads with per-part local buffers joined in rank order into `phi`/`beta`, and running a part inline if scoped spawn fails. Mirrored both upstream tests (discriminating binary32 intermediate and hidden rows 1/2/3, published shape checks). inkling2 lib 438 passed / 0; strict clippy clean. Gaps: Metal upload/launch of the folded `phi`/`beta` and engine integration.
+
+**Decision:** Port the host folding arithmetic and threading with explicit shape errors and the existing BF16 rounding module.
+
+**Consequences:** DSpark's one-time hidden-head fold into the target unembedding is gated for exact binary64/binary32/BF16 rounding and checkpoint row-major transposition.
+
+## ADR-331: Inkling2 DSpark fold audit anchor corrections
+
+**Context:** T1607 applied the read-only audit of `dspark_fold`: the audit found the constants, `value`, binary64 `dot` rounding through `bf16_round::bits`, shape checks, hidden-weight transpose, thread chunking/join order, local-buffer join semantics and both mirrored tests faithful; it corrected six stale upstream line anchors (`DSparkFoldShape` 53, `value` 9, `dot` 15, `fold` 43, tests 75 and 89) and noted that Rust's `vec!` infallible allocation replaces upstream's `OutOfMemory` path. No behavioural changes.
+
+**Decision:** Keep the faithful host fold and align the documentation anchors.
+
+**Consequences:** DSpark fold docs point at the exact upstream declarations; allocation-failure behavior remains a documented Rust-host difference.
