@@ -36,8 +36,7 @@ use crate::replay::{
 /// The embedded default draft vocabulary, written into the cache when a
 /// checkpoint is served with no dump (upstream's draft_vocab_default.txt,
 /// 79,591 ids).
-pub const DEFAULT_DRAFT_VOCAB: &str =
-    include_str!("../../../kernels/flashnext/draft_vocab_default.txt");
+pub const DEFAULT_DRAFT_VOCAB: &str = crate::proposal_table::TEXT;
 
 /// Rounds the token ring holds (fz_accept writes round & 511).
 const RING: usize = 512;

@@ -10662,3 +10662,7 @@ T1587–T1589 were gated together on `port-t1587-flashnext-tables-host` with `RU
 ## Ported (Phase 3, three-thousand-two-hundred-and-sixty-ninth tranche of the synced census -- FlashNext HIP load host helpers)
 
 FlashNext `hip_load` host subset (`stem_name`, `DRAFT_IDS`/`draft_ids`, `Span`/`draft_spans`, `MtpNames`/`mtp_names`) with 3 mirrored upstream tests + 1 port-added join test using the cmp-verified `proposal_table::TEXT`; flashnext 408 passed / 0 (ADR-319). Gaps: mapped-checkpoint `load`/`Weights`/`aroundOne`, device uploads, quant stacking.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventieth tranche of the synced census -- FlashNext HIP load host audit hardening)
+
+Hardened `hip_load`: shared `quant::slice::Span` return, proposal_vocab error docs, corrected upstream anchors, single embedded draft table via `proposal_table::TEXT`/`engine::DEFAULT_DRAFT_VOCAB` with duplicate fixture removed (ADR-320). flashnext hip_load 4 passed, proposal_table 1 passed.

@@ -4,7 +4,7 @@
 //! Port of `zig/src/families/flashnext/proposal_table.zig` (2 lines).
 
 /// The draft vocabulary table as shipped.
-pub const TEXT: &str = include_str!("../tests/fixtures/draft_vocab_default.txt");
+pub const TEXT: &str = include_str!("../../../kernels/flashnext/draft_vocab_default.txt");
 
 #[cfg(test)]
 mod tests {

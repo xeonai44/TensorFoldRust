@@ -27,25 +27,24 @@ pub fn stem_name(stem: &str, name: &str) -> String {
     format!("{stem}.{name}")
 }
 
-/// One contiguous stored-row span of the draft vocabulary
-/// (`load.zig:300  Span` from `core.quant.Span`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Span {
-    pub from: u32,
-    pub to: u32,
-}
+/// One contiguous stored-row span of the draft vocabulary: the shared
+/// `core.quant.Span` (`load.zig:13  const Span = quant.Span`;
+/// `core/quant/slice.zig:15` keeps `usize` endpoints).
+pub use tensorfold_core::quant::slice::Span;
 
 /// The draft vocabulary as token ids (`load.zig:309  pub fn draftIds`).
 ///
 /// # Errors
-/// The legacy recipe's refusal (`proposal_legacy::Error`).
+/// The legacy recipe's refusal, surfaced as [`proposal_vocab::Error`]
+/// (`InvalidTile`, `BadDraftVocab`, `DraftIdPastVocab` or
+/// `DraftVocabExhausted`).
 pub fn draft_ids() -> Result<Vec<u32>, proposal_vocab::Error> {
     proposal_legacy::ids(DRAFT_IDS, proposal_legacy::Parse::new(DRAFT_VOCAB))
 }
 
 /// The draft head's rows: contiguous stored-row spans of the family's draft
-/// vocabulary, ascending (`load.zig:298  fn draftSpans`; the `draft_ids`
-/// table is `proposal_table::TEXT`).
+/// vocabulary, ascending (`load.zig:295  fn draftSpans`; upstream keeps this
+/// helper file-private, exposed here for the loader and tests).
 ///
 /// # Errors
 /// The legacy recipe's refusal.
@@ -53,14 +52,15 @@ pub fn draft_spans() -> Result<Vec<Span>, proposal_vocab::Error> {
     let logical = draft_ids()?;
     let mut list: Vec<Span> = Vec::new();
     for id in logical {
+        let at = id as usize;
         if let Some(last) = list.last_mut()
-            && last.to == id
+            && last.to == at
         {
             last.to += 1;
         } else {
             list.push(Span {
-                from: id,
-                to: id + 1,
+                from: at,
+                to: at + 1,
             });
         }
     }
@@ -130,7 +130,7 @@ mod tests {
         let mut at = 0usize;
         for span in &spans {
             for id in span.from..span.to {
-                assert_eq!(id, ids[at]);
+                assert_eq!(id as u32, ids[at]);
                 at += 1;
             }
         }
