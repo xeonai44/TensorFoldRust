@@ -10590,3 +10590,11 @@ DeepSeek V4.1 `metal_early_host` with 1 mirrored test; deepseekv41 lib 383 passe
 ## Gate follow-up to the three-thousand-two-hundred-and-fifty-seventh and three-thousand-two-hundred-and-fifty-eighth tranches
 
 T1570–T1571 were gated together on `port-t1570-deepseek-metal-glue` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9920 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifty-ninth tranche of the synced census -- DeepSeek V4.1 KV split host Exchange and split_test host walks)
+
+DeepSeek V4.1 `kv_split` host Exchange (init/packs/window/densePacked/dense/history/unionBlock, dedup coverage, fabric host collectives) and `kv_split_host` mirrored split_test dense/union and packed/dedup/history walks; deepseekv41 lib 385 passed / 17 ignored (ADR-309). Gaps: device kernels/transports (NCCL/RoCE), split_roce_test transport/MR tests.
+
+## Gate follow-up to the three-thousand-two-hundred-and-fifty-ninth tranche
+
+T1573 was gated on `port-t1573-deepseek-kv-split-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9922 passed / 0 failed / 19 ignored.

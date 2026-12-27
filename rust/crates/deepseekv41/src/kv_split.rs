@@ -5,17 +5,15 @@
 //! lines): `DenseArgs`/`PackArgs`/`DedupArgs`/`HistArgs` layouts, `Dedup`
 //! coverage, `historyRows`/`historyIndex`/`ownerOf`/`denseBytes`, the env
 //! switches, `planUnion`/`planRange` (pure host), and the `HostKernels`
-//! reference gathers rewritten over safe slices. The `Exchange` device
-//! methods (`Kernels` vtable calls, `tp.Collective` all-gathers, NCCL/RoCE
-//! transports) stay device/runtime gaps; see the module's gap list below.
+//! reference gathers rewritten over safe slices. The host `Exchange` runs over
+//! `HostMemory` and the fabric host collective; device kernels and NCCL/RoCE
+//! transports stay gaps.
 //!
-//! Gaps: `Exchange.init`/`window`/`densePacked`/`dense`/`history`/`unionBlock`
-//! invoke communicator collectives and device kernels (`tp.Collective`,
-//! `Stream`, `DevicePtr`) and are not ported; `split_roce_test.zig`'s
-//! transport/MR tests and `split_test.zig`'s `tp.host.run` exchanges need the
-//! TP host collective and device buffers.
+//! Gaps: device kernel vtables and `split_roce_test.zig`'s transport/MR
+//! tests; `split_test.zig`'s host exchanges are ported in `kv_split_host.rs`.
 
 use tensorfold_core::environment_read;
+use tensorfold_fabric::tp::collective::{Collective, DType, Error as CollectiveError, Stream};
 
 /// One selection's dense gather: `[R, K]` logical comp rows -> this rank's
 /// owned rows into `send`, and remapped tokens.
@@ -333,6 +331,8 @@ pub const MAX_WORLD: usize = 8;
 pub enum Error {
     BadWorld,
     RowOutsideTable,
+    BufferTooShort,
+    Comm(CollectiveError),
 }
 
 impl std::fmt::Display for Error {
@@ -340,6 +340,8 @@ impl std::fmt::Display for Error {
         f.write_str(match self {
             Error::BadWorld => "BadWorld",
             Error::RowOutsideTable => "RowOutsideTable",
+            Error::BufferTooShort => "BufferTooShort",
+            Error::Comm(e) => return write!(f, "Comm({e})"),
         })
     }
 }
@@ -713,6 +715,207 @@ impl HostMemory {
                 + history_index(u, a.psh, a.world)) as i32;
         }
         Ok(())
+    }
+}
+
+/// The host exchange: reference gathers over [`HostMemory`] and the
+/// communicator's all-gathers, mirroring `split.zig:420  pub const Exchange`
+/// for the host path. Device kernels and transports remain gaps.
+///
+/// The port's `HostMemory` owns its input and output buffers, so the exchange
+/// reads them from there rather than from raw addresses in the ABI records.
+#[derive(Clone, Copy)]
+pub struct Exchange {
+    pub comm: Collective,
+    pub compact: Compact,
+    /// every rank's transport takes device lengths (asked once at init when
+    /// compact is on).
+    pub var_ok: bool,
+    /// the deduplicated pack's scratch and coverage (`None`: off).
+    pub dedup: Option<Dedup>,
+}
+
+impl Exchange {
+    /// An exchange under `mode`; every rank calls it alike outside graphs
+    /// (`On` asks the communicator once) (`split.zig:430  pub fn init`).
+    ///
+    /// # Errors
+    /// [`Error::Comm`] when the communicator refuses the agreement.
+    pub fn init(comm: Collective, mode: Compact) -> Result<Exchange, Error> {
+        let var_ok = mode == Compact::On && comm.var_agreed().map_err(Error::Comm)?;
+        Ok(Exchange {
+            comm,
+            compact: mode,
+            var_ok,
+            dedup: None,
+        })
+    }
+
+    /// Whether a dense exchange of `nbytes`-byte shards (`R x K x row bytes`)
+    /// goes packed: the same answer on every rank (`split.zig:435  pub fn packs`).
+    #[must_use]
+    pub fn packs(&self, nbytes: u64) -> bool {
+        self.compact == Compact::Force
+            || (self.compact == Compact::On
+                && self.var_ok
+                && self.comm.var_fits(usize::try_from(nbytes).unwrap_or(usize::MAX)))
+    }
+
+    fn all_gather_bytes(
+        &self,
+        mem: &HostMemory,
+        shard: usize,
+        recv: &mut [u8],
+        stream: Stream,
+    ) -> Result<(), Error> {
+        let world = self.comm.world() as usize;
+        if mem.send.len() < shard || recv.len() < shard * world {
+            return Err(Error::BufferTooShort);
+        }
+        self.comm
+            .all_gather(
+                mem.send.as_ptr() as u64,
+                recv.as_mut_ptr() as u64,
+                shard,
+                DType::U8,
+                stream,
+            )
+            .map_err(Error::Comm)
+    }
+
+    fn all_gather_v_bytes(
+        &self,
+        mem: &HostMemory,
+        stride: usize,
+        recv: &mut [u8],
+        stream: Stream,
+    ) -> Result<(), Error> {
+        let world = self.comm.world() as usize;
+        if mem.send.len() < stride || mem.lens.len() < world || recv.len() < stride * world {
+            return Err(Error::BufferTooShort);
+        }
+        self.comm
+            .all_gather_v(
+                mem.send.as_ptr() as u64,
+                recv.as_mut_ptr() as u64,
+                stride,
+                mem.lens.as_ptr() as u64,
+                DType::U8,
+                stream,
+            )
+            .map_err(Error::Comm)
+    }
+
+    /// The window's exchange as the knob says: `dense_packed` where `packs`,
+    /// plus the deduplicated pack when its scratch covers the window, else
+    /// `dense` (`split.zig:440  pub fn window`).
+    ///
+    /// # Errors
+    /// [`Error`] from the host gather, buffers or communicator.
+    pub fn window(
+        &self,
+        mem: &mut HostMemory,
+        a: PackArgs,
+        recv: &mut [u8],
+        stream: Stream,
+    ) -> Result<(), Error> {
+        let nbytes = u64::from(a.rows) * u64::from(a.k) * u64::from(a.row_bytes);
+        if self.packs(nbytes) {
+            if let Some(d) = self.dedup {
+                if d.covers(&a) {
+                    let n = (a.rows as usize) * (a.k as usize) * (a.row_bytes as usize);
+                    if mem.send.len() < n {
+                        return Err(Error::BufferTooShort);
+                    }
+                    mem.dedup(d.args(a))?;
+                    return self.all_gather_v_bytes(mem, n, recv, stream);
+                }
+            }
+            return self.dense_packed(mem, a, recv, stream);
+        }
+        self.dense(mem, a.dense(), recv, stream)
+    }
+
+    /// Packed: send (own `c_rank` rows first), tokens, lens, then
+    /// `recv [W, R x K, rb]` (`split.zig:452  pub fn densePacked`).
+    ///
+    /// # Errors
+    /// [`Error`] from the host gather, buffers or communicator.
+    pub fn dense_packed(
+        &self,
+        mem: &mut HostMemory,
+        a: PackArgs,
+        recv: &mut [u8],
+        stream: Stream,
+    ) -> Result<(), Error> {
+        let n = (a.rows as usize) * (a.k as usize) * (a.row_bytes as usize);
+        if mem.send.len() < n {
+            return Err(Error::BufferTooShort);
+        }
+        mem.pack(a)?;
+        self.all_gather_v_bytes(mem, n, recv, stream)
+    }
+
+    /// Dense: send `[R x K, rb]` gathered, tokens remapped, then
+    /// `recv [W, R x K, rb]` (`split.zig:459  pub fn dense`).
+    ///
+    /// # Errors
+    /// [`Error`] from the host gather, buffers or communicator.
+    pub fn dense(
+        &self,
+        mem: &mut HostMemory,
+        a: DenseArgs,
+        recv: &mut [u8],
+        stream: Stream,
+    ) -> Result<(), Error> {
+        let n = (a.rows as usize) * (a.k as usize) * (a.row_bytes as usize);
+        if mem.send.len() < n {
+            return Err(Error::BufferTooShort);
+        }
+        mem.dense(a)?;
+        self.all_gather_bytes(mem, n, recv, stream)
+    }
+
+    /// A history union: this rank's M rows and the tokens, then
+    /// `recv [W, M, rb]` (`split.zig:465  pub fn history`).
+    ///
+    /// # Errors
+    /// [`Error`] from the host gather, buffers or communicator.
+    pub fn history(
+        &self,
+        mem: &mut HostMemory,
+        a: HistArgs,
+        recv: &mut [u8],
+        stream: Stream,
+    ) -> Result<(), Error> {
+        let n = (a.m as usize) * (a.row_bytes as usize);
+        if mem.send.len() < n {
+            return Err(Error::BufferTooShort);
+        }
+        mem.history(a)?;
+        self.all_gather_bytes(mem, n, recv, stream)
+    }
+
+    /// One union block: this rank's M rows (`phys` its local row list) to
+    /// send, `recv [W, M, rb]` (`split.zig:472  pub fn unionBlock`).
+    ///
+    /// # Errors
+    /// [`Error`] from the host gather, buffers or communicator.
+    pub fn union_block(
+        &self,
+        mem: &mut HostMemory,
+        phys: &[u32],
+        row_bytes: u32,
+        m: u32,
+        recv: &mut [u8],
+        stream: Stream,
+    ) -> Result<(), Error> {
+        let n = (m as usize) * (row_bytes as usize);
+        if mem.send.len() < n {
+            return Err(Error::BufferTooShort);
+        }
+        mem.gather(phys, row_bytes, m);
+        self.all_gather_bytes(mem, n, recv, stream)
     }
 }
 
