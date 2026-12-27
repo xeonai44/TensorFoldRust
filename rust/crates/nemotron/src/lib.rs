@@ -57,6 +57,7 @@ pub mod cuda_mtp_projection;
 pub mod cuda_segments;
 pub mod cuda_source;
 pub mod cuda_state;
+pub mod cuda_wide;
 pub mod cuda_dump;
 pub mod cuda_forward;
 pub mod cuda_weights;
