@@ -3213,3 +3213,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Make host buffer identity unforgeable across clones and align `unlease`/docs/test assertions with upstream behavior.
 
 **Consequences:** Pool membership checks cannot be fooled by copied caches, failed-reset retention is asserted directly, and the remaining engine graph-choice integration is clearly scoped.
+
+## ADR-343: FlashNext HIP engine graph-choice host seam and pool-only key check are ported
+
+**Context:** T1625 added `flashnext::hip_engine_choice`, the host subset of `zig/src/families/flashnext/hip/engine.zig`'s graph choice: `MAX_SEGS` 64, `Key` (count, slots, rows), `Pick` (Eager/Replay/Capture), `ChoiceError` (`TooManyStreams`, `CachesNotPooled`, `RowCount` for rows past u8), `Graphs` alias over `tensorfold_hip::graph_cache::CacheOf<Key, (), NoExec>`, `Seg` (caches + row count), and `EngineChoice` with `key_of` (too-many-segments, capacity equality, `Pool::holds`, row cast) and `choose` (graphed off -> eager; new shape -> eager; entry state ready -> replay, seen -> capture, failed -> eager). Mirrored `state_test.zig:318` test "a round's graph is chosen for the pool's caches only: caches made elsewhere never replay a slot's graph" using the host cache Pool lease/unlease (first shape eager, foreign caches `CachesNotPooled`, re-leased pool caches capture) plus a port-added states/refusals test (ready replay, failed eager, graphed false, row >255, >max_segs, wrong capacity). flashnext lib 428 passed / 0; strict clippy clean. Gaps: device round/capture/replay launches, graph exec, engine load/streams and policy capture decline.
+
+**Decision:** Port the graph-shape keying and state decision over the existing HIP graph cache and the ported host cache Pool, keeping device graph execution out of scope.
+
+**Consequences:** FlashNext HIP graph choice, pool-only cache validation, shape capture/replay transitions and cache-pool integration are gated in Rust; the cache state_test harness is now covered except device graph execution.
