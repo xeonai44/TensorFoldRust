@@ -71,6 +71,8 @@ impl Shared {
 pub struct Pool {
     shared: Arc<Shared>,
     threads: Mutex<Vec<JoinHandle<()>>>,
+    /// Every `run` accepted, as upstream `pool.calls`.
+    calls: AtomicU64,
 }
 
 /// The pool's refusals.
@@ -116,12 +118,18 @@ impl Pool {
         Pool {
             shared: Arc::new(Shared::new()),
             threads: Mutex::new(Vec::new()),
+            calls: AtomicU64::new(0),
         }
     }
 
     /// The workers spawned so far (upstream's `spawned`).
     pub fn spawned(&self) -> usize {
         self.threads.lock().expect("threads lock").len()
+    }
+
+    /// Every `run` accepted so far (upstream `pool.calls`).
+    pub fn calls(&self) -> u64 {
+        self.calls.load(Ordering::Relaxed)
     }
 
     /// Runs parts 0..parts-1 of `task` and returns when all are done: the first
@@ -157,6 +165,7 @@ impl Pool {
         if parts > MAX_PARTS {
             return Err(Error::TooManyParts);
         }
+        self.calls.fetch_add(1, Ordering::Relaxed);
         let _call = self.shared.call.lock().expect("call lock");
         {
             let mut threads = self.threads.lock().expect("threads lock");
