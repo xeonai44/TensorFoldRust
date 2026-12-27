@@ -2989,3 +2989,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Reuse existing `qwen_vl`/`qwen_hip_vision` host modules via a qwen27 dependency and port the qwen35 vision admission host logic with explicit error mapping and its upstream fixture tests.
 
 **Consequences:** Qwen 3.5 HIP image limits, memory extents, M-RoPE layout/placeholder planning and config-file reading are gated on both fixtures.
+
+## ADR-315: Qwen-VL geometry host and Qwen 3.5 HIP vision prepare are ported
+
+**Context:** T1584 added `Config::patches` in `qwen27::qwen_vl::config` (torch resize, fused mean/std), ported `core/qwen_vl/geometry.zig` (85 lines) as `qwen27::qwen_vl::geometry` (`bounds`, `prepare`, `prepare_rgb`, `patchify`, re-exported `problem`/`smart_resize`/`Error`/`Prepared`/`Size`, over core `picture_patches`) with both mirrored upstream tests, and added qwen35 `hip_vision` prepare wrappers with `VisionError::Geometry` mapping plus a port-added test. The qwen27 tests check merge-order patchify, normalized channel/frame/row/column layout, bounds under budgets, RGB prepare grids/tokens/hash differences, tight-budget floor behaviour, `ImageTooSmall` refusal and aspect problem words. qwen27 lib 272 passed / 1 ignored; qwen35 lib 217 passed / 0; strict clippy clean. Gaps: tower/device request buffers/cancel paths and `Engine.load` device gate.
+
+**Decision:** Extend the existing qwen27 `qwen_vl` host tables with the shared geometry module and expose prepare on qwen35 `hip_vision`, reusing core picture-patch preparation rather than duplicating codec/resize logic.
+
+**Consequences:** Qwen-VL picture bounds/preparation/patchification and Qwen 3.5 configured vision preparation are gated on the shared processor settings.
+
+## ADR-316: Qwen-VL geometry/vision prepare audit hardening
+
+**Context:** T1585 applied the read-only audit findings: `hip_vision::prepare` now takes the request limits and clamps `max_tokens` by `min(limits.image_tokens, max_patches/4)` like `Vision.prepare`, with an explicit `prepare_cap` raw helper; config reading uses `File::take(16 MiB + 1)` so oversized files fail without being fully loaded; the non-`NotFound` I/O refusal and absent/unsupported config wording are documented; `problem`/explain is re-exported; `Config::patches` assertions for `Kind::Torch` and `fused` were added to the config test; the prepare tests now exercise the clamp on a valid 16x16 PNG and error mapping; upstream line references in config/geometry/hip_vision docs were corrected. qwen27 qwen_vl 10 passed; qwen35 hip_vision 5 passed; strict clippy clean.
+
+**Decision:** Tighten the host vision API to mirror upstream clamp/read semantics and strengthen tests/doc references per the audit.
+
+**Consequences:** Vision prepare callers cannot bypass the configured image-token/tower patch bounds, oversized config files are bounded at read time, and the geometry host port has audit-driven coverage and documentation accuracy.

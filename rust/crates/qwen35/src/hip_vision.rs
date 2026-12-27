@@ -13,7 +13,11 @@ use tensorfold_core::qwen_vl_rope::{Ids, Image as RopeImage, Layout};
 use tensorfold_engine::vision::{declared, VisionOpen};
 use tensorfold_lanes::stream::Image;
 use tensorfold_qwen27::qwen_hip_vision::{self as shared, Grid};
+use tensorfold_qwen27::qwen_vl::geometry::{self, Prepared};
 use tensorfold_qwen27::qwen_vl::Config;
+
+pub use tensorfold_qwen27::qwen_vl::geometry::problem;
+pub use tensorfold_qwen27::qwen_vl::geometry::Prepared as VisionPrepared;
 
 /// The largest patch grid (`shared.max_patches`).
 pub const MAX_PATCHES: usize = shared::MAX_PATCHES;
@@ -38,6 +42,7 @@ pub enum VisionError {
     ArenaExhausted,
     Aliasing,
     VisionShape,
+    Geometry(geometry::Error),
 }
 
 impl std::fmt::Display for VisionError {
@@ -57,6 +62,7 @@ impl std::fmt::Display for VisionError {
             VisionError::ArenaExhausted => "ArenaExhausted",
             VisionError::Aliasing => "Aliasing",
             VisionError::VisionShape => "VisionShape",
+            VisionError::Geometry(e) => return write!(f, "{e}"),
         })
     }
 }
@@ -78,19 +84,27 @@ impl From<shared::Error> for VisionError {
 }
 
 fn read(dir: &Path, name: &str) -> Result<Option<String>, VisionError> {
+    use std::io::Read;
     let path = dir.join(name);
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            if bytes.len() > (16 << 20) {
-                return Err(VisionError::Io);
-            }
-            String::from_utf8(bytes)
-                .map(Some)
-                .map_err(|_| VisionError::VisionConfig)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(VisionError::Io),
+    let file = match std::fs::File::open(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(VisionError::Io),
+    };
+    let mut bytes = Vec::new();
+    // `readFileAlloc(... .limited(16 << 20))`: refuse past the limit without
+    // reading the whole file into memory.
+    if file
+        .take((16u64 << 20) + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() > (16 << 20)
+    {
+        return Err(VisionError::Io);
     }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| VisionError::VisionConfig)
 }
 
 /// Read `dir`'s vision config: `config.json`, then the optional
@@ -99,8 +113,10 @@ fn read(dir: &Path, name: &str) -> Result<Option<String>, VisionError> {
 /// Upstream: `vision.zig:22  pub fn config`.
 ///
 /// # Errors
-/// [`VisionError::NoQwenVision`] when no vision_config is declared or parsed;
-/// [`VisionError::VisionConfig`]/[`VisionError::Io`] on read/parse failure.
+/// [`VisionError::NoQwenVision`] when no vision_config is absent or null;
+/// [`VisionError::UnsupportedQwenVision`] when declared but the parser yields
+/// none; [`VisionError::VisionConfig`]/[`VisionError::Io`] on read/parse
+/// failure (all non-`NotFound` I/O refusals map to [`VisionError::Io`]).
 pub fn config_from_dir(dir: &Path) -> Result<Config, VisionError> {
     let Some(config) = read(dir, "config.json")? else {
         return Err(VisionError::NoQwenVision);
@@ -147,6 +163,38 @@ pub fn bytes(c: &Config, limits: &VisionOpen) -> Result<usize, VisionError> {
 #[must_use]
 pub fn lane_bytes(c: &Config, limits: &VisionOpen, capacity: usize) -> usize {
     limits.image_tokens as usize * c.out_hidden as usize * 2 + capacity * 3 * 4
+}
+
+/// Bytes to patches with a plain caller-supplied token cap (`vision.zig:58
+/// Vision.prepare`'s geometry call without the limit clamp).
+///
+/// # Errors
+/// [`VisionError::Geometry`] from the decoder, a zero token budget or the
+/// aspect bound.
+pub fn prepare_cap(
+    bytes: &[u8],
+    c: &Config,
+    max_tokens: u32,
+) -> Result<Prepared, VisionError> {
+    geometry::prepare(bytes, c, max_tokens).map_err(VisionError::Geometry)
+}
+
+/// The request's `max_tokens` clamped by the configured image limit and the
+/// tower's patch bound, then prepared (`vision.zig:58  Vision.prepare`).
+///
+/// # Errors
+/// [`VisionError::Geometry`] from the decoder, a zero token budget or the
+/// aspect bound.
+pub fn prepare(
+    bytes: &[u8],
+    c: &Config,
+    limits: &VisionOpen,
+    max_tokens: u32,
+) -> Result<Prepared, VisionError> {
+    let cap = max_tokens
+        .min(limits.image_tokens)
+        .min((MAX_PATCHES / 4) as u32);
+    prepare_cap(bytes, c, cap)
 }
 
 /// Validate host inputs before any device allocation or image launch
@@ -389,4 +437,49 @@ mod tests {
         assert_eq!(768, c.hidden);
         let _ = std::fs::remove_dir_all(&dir);
     }
+/// Port-added: the prepare cap clamps to limits/tower bound, maps decoder
+/// refusals into `VisionError::Geometry`, and matches the raw-cap call on a
+/// valid PNG (successful geometry is also covered by
+/// `qwen27::qwen_vl::geometry`'s mirrored tests).
+#[test]
+fn hip_vision_prepare_limits_clamp_and_error_mapping() {
+    const PNG16: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 16, 0, 0, 0, 16, 8,
+        2, 0, 0, 0, 144, 145, 104, 54, 0, 0, 0, 20, 73, 68, 65, 84, 120, 156, 99, 104, 32, 17, 48,
+        140, 106, 24, 213, 48, 124, 53, 0, 0, 37, 132, 128, 16, 108, 187, 22, 244, 0, 0, 0, 0, 73,
+        69, 78, 68, 174, 66, 96, 130,
+    ];
+    let c = cfg(LIGHTON_0_8B);
+    let limits = VisionOpen {
+        image_tokens: 196,
+        max_images: 1,
+        ..VisionOpen::default()
+    };
+    assert_eq!(
+        Err(VisionError::Geometry(geometry::Error::Picture(
+            tensorfold_core::picture::Error::Invalid
+        ))),
+        prepare(b"not png", &c, &limits, 1000)
+    );
+    let capped = prepare(PNG16, &c, &limits, 1_000_000).expect("capped");
+    let raw = prepare_cap(PNG16, &c, 196).expect("raw");
+    assert_eq!(raw, capped);
+    let tight = prepare(PNG16, &c, &limits, 10).expect("tight");
+    assert_eq!(prepare_cap(PNG16, &c, 10).expect("raw tight"), tight);
+    let max = VisionOpen {
+        image_tokens: (MAX_PATCHES / 4) as u32,
+        max_images: 1,
+        ..VisionOpen::default()
+    };
+    assert_eq!(
+        prepare_cap(PNG16, &c, (MAX_PATCHES / 4) as u32).expect("raw max"),
+        prepare(PNG16, &c, &max, u32::MAX).expect("max clamp")
+    );
+    assert_eq!(
+        Some("its longer side is more than 200 times its shorter side"),
+        problem(&geometry::Error::AspectRatio)
+    );
 }
+
+}
+

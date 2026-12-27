@@ -45,7 +45,7 @@ pub struct Config {
     pub deepstack_len: u32,
 }
 
-/// Upstream: `config.zig:31  Config.max_deepstack`.
+/// Upstream: `config.zig:29  Config.max_deepstack`.
 pub const MAX_DEEPSTACK: usize = 4;
 
 impl Config {
@@ -57,6 +57,24 @@ impl Config {
     /// Upstream: `config.zig:41  pub fn headDim`.
     pub fn head_dim(&self) -> u32 {
         self.hidden / self.heads
+    }
+
+    /// The checkpoint's picture geometry and normalization: torchvision's
+    /// resize with fused mean/std (`config.zig:37  fn patches`).
+    #[must_use]
+    pub fn patches(&self) -> tensorfold_core::picture_patches::Patches {
+        tensorfold_core::picture_patches::Patches {
+            patch: self.patch,
+            temporal: self.temporal,
+            merge: self.merge,
+            min_pixels: self.min_pixels,
+            max_pixels: self.max_pixels,
+            rescale: self.rescale,
+            mean: self.mean,
+            std: self.std,
+            resize: tensorfold_core::picture_resample::Kind::Torch,
+            fused: true,
+        }
     }
 
     /// Upstream: `config.zig:46  pub fn patchWidth`.
@@ -283,7 +301,7 @@ fn number(v: &Value) -> Option<f64> {
 
 /// The 27B's own files, trimmed: its vision_config, marker ids and image processor.
 ///
-/// Upstream: `config.zig:173  pub const sample_config`.
+/// Upstream: `config.zig:148  pub const sample_config`.
 pub const SAMPLE_CONFIG: &str = r#"{"image_token_id": 248056, "video_token_id": 248057, "vision_start_token_id": 248053, "vision_end_token_id": 248054,
  "vision_config": {"deepstack_visual_indexes": [], "depth": 27, "hidden_act": "gelu_pytorch_tanh", "hidden_size": 1152,
   "in_channels": 3, "intermediate_size": 4304, "num_heads": 16, "num_position_embeddings": 2304, "out_hidden_size": 5120,
@@ -297,7 +315,7 @@ pub const SAMPLE_PROCESSOR: &str = r#"{"image_processor": {"image_mean": [0.5, 0
 mod tests {
     use super::*;
 
-    /// Upstream: `config.zig:188  test "the 27B's files parse to its tower, markers and pixel bounds"`.
+    /// Upstream: `config.zig:163  test "the 27B's files parse to its tower, markers and pixel bounds"`.
     #[test]
     fn the_27b_files_parse_to_its_tower_markers_and_pixel_bounds() {
         let c = Config::parse(
@@ -310,6 +328,9 @@ mod tests {
         assert_eq!(27, c.depth);
         assert_eq!(72, c.head_dim());
         assert_eq!(1536, c.patch_width());
+        let p = c.patches();
+        assert_eq!(tensorfold_core::picture_resample::Kind::Torch, p.resize);
+        assert!(p.fused);
         assert_eq!(48, c.side());
         assert_eq!(4608, c.merged());
         assert_eq!(5120, c.out_hidden);
@@ -323,7 +344,7 @@ mod tests {
             .is_none());
     }
 
-    /// Upstream: `config.zig:210  test "a tower these kernels do not read is refused"`.
+    /// Upstream: `config.zig:185  test "a tower these kernels do not read is refused"`.
     #[test]
     fn a_tower_these_kernels_do_not_read_is_refused() {
         let swaps = [
@@ -346,7 +367,7 @@ mod tests {
         );
     }
 
-    /// Upstream: `config.zig:229  test "DeepStack taps: the opt-in reads Qwen3-VL's [8, 16, 24], parse still refuses them, bad lists are refused"`.
+    /// Upstream: `config.zig:203  test "DeepStack taps: the opt-in reads Qwen3-VL's [8, 16, 24], parse still refuses them, bad lists are refused"`.
     #[test]
     fn deepstack_taps_opt_in_and_bad_lists_refused() {
         let deep = SAMPLE_CONFIG.replace(
