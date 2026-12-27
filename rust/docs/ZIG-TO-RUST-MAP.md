@@ -10666,3 +10666,11 @@ FlashNext `hip_load` host subset (`stem_name`, `DRAFT_IDS`/`draft_ids`, `Span`/`
 ## Ported (Phase 3, three-thousand-two-hundred-and-seventieth tranche of the synced census -- FlashNext HIP load host audit hardening)
 
 Hardened `hip_load`: shared `quant::slice::Span` return, proposal_vocab error docs, corrected upstream anchors, single embedded draft table via `proposal_table::TEXT`/`engine::DEFAULT_DRAFT_VOCAB` with duplicate fixture removed (ADR-320). flashnext hip_load 4 passed, proposal_table 1 passed.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-first tranche of the synced census -- FlashNext HIP native admission host verdict)
+
+FlashNext `hip_native` host subset (constants, Verdict, admit with group/index/TP/fit refusals, capacity, prompt_cache_bytes) with 2 mirrored admission tests + mirrored promptCacheBytes test + 1 port-added capacity test; flashnext 412 passed / 0 (ADR-321). Gaps: open/follow/prepare/cardRoom/lanesOf device runtime.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-second tranche of the synced census -- FlashNext HIP worker message validation)
+
+FlashNext `hip_worker` host subset (Op/from_word/words, step with StepError fixed-word checks, slot_fits) with 2 mirrored security tests + 1 port-added Op round-trip test; flashnext 415 passed / 0 (ADR-322). Gaps: follow loop cache leasing/forward/snapshot/link.

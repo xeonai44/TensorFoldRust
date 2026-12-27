@@ -3037,3 +3037,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Use the core span type and one canonical embedded draft vocabulary instead of module-local duplicates.
 
 **Consequences:** Draft spans are directly consumable by the quant slicing path and the served default vocabulary and loader draft ids cannot drift.
+
+## ADR-321: FlashNext HIP native admission host verdict and refusals are ported
+
+**Context:** T1593 added `flashnext::hip_native`, the pure-host subset of `zig/src/families/flashnext/hip/native.zig` (375 lines): public constants (`MODEL_TYPE`, `MTP_MAX_DRAFTS`, `FORMATS`, `DEFAULT_CONTEXT`, `PREFILL_STEP`, `MTP_CONFIDENCE_RDNA3_5`, `SCRATCH_BYTES`), `Refused`, `Verdict`, `admit` (group-32 check, `index::admit`, `hip_plan::{weights, token_bytes, stream_bytes}`, `Fit::window` with upstream refusal wording for group, index, TP split, layer types and DeltaNet heads), `capacity` (window plus verify rows aligned to 64) and `prompt_cache_bytes` (flag else 16 GiB minus streams on shared pages). Mirrored both upstream admission tests against cmp-verified `fixtures/config.json`/`fixtures/index.json` (4-bit on four V620s fits / one refused / world 3 `--tp 3` refusal / bad index `lacks` refusal; 3-bit on two W7800s fits and 4-bit leaves a shorter window with larger weights and host bytes), the upstream `test promptCacheBytes`, plus a port-added capacity alignment test. flashnext lib 412 passed / 0; strict clippy clean. Gaps: `open`, `follow`, `prepare`, `engineOf`, `cardRoom` (device memory budget) and `lanesOf`.
+
+**Decision:** Port admission decisions and their exact refusal text over the existing config/index/byte-plan modules so native HIP admission can be validated without a device.
+
+**Consequences:** FlashNext HIP admission fits, window limits, format/index/TP refusals, stream capacity and prompt-cache sizing are gated in Rust.
+
+## ADR-322: FlashNext HIP worker message validation and slot bounds are ported
+
+**Context:** T1594 added `flashnext::hip_worker`, the pure-host subset of `zig/src/families/flashnext/hip/worker.zig` (163 lines): `Op` (`stop`..`drop`, `from_word`, per-step fixed word counts), `StepError` (`EmptyMessage`, `ShortMessage`, `UnknownStep`), `step` validating that a link message holds every fixed word its operation reads before any index/tag word is used, and `slot_fits` allowing slot 0 through `slots` inclusive while refusing past-pool slots. Mirrored both upstream security tests (empty/unknown/canonical stop and each operation's short and exact message lengths; slot pool bounds including `u32::MAX`) plus a port-added `Op` round-trip test. flashnext lib 415 passed / 0; strict clippy clean. Gaps: the `follow` loop's cache leasing, forwards, snapshot save/restore and link receive.
+
+**Decision:** Port the rank message validation boundary as its own host module with explicit errors and bounds checks.
+
+**Consequences:** Malformed link messages and out-of-range cache slots are refused before indexing on the follower path logic that is ported; device loop remains a documented gap.
