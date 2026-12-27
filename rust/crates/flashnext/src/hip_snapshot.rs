@@ -16,12 +16,14 @@ pub enum SnapshotError {
     SnapshotNotAtMark,
     SnapshotTooLong,
     SnapshotMismatch,
-    /// A copy or fill/sync operation failed (`snapshot.zig:14,26,45  hip.runtime.check`).
+    /// A copy or fill/sync operation failed (`snapshot.zig:12,16,23,28  hip.runtime.check`).
     HipFailed,
     /// No rank could resume and not every rank could be made fresh.
     GroupStopped,
     /// No rank resumed or one failed; every rank was made fresh and retries.
     RestoreRefused,
+    /// This rank holds no saved copy for the restore (`snapshot.zig:205  error.UnknownSnapshot`).
+    UnknownSnapshot,
 }
 
 impl std::fmt::Display for SnapshotError {
@@ -33,6 +35,7 @@ impl std::fmt::Display for SnapshotError {
             SnapshotError::HipFailed => "HipFailed",
             SnapshotError::GroupStopped => "GroupStopped",
             SnapshotError::RestoreRefused => "RestoreRefused",
+            SnapshotError::UnknownSnapshot => "UnknownSnapshot",
         })
     }
 }
@@ -42,7 +45,7 @@ impl std::error::Error for SnapshotError {}
 /// The memory copies a snapshot performs: device-to-host (`down`),
 /// host-to-device (`up`), a fill (`memset`) and a stream sync.
 ///
-/// Upstream: the `hip.Runtime` API calls behind `Copy` (`snapshot.zig:7`).
+/// Upstream: the `hip.Runtime` API calls behind `Copy` (`snapshot.zig:8`).
 /// The port keeps the copy seam host-safe so tests can inject failures and a
 /// bounce buffer.
 pub trait MemCopy {
@@ -72,7 +75,7 @@ pub trait MemCopy {
 }
 
 /// One span of a cache's device memory a state at `at` holds
-/// (`snapshot.zig:56  const Region`).
+/// (`snapshot.zig:47  const Region`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Region {
     pub offset: usize,
@@ -80,7 +83,7 @@ pub struct Region {
 }
 
 /// The spans of `l` holding the state at `at`: the sparse layers' first `at`
-/// rows a kv head at a time, the rest whole (`snapshot.zig:59  fn regions`).
+/// rows a kv head at a time, the rest whole (`snapshot.zig:50  fn regions`).
 #[must_use]
 pub fn regions(l: &Layout, at: usize, ratio: usize) -> Vec<Region> {
     let kv_heads = l.kv_heads;
@@ -128,7 +131,7 @@ pub struct HostCaches {
 
 impl HostCaches {
     /// Fresh caches: zeros, no positions, eos before any row
-    /// (`state_test.zig:109  fn caches`).
+    /// (`state_test.zig:97  fn caches`).
     #[must_use]
     pub fn new(layout: Layout, eos: i64) -> HostCaches {
         HostCaches {
@@ -157,7 +160,6 @@ impl HostCaches {
     /// # Errors
     /// [`SnapshotError::HipFailed`] when the fill or stream sync fails.
     pub fn reset(&mut self, copy: &mut dyn MemCopy, eos: i64) -> Result<(), SnapshotError> {
-        copy.sync()?;
         copy.memset(&mut self.mem, 0)?;
         self.len = 0;
         self.pooled = 0;
@@ -166,7 +168,7 @@ impl HostCaches {
     }
 }
 
-/// A kept state's bytes on the host (`snapshot.zig:76  pub const Saved`).
+/// A kept state's bytes on the host (`snapshot.zig:67  pub const Saved`).
 pub struct Saved {
     pub at: u32,
     pub pooled: usize,
@@ -185,7 +187,7 @@ impl Saved {
 }
 
 /// `side`: the part past the sparse layers (the last region) from a side
-/// buffer instead (`snapshot.zig:90  fn copyOut`; `forward.Mark`).
+/// buffer instead (`snapshot.zig:82  fn copyOut`; `forward.Mark`).
 fn copy_out(
     copy: &mut dyn MemCopy,
     c: &HostCaches,
@@ -239,7 +241,7 @@ fn copy_in(
 }
 
 /// Saves `c` (and the head's `head`) after `at` prompt tokens; the stream is
-/// idle (`snapshot.zig:119  pub fn save`).
+/// idle (`snapshot.zig:120  pub fn save`).
 ///
 /// # Errors
 /// [`SnapshotError::SnapshotNotAtMark`] when `c.len != at`, or a copy/sync
@@ -261,7 +263,7 @@ pub fn save(
 
 /// The state at `at` inside the last prompt chunk (`forward.Mark`): rows
 /// below it from the caches, the rest from `side`
-/// (`snapshot.zig:133  pub fn saveMarked`).
+/// (`snapshot.zig:135  pub fn saveMarked`).
 ///
 /// # Errors
 /// [`SnapshotError::SnapshotNotAtMark`] when `c.len <= at`, or a copy/sync
@@ -310,7 +312,7 @@ fn save_from(
 }
 
 /// `saved` made the live state of `c` and `head`, or a failure part way
-/// through that leaves either changed (`snapshot.zig:171  fn restore`).
+/// through that leaves either changed (`snapshot.zig:172  fn restore`).
 ///
 /// # Errors
 /// [`SnapshotError::SnapshotTooLong`], [`SnapshotError::SnapshotMismatch`] or
@@ -344,7 +346,7 @@ pub fn restore(
 
 /// `saved` (null: no copy here) restored on every rank or none: all resume
 /// from it, or all start over (`RestoreRefused`)
-/// (`snapshot.zig:194  pub fn restoreAgreed`).
+/// (`snapshot.zig:195  pub fn restoreAgreed`).
 ///
 /// # Errors
 /// [`SnapshotError::RestoreRefused`] or [`SnapshotError::GroupStopped`].
@@ -360,26 +362,33 @@ pub fn restore_agreed(
 ) -> Result<(), SnapshotError> {
     let mine = match saved {
         Some(v) => restore(copy, v, c, head.as_deref_mut(), ratio),
-        None => Err(SnapshotError::RestoreRefused),
+        None => Err(SnapshotError::UnknownSnapshot),
     };
-    let mine_step = match &mine {
-        Ok(()) => Ok(()),
-        Err(_) => Err("RestoreFailed"),
-    };
-    if every_rank(link, mine_step) {
+    if every_rank(link, status_of(&mine)) {
         return Ok(());
     }
     // a part-restored rank, and every rank that restored beside one that
     // failed, starts the prompt over from zero
     let fresh_step = restore_fresh(copy, c, head, eos);
-    let fresh_status = match &fresh_step {
-        Ok(()) => Ok(()),
-        Err(_) => Err("FreshFailed"),
-    };
-    if !every_rank(link, fresh_status) {
+    if !every_rank(link, status_of(&fresh_step)) {
         return Err(SnapshotError::GroupStopped);
     }
     Err(SnapshotError::RestoreRefused)
+}
+
+fn status_of(r: &Result<(), SnapshotError>) -> Result<(), &'static str> {
+    match r {
+        Ok(()) => Ok(()),
+        Err(e) => Err(match e {
+            SnapshotError::SnapshotNotAtMark => "SnapshotNotAtMark",
+            SnapshotError::SnapshotTooLong => "SnapshotTooLong",
+            SnapshotError::SnapshotMismatch => "SnapshotMismatch",
+            SnapshotError::HipFailed => "HipFailed",
+            SnapshotError::GroupStopped => "GroupStopped",
+            SnapshotError::RestoreRefused => "RestoreRefused",
+            SnapshotError::UnknownSnapshot => "UnknownSnapshot",
+        }),
+    }
 }
 
 fn restore_fresh(
@@ -446,7 +455,7 @@ mod tests {
         HostCaches::new(Layout::of(dims(), &KINDS, CAP, Act::Bf16), EOS)
     }
 
-    /// Host copy seam with upstream `state_test.zig:15  const Host`'s failure
+    /// Host copy seam with upstream `state_test.zig:13  const Host`'s failure
     /// injection: copies in that go through before one fails, failed fills and
     /// failed syncs.
     #[derive(Default)]
@@ -498,7 +507,7 @@ mod tests {
     }
 
     /// A stream's main caches and head with `AT` positions of patterned
-    /// state, and its copy (`state_test.zig:114  const Saved`).
+    /// state, and its copy (`state_test.zig:106  const Saved`).
     fn saved_init(seed: u8) -> SavedFixture {
         let mut main = caches();
         let mut head = caches();
@@ -518,7 +527,7 @@ mod tests {
     }
 
     /// Caches are a new stream's: every byte zero, no positions, eos before
-    /// any row (`state_test.zig:144  fn expectFresh`).
+    /// any row (`state_test.zig:135  fn expectFresh`).
     fn expect_fresh(c: &HostCaches) {
         assert!(c.bytes().iter().all(|&b| b == 0), "caches not zeroed");
         assert_eq!(0, c.len);
@@ -528,7 +537,7 @@ mod tests {
 
     /// Caches resumed `from`'s state: its first `at` rows of every sparse
     /// layer and the rest whole, and its positions
-    /// (`state_test.zig:154  fn expectRestored`).
+    /// (`state_test.zig:143  fn expectRestored`).
     fn expect_restored(c: &HostCaches, from: &HostCaches) {
         let l = &c.layout;
         let tail = l.sparse * (2 * l.kv_bytes + l.raw_bytes + l.pooled_bytes);
@@ -783,6 +792,7 @@ mod tests {
     impl MemCopy for Bounce<'_> {
         fn down(&mut self, dst: &mut [u8], src: &[u8]) -> Result<(), SnapshotError> {
             assert_eq!(dst.len(), src.len());
+            assert!(!self.bounce.is_empty());
             let mut k = 0usize;
             while k < dst.len() {
                 let n = self.bounce.len().min(dst.len() - k);
@@ -795,6 +805,7 @@ mod tests {
 
         fn up(&mut self, dst: &mut [u8], src: &[u8]) -> Result<(), SnapshotError> {
             assert_eq!(dst.len(), src.len());
+            assert!(!self.bounce.is_empty());
             let mut k = 0usize;
             while k < dst.len() {
                 let n = self.bounce.len().min(dst.len() - k);
@@ -842,5 +853,80 @@ mod tests {
         .unwrap();
         expect_restored(&main, &src.main);
         expect_restored(&head, &src.head);
+    }
+    /// Port-added: marked saves take the tail from `side`, record `at/ratio`
+    /// pooled rows and history, and restore refuses over-long saved marks and
+    /// short/trailing saved bytes.
+    #[test]
+    fn marked_save_side_and_restore_bounds() {
+        let mut host = Host::default();
+        let src = saved_init(4);
+        let mut main = src.main.clone();
+        main.len = AT + 3;
+        let l = main.layout;
+        let base = l.sparse * (2 * l.kv_bytes + l.raw_bytes + l.pooled_bytes);
+        let side_len = l.bytes() - base;
+        let side: Vec<u8> = (0..side_len).map(|i| (i.wrapping_mul(11) + 7) as u8).collect();
+        let marked = save_marked(&mut host, &main, None, AT, RATIO, &side, [7, 8]).unwrap();
+        assert_eq!(AT as u32, marked.at);
+        assert_eq!(AT / RATIO, marked.pooled);
+        assert_eq!([7, 8], marked.history);
+        assert_eq!(side, marked.main[marked.main.len() - side_len..]);
+        assert_eq!(
+            SnapshotError::SnapshotNotAtMark,
+            save(&mut host, &main, None, AT + 1, RATIO).err().unwrap()
+        );
+        assert_eq!(
+            SnapshotError::SnapshotNotAtMark,
+            save_marked(&mut host, &src.main, None, AT, RATIO, &side, [0, 0])
+                .err()
+                .unwrap()
+        );
+        // a cap below the saved mark is refused before any copy
+        let small_layout = Layout::of(dims(), &KINDS, 32, Act::Bf16);
+        let mut small = HostCaches::new(small_layout, EOS);
+        assert_eq!(
+            SnapshotError::SnapshotTooLong,
+            restore(&mut host, &marked, &mut small, None, RATIO).err().unwrap()
+        );
+        // short and trailing saved bytes are both SnapshotMismatch
+        let mut short = Saved {
+            at: marked.at,
+            pooled: marked.pooled,
+            history: marked.history,
+            main: marked.main.clone(),
+            head: Vec::new(),
+            slot: 0,
+        };
+        let orig_len = short.main.len();
+        short.main.truncate(orig_len - 1);
+        let mut fresh = caches();
+        assert_eq!(
+            SnapshotError::SnapshotMismatch,
+            restore(&mut host, &short, &mut fresh, None, RATIO).err().unwrap()
+        );
+        short.main = marked.main.clone();
+        short.main.push(0);
+        assert_eq!(
+            SnapshotError::SnapshotMismatch,
+            restore(&mut host, &short, &mut fresh, None, RATIO).err().unwrap()
+        );
+        // a sync failure during save reports HipFailed; during restore agreement
+        // it cannot reset freshly and stops the group
+        let mut bad_sync = Host {
+            fail_sync: true,
+            ..Host::default()
+        };
+        assert_eq!(
+            SnapshotError::HipFailed,
+            save(&mut bad_sync, &src.main, None, AT, RATIO).err().unwrap()
+        );
+        let mut fresh = caches();
+        assert_eq!(
+            SnapshotError::GroupStopped,
+            restore_agreed(&mut bad_sync, Some(&marked), &mut fresh, None, RATIO, EOS, None)
+                .err()
+                .unwrap()
+        );
     }
 }
