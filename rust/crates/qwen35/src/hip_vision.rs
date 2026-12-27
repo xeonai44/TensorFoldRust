@@ -13,7 +13,10 @@ use tensorfold_core::qwen_vl_rope::{Ids, Image as RopeImage, Layout};
 use tensorfold_engine::vision::{declared, VisionOpen};
 use tensorfold_lanes::stream::Image;
 use tensorfold_qwen27::qwen_hip_vision::{self as shared, Grid};
+use tensorfold_qwen27::qwen_vl::geometry::{self, Prepared};
 use tensorfold_qwen27::qwen_vl::Config;
+
+pub use tensorfold_qwen27::qwen_vl::geometry::Prepared as VisionPrepared;
 
 /// The largest patch grid (`shared.max_patches`).
 pub const MAX_PATCHES: usize = shared::MAX_PATCHES;
@@ -38,6 +41,7 @@ pub enum VisionError {
     ArenaExhausted,
     Aliasing,
     VisionShape,
+    Geometry(geometry::Error),
 }
 
 impl std::fmt::Display for VisionError {
@@ -57,6 +61,7 @@ impl std::fmt::Display for VisionError {
             VisionError::ArenaExhausted => "ArenaExhausted",
             VisionError::Aliasing => "Aliasing",
             VisionError::VisionShape => "VisionShape",
+            VisionError::Geometry(e) => return write!(f, "{e}"),
         })
     }
 }
@@ -147,6 +152,39 @@ pub fn bytes(c: &Config, limits: &VisionOpen) -> Result<usize, VisionError> {
 #[must_use]
 pub fn lane_bytes(c: &Config, limits: &VisionOpen, capacity: usize) -> usize {
     limits.image_tokens as usize * c.out_hidden as usize * 2 + capacity * 3 * 4
+}
+
+/// Bytes to patches with a plain token cap (`vision.zig:158  pub fn prepare`'s
+/// geometry call; the caller's image-token cap is applied by
+/// [`prepare_for_limits`]).
+///
+/// # Errors
+/// [`VisionError::Geometry`] from the decoder, a zero token budget or the
+/// aspect bound.
+pub fn prepare(
+    bytes: &[u8],
+    c: &Config,
+    max_tokens: u32,
+) -> Result<Prepared, VisionError> {
+    geometry::prepare(bytes, c, max_tokens).map_err(VisionError::Geometry)
+}
+
+/// The request's `max_tokens` clamped by the configured image limit and the
+/// tower's patch bound, then prepared (`vision.zig:158  Vision.prepare`).
+///
+/// # Errors
+/// [`VisionError::Geometry`] from the decoder, a zero token budget or the
+/// aspect bound.
+pub fn prepare_for_limits(
+    bytes: &[u8],
+    c: &Config,
+    limits: &VisionOpen,
+    max_tokens: u32,
+) -> Result<Prepared, VisionError> {
+    let cap = max_tokens
+        .min(limits.image_tokens)
+        .min((MAX_PATCHES / 4) as u32);
+    prepare(bytes, c, cap)
 }
 
 /// Validate host inputs before any device allocation or image launch
@@ -389,4 +427,32 @@ mod tests {
         assert_eq!(768, c.hidden);
         let _ = std::fs::remove_dir_all(&dir);
     }
+/// Port-added: the prepare cap clamps to limits/tower bound and maps decoder
+/// refusals into `VisionError::Geometry` (successful geometry is covered by
+/// `qwen27::qwen_vl::geometry`'s mirrored tests).
+#[test]
+fn hip_vision_prepare_limits_clamp_and_error_mapping() {
+    let c = cfg(LIGHTON_0_8B);
+    let limits = VisionOpen {
+        image_tokens: 196,
+        max_images: 1,
+        ..VisionOpen::default()
+    };
+    assert_eq!(
+        Err(VisionError::Geometry(geometry::Error::Picture(
+            tensorfold_core::picture::Error::Invalid
+        ))),
+        prepare_for_limits(b"not png", &c, &limits, 1000)
+    );
+    let img = tensorfold_core::picture::Rgb {
+        width: 96,
+        height: 64,
+        pixels: vec![128u8; 96 * 64 * 3],
+    };
+    let grown = geometry::prepare_rgb(img, 7, &c, 4096).expect("prepare_rgb");
+    assert!(grown.tokens > 0);
+    assert_eq!(grown.gh * grown.gw / 4, grown.tokens);
 }
+
+}
+

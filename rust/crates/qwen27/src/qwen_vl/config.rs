@@ -59,6 +59,24 @@ impl Config {
         self.hidden / self.heads
     }
 
+    /// The checkpoint's picture geometry and normalization: torchvision's
+    /// resize with fused mean/std (`config.zig:37  fn patches`).
+    #[must_use]
+    pub fn patches(&self) -> tensorfold_core::picture_patches::Patches {
+        tensorfold_core::picture_patches::Patches {
+            patch: self.patch,
+            temporal: self.temporal,
+            merge: self.merge,
+            min_pixels: self.min_pixels,
+            max_pixels: self.max_pixels,
+            rescale: self.rescale,
+            mean: self.mean,
+            std: self.std,
+            resize: tensorfold_core::picture_resample::Kind::Torch,
+            fused: true,
+        }
+    }
+
     /// Upstream: `config.zig:46  pub fn patchWidth`.
     pub fn patch_width(&self) -> u32 {
         3 * self.temporal * self.patch * self.patch
