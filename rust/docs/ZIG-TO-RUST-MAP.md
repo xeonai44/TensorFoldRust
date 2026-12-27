@@ -10674,3 +10674,7 @@ FlashNext `hip_native` host subset (constants, Verdict, admit with group/index/T
 ## Ported (Phase 3, three-thousand-two-hundred-and-seventy-second tranche of the synced census -- FlashNext HIP worker message validation)
 
 FlashNext `hip_worker` host subset (Op/from_word/words, step with StepError fixed-word checks, slot_fits) with 2 mirrored security tests + 1 port-added Op round-trip test; flashnext 415 passed / 0 (ADR-322). Gaps: follow loop cache leasing/forward/snapshot/link.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-fourth tranche of the synced census -- FlashNext native/worker host audit hardening)
+
+Hardened `hip_native` refusal error names (`MissingFlashField` -> `MissingFlashTensor`) and docs/anchors, added exact refusal-wording test (group-64, uneven TP, missing tensor), documented saturating prompt-cache cast and unported `check`/`gibs`/`readIndex`; fixed `hip_worker` anchors (ADR-324). flashnext hip_native 5 passed, hip_worker 3 passed, lib 416 passed.

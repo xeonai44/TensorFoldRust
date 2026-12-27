@@ -22,7 +22,7 @@ pub enum Op {
 }
 
 impl Op {
-    /// The operation `word` names, if any (`worker.zig:11  std.enums.fromInt`).
+    /// The operation `word` names, if any (`worker.zig:15  std.enums.fromInt`).
     #[must_use]
     pub fn from_word(word: u32) -> Option<Op> {
         match word {
@@ -40,7 +40,7 @@ impl Op {
     }
 
     /// The fixed words this step reads, including its first
-    /// (`worker.zig:13  const need`).
+    /// (`worker.zig:16  const need`).
     #[must_use]
     pub fn words(self) -> usize {
         match self {
@@ -90,7 +90,7 @@ pub fn step(w: &[u32]) -> Result<Op, StepError> {
 }
 
 /// A begin's cache slot: one this rank's pool holds, or the next (rank 0
-/// leases the lowest slot no stream holds) (`worker.zig:29  pub fn slotFits`).
+/// leases the lowest slot no stream holds) (`worker.zig:27  pub fn slotFits`).
 #[must_use]
 pub fn slot_fits(slot: u32, slots: usize) -> bool {
     u64::from(slot) <= slots as u64

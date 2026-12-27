@@ -3053,3 +3053,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the rank message validation boundary as its own host module with explicit errors and bounds checks.
 
 **Consequences:** Malformed link messages and out-of-range cache slots are refused before indexing on the follower path logic that is ported; device loop remains a documented gap.
+
+## ADR-324: FlashNext native/worker host audit hardening (exact refusal names, anchors, wording tests)
+
+**Context:** T1597 applied the audit findings: `hip_native` maps the Rust index's collapsed `MissingFlashField` to upstream's `MissingFlashTensor` in the "lacks a Flash Next tensor" refusal (documenting the adaptation for `IncompleteFlashAffine`/JSON syntax errors, which the Rust index collapses) and documents `prompt_cache_bytes`'s saturating float cast versus Zig `@intFromFloat`; the module doc now lists `check`/`gibs`/`readIndex` and the long fit refusal among the gaps and scopes admission refusal wording to `admit`; upstream line anchors were corrected (`Refused` 39, `Verdict` 51, `admit` 61, `capacity` 114, `promptCacheBytes` 217, `test promptCacheBytes` 223; worker `fromInt` 15, `need` 16, `slotFits` 27). Added a port-added test asserting exact `admit` refusal text for a group-64 config, world-3 uneven TP split and missing-tensor index. flashnext hip_native 5 passed, hip_worker 3 passed, lib 416 passed / 0; strict clippy clean.
+
+**Decision:** Tighten refusal wording to upstream's error names and document the few Rust index/cast adaptations explicitly, with exact-text tests.
+
+**Consequences:** Native admission refusal text for the common paths is pinned, audit-identified anchor drift is removed, and remaining collapsed error distinctions are documented rather than silent.
