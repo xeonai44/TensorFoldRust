@@ -10667,6 +10667,18 @@ FlashNext `hip_load` host subset (`stem_name`, `DRAFT_IDS`/`draft_ids`, `Span`/`
 
 Hardened `hip_load`: shared `quant::slice::Span` return, proposal_vocab error docs, corrected upstream anchors, single embedded draft table via `proposal_table::TEXT`/`engine::DEFAULT_DRAFT_VOCAB` with duplicate fixture removed (ADR-320). flashnext hip_load 4 passed, proposal_table 1 passed.
 
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-first tranche of the synced census -- FlashNext HIP native admission host verdict)
+
+FlashNext `hip_native` host subset (constants, Verdict, admit with group/index/TP/fit refusals, capacity, prompt_cache_bytes) with 2 mirrored admission tests + mirrored promptCacheBytes test + 1 port-added capacity test; flashnext 412 passed / 0 (ADR-321). Gaps: open/follow/prepare/cardRoom/lanesOf device runtime.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-second tranche of the synced census -- FlashNext HIP worker message validation)
+
+FlashNext `hip_worker` host subset (Op/from_word/words, step with StepError fixed-word checks, slot_fits) with 2 mirrored security tests + 1 port-added Op round-trip test; flashnext 415 passed / 0 (ADR-322). Gaps: follow loop cache leasing/forward/snapshot/link.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-fourth tranche of the synced census -- FlashNext native/worker host audit hardening)
+
+Hardened `hip_native` refusal error names (`MissingFlashField` -> `MissingFlashTensor`) and docs/anchors, added exact refusal-wording test (group-64, uneven TP, missing tensor), documented saturating prompt-cache cast and unported `check`/`gibs`/`readIndex`; fixed `hip_worker` anchors (ADR-324). flashnext hip_native 5 passed, hip_worker 3 passed, lib 416 passed.
+
 ## Gate follow-up to the three-thousand-two-hundred-and-sixty-ninth and three-thousand-two-hundred-and-seventieth tranches
 
 T1591–T1592 were gated together on `port-t1591-flashnext-hip-load-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9948 passed / 0 failed / 19 ignored.
