@@ -39,6 +39,7 @@ pub mod hip_facts;
 pub mod hip_model;
 pub mod hip_ngram;
 pub mod hip_plan;
+pub mod hip_tables;
 pub mod hip_tensors;
 // The runner binds the Metal host, macOS alone.
 pub mod config;

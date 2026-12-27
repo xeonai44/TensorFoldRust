@@ -10646,3 +10646,15 @@ Hardened `hip_vision::prepare` (limits clamp + explicit `prepare_cap`), bounded 
 ## Gate follow-up to the three-thousand-two-hundred-and-sixty-fifth and three-thousand-two-hundred-and-sixty-sixth tranches
 
 T1584–T1585 were gated together on `port-t1584-qwen-vl-geometry` with `RUST_TEST_THREADS=8`. The first full workspace test run hit a parallel collision in an existing CLI `info` test (`tf-info-config-<pid>-<nanos>` scratch directory shared by concurrent `run_config` tests; passes standalone). The full rerun passed: 211 `test result:` lines, zero `FAILED`, summed 9935 passed / 0 failed / 19 ignored. Strict all-target clippy, `cargo check --workspace` and `cargo doc --workspace --no-deps` exited 0.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixty-seventh tranche of the synced census -- FlashNext HIP n-gram tables host gather and shard split)
+
+FlashNext `hip_tables` (Shard/Rows/Workers: word/table bytes, split/locate, spans, gather over page warmer and host pool) with 6 mirrored host tests and `host_pool::Pool::calls`; flashnext lib 401 passed / 0 (ADR-317). Gaps: mapped-checkpoint Tables.init/deinit, quant validation, device upload, allocator-failure tests.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixty-eighth tranche of the synced census -- FlashNext tables host gather and host_pool audit hardening)
+
+Hardened pooled gather (per-part owned staging/output, per-part warm/copy order, honest adaptation docs), added pool cold-path bad-row and non-wide split pool tests, and made `host_pool` panic-safe (`catch_unwind` part errors, poison-tolerant locks, non-panicking Drop); correct upstream anchors (ADR-318). flashnext hip_tables 8 passed, host_pool 6 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-sixty-seventh and three-thousand-two-hundred-and-sixty-eighth tranches
+
+T1587–T1589 were gated together on `port-t1587-flashnext-tables-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9944 passed / 0 failed / 19 ignored.
