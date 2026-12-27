@@ -38,10 +38,12 @@ pub mod hip_checkpoint;
 pub mod hip_facts;
 pub mod hip_load;
 pub mod hip_model;
+pub mod hip_native;
 pub mod hip_ngram;
 pub mod hip_plan;
 pub mod hip_tables;
 pub mod hip_tensors;
+pub mod hip_worker;
 // The runner binds the Metal host, macOS alone.
 pub mod config;
 pub mod constraint_state;
