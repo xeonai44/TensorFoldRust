@@ -15,10 +15,10 @@ use crate::hip_model::Dims;
 pub const WINDOW_ROWS: usize = MAX_WINDOW;
 
 /// Slots a window's plan runs: the window, then an empty slot that stops its
-/// wave writing the state back (`gdn_replay.zig:16  const slots`).
+/// wave writing the state back (`gdn_replay.zig:19  const slots`).
 pub const SLOTS: usize = 2;
 
-/// Why a window plan was refused (`gdn_replay.zig:89  error.UnsupportedPlan`).
+/// Why a window plan was refused (`gdn_replay.zig:90  error.UnsupportedPlan`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanError {
     UnsupportedPlan,
@@ -33,7 +33,7 @@ impl std::fmt::Display for PlanError {
 impl std::error::Error for PlanError {}
 
 /// Whether this model's shapes are the plan kernels': key dim 128, eight
-/// value rows a wave, gated heads (`gdn_replay.zig:26  pub fn supported`).
+/// value rows a wave, gated heads (`gdn_replay.zig:22  pub fn supported`).
 #[must_use]
 pub fn supported(d: &Dims, layers: usize) -> bool {
     d.key_dim == 128
@@ -77,20 +77,20 @@ impl Layout {
     }
 
     /// Words a slot's descriptor takes: cached positions, the last kept final
-    /// row, two addresses a layer (`gdn_replay.zig:47  pub fn desc`).
+    /// row, two addresses a layer (`gdn_replay.zig:50  pub fn desc`).
     #[must_use]
     pub fn desc(layers: usize) -> usize {
         2 * (2 + 2 * layers)
     }
 
     /// Where the descriptors start (eight-byte aligned)
-    /// (`gdn_replay.zig:52  fn start`).
+    /// (`gdn_replay.zig:55  fn start`).
     fn start(layers: usize) -> usize {
         align_forward(Layout::of(layers).words, 2)
     }
 
     /// Every word of the plan: its control words, then a descriptor a slot
-    /// (`gdn_replay.zig:57  pub fn total`).
+    /// (`gdn_replay.zig:60  pub fn total`).
     #[must_use]
     pub fn total(layers: usize) -> usize {
         Layout::start(layers) + SLOTS * Layout::desc(layers)
@@ -114,7 +114,8 @@ pub struct Kept {
 
 /// One stream's window plan geometry: the round's words, descriptors and the
 /// rows its keep reads again (`gdn_replay.zig:65  pub const Plan`, host
-/// fields).
+/// fields); `fill` (host-side control/descriptor writes, `gdn_replay.zig:171`)
+/// is also not ported yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub layers: usize,
@@ -129,7 +130,7 @@ pub struct Plan {
     pub kept_stride: usize,
     pub samples_stride: usize,
     /// Device addresses of the kept rows, samples, plan words and kept
-    /// control words (`gdn_replay.zig:84-88`; 0 when not mapped).
+    /// control words (`gdn_replay.zig:80-87`; 0 when not mapped).
     pub kept: u64,
     pub samples: u64,
     pub dev: u64,
@@ -139,7 +140,7 @@ pub struct Plan {
 
 impl Plan {
     /// A plan's host geometry for `dims`, refusing shapes the plan kernels do
-    /// not take (`gdn_replay.zig:90  pub fn init`'s check and field setup;
+    /// not take (`gdn_replay.zig:89  pub fn init`'s check and field setup;
     /// device buffer allocation stays on the HIP engine).
     ///
     /// # Errors
@@ -170,7 +171,7 @@ impl Plan {
     }
 
     /// Device bytes a stream's plan takes, whether or not one is made
-    /// (`gdn_replay.zig:127  pub fn bytes`).
+    /// (`gdn_replay.zig:128  pub fn bytes`).
     #[must_use]
     pub fn bytes(dims: &Dims) -> usize {
         let width = dims.key_heads * dims.key_dim
@@ -182,7 +183,7 @@ impl Plan {
             + 4 * WINDOW_ROWS * dims.conv_width() * dims.layers
     }
 
-    /// Device bytes the slots take (`gdn_replay.zig:259  Slots.bytes`).
+    /// Device bytes the slots take (`gdn_replay.zig:269  Slots.bytes`).
     #[must_use]
     pub fn slots_bytes(dims: &Dims, streams: usize) -> usize {
         Plan::bytes(dims) * streams.max(1)
@@ -242,7 +243,7 @@ mod tests {
         assert_eq!(l.snaps, l.ptr + 2 * SLOTS);
         assert_eq!(l.words, l.snaps + 4 * 48);
         assert!(Layout::start(48) % 2 == 0);
-        assert_eq!(2 * (2 + 2 * 48), Layout::desc(48));
+        assert_eq!(Layout::desc(48), 2 * (2 + 2 * 48));
         assert_eq!(Layout::start(48) + SLOTS * Layout::desc(48), Layout::total(48));
     }
 
@@ -326,6 +327,13 @@ mod tests {
         );
         assert_eq!(Plan::bytes(&d), Plan::slots_bytes(&d, 1));
         assert_eq!(Plan::bytes(&d) * 3, Plan::slots_bytes(&d, 3));
+        // section strides advance per layer and the samples start after each layer's stride
+        let mut p = p;
+        p.kept = 0x1000;
+        p.samples = 0x2000;
+        p.rows = 2;
+        assert_eq!(0x1000 + p.kept_stride as u64, p.kept_of(1, 0).k);
+        assert_eq!(0x2000 + 2 * p.samples_stride as u64, p.samples_of(2));
         let mut bad = d;
         bad.key_dim = 64;
         assert_eq!(Err(PlanError::UnsupportedPlan), Plan::geometry(&bad));

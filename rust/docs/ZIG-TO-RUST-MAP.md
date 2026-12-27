@@ -10686,3 +10686,7 @@ Hardened `hip_native` refusal error names (`MissingFlashField` -> `MissingFlashT
 ## Gate follow-up to the three-thousand-two-hundred-and-sixty-ninth and three-thousand-two-hundred-and-seventieth tranches
 
 T1591–T1592 were gated together on `port-t1591-flashnext-hip-load-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9948 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-fifth tranche of the synced census -- FlashNext HIP DeltaNet replay host audit hardening)
+
+Corrected `hip_gdn` upstream anchors, documented unported host-side `fill`, aligned assertion order and extended geometry test with per-layer kept/samples stride checks (ADR-325). No new tests; flashnext hip_gdn 4 passed, lib 420 passed.

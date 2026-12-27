@@ -3069,3 +3069,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Tighten refusal wording to upstream's error names and document the few Rust index/cast adaptations explicitly, with exact-text tests.
 
 **Consequences:** Native admission refusal text for the common paths is pinned, audit-identified anchor drift is removed, and remaining collapsed error distinctions are documented rather than silent.
+
+## ADR-325: FlashNext HIP DeltaNet replay host audit hardening (anchors, fill gap, offset coverage)
+
+**Context:** T1599 applied the read-only audit of `hip_gdn`: corrected upstream line anchors (`slots` 19, `supported` 22, `desc` 50, `start` 55, `total` 60, `UnsupportedPlan` 90, `init` 89, `bytes` 128, `Slots.bytes` 269, Plan address fields 80-87), documented that upstream's host-side `fill` (control/descriptor writes) is also not yet ported, aligned the `Layout::desc` assertion order with upstream, and extended the port-added geometry test with per-layer `kept_of`/`samples_of` stride assertions. The audit found the ported arithmetic, supported shape checks, alignment and three mirrored tests faithful; no behavioural divergence. flashnext hip_gdn 4 passed; strict clippy clean.
+
+**Decision:** Keep the faithful host port and close the documentation/coverage audit items without changing geometry semantics.
+
+**Consequences:** The remaining `fill` host-side gap is explicit and the layout/address math and supported-shape boundaries are documented and gated.
