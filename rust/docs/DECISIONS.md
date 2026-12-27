@@ -2925,3 +2925,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add the forward host module with safe owned Rust; clippy clean.
 
 **Consequences:** DeepSeek V4.1 Metal round command-buffer cuts and Engram call geometry are gated.
+
+## ADR-307: DeepSeek V4.1 Metal glue host argument checks and RoPE spectra are ported
+
+**Context:** T1570 added deepseekv41 `metal_glue_host` porting the host subsets of `metal/glue.zig` (kernel names, checkEmbed, checkRope), `metal/mv.zig` (Call/check) and `metal/glue_k.zig` (ropeInPlace, ropeCheck, RopeSpec, ropeFreqs, ropeRow, ropeTable), with mirrored embed/rope/mv/spectra tests and 1 labelled port-added in-place call test. Metal pipeline creation/encoders/dispatch stay device-bound. deepseekv41 lib 382 passed / 0 (17 ignored); clippy clean.
+
+**Decision:** Add the glue host module with safe owned Rust; clippy clean.
+
+**Consequences:** DeepSeek V4.1 Metal glue kernel names, embed/rope/matvec shape refusals, in-place rope strides, sliding/compressed/YaRN spectra and RoPE table generation are gated.
+
+## ADR-308: DeepSeek V4.1 Metal early-pick host race predicate is ported
+
+**Context:** T1571 added deepseekv41 `metal_early_host` porting `early_picks.zig`'s `raced` predicate over `tensorfold_lanes::sampling::Sampling`, with its mirrored test. Key-base derivation (`bases`) needs the lanes keyBase helper not carried by this port, and Metal pipelines/encoders stay device-bound. deepseekv41 lib 383 passed / 0 (17 ignored); clippy clean.
+
+**Decision:** Add the host race predicate with safe owned Rust; clippy clean.
+
+**Consequences:** DeepSeek V4.1 Metal keyed early-pick host eligibility decisions are gated.
