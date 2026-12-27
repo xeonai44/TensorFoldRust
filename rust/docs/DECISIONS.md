@@ -3173,3 +3173,27 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Guarantee the descriptor ABI, remove the per-row allocation regression and tighten documentation per audit.
 
 **Consequences:** ByteHinge directory layout is ABI-stable, host planning scales without per-row heap churn, and docs accurately scope host versus device behavior.
+
+## ADR-338: DeepSeek V4.1 planner-verdict translation to lane-host waits and refusal words is ported
+
+**Context:** T1618 added `deepseekv41::sched_verdict`, a port of `zig/src/families/deepseek_v41/sched_verdict.zig` (32 lines): `held` maps `kv_sched::Verdict` to `lane_rounds::Verdict` (Admit; Wait -> `KvPool` when `pool_waits` advanced else `MemoryFloor`; Skip -> `PrefillConcurrent`; Refuse -> lane final with words), and `short` formats a memory refusal's priced need and usable bytes above the floor in GiB with two decimals, saturating usable to 0 GiB. Ported three host tests: a port-added mapping test over every verdict kind, an adaptation of the ledger's "memory refusals in one pass each keep their own GiB words" at the wording layer, and the mirrored real-`kv_sched::Planner` test (`refuse_s` wait then memory refusal with exact `3.00/2.75/6.00` wording and `mem_refused == 1`). deepseekv41 sched_verdict 3 passed; strict clippy clean. Gaps: the lane-host/load-ledger round-loop integration tests (Rig over `api.LaneHost`/`Ledger`) and submit/step plumbing stay runtime gaps.
+
+**Decision:** Port the pure planner-to-lane translation and refusal wording, adapting ledger-integration assertions to direct wording/planner tests without inventing a server dependency.
+
+**Consequences:** DeepSeek V4.1 wait reasons (KV pool vs memory floor vs long-prompt skip), refusal tagging and exact memory-floor GiB wording are gated against the real host planner in Rust.
+
+## ADR-339: DeepSeek sched_verdict audit anchor corrections and adaptation notes
+
+**Context:** T1619 applied the read-only audit of `sched_verdict`: the audit found the wait/skip mapping, exact refusal strings, GiB formatting/rounding, saturation, rare function/API adaptations and the mirrored real-Planner test faithful; it corrected four upstream anchors (`held` 7, `short` 24, tests 181 and 197) and documented the Rust saturating floor cast and infallible-`format!` difference from Zig's `@intFromFloat` trap and OOM fallback sentence. No behavioural changes.
+
+**Decision:** Keep the faithful host port and align documentation with upstream lines and the accepted Rust adaptations.
+
+**Consequences:** Planner-verdict docs point at exact upstream declarations and the floor-cast/OOM differences are explicit.
+
+## ADR-340: Host-portable completion status and device/runtime blocker census
+
+**Context:** T1620 records the completion state after the T1618–T1619 sched_verdict tranche and the final integrated workspace gate (211 result lines, 9993 passed / 0 failed / 19 ignored; strict all-target clippy, check and doc exit 0). All host-portable modules identified in the synced census are ported except the explicitly bounded remaining items listed below. Remaining gaps are either (a) host-harness work that requires a runtime/threading/ledger design or a separate large host simulator, or (b) device/runtime/network/codec work that cannot run in the host test environment.
+
+**Decision:** Record the remaining host-portable gaps and the device/runtime blocker census in `ZIG-TO-RUST-MAP.md` so future tranches can pick them up without re-auditing the whole tree.
+
+**Consequences:** The Rust port's host-complete boundary is explicit: every remaining gap is named with its upstream location, test count or device domain, and the final gate result is recorded.
