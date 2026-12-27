@@ -62,6 +62,7 @@ pub mod hip_costs;
 pub mod hip_draft_config;
 pub mod hip_draft_context;
 pub mod hip_draft_select;
+pub mod hip_draft_weights;
 pub mod hip_memory;
 pub mod hip_prefix;
 pub mod hip_prompt_rows;
