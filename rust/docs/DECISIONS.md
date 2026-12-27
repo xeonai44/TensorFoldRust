@@ -2941,3 +2941,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add the host race predicate with safe owned Rust; clippy clean.
 
 **Consequences:** DeepSeek V4.1 Metal keyed early-pick host eligibility decisions are gated.
+
+## ADR-309: DeepSeek V4.1 KV split host Exchange and split_test host walks are ported
+
+**Context:** T1573 added the host `Exchange` to deepseekv41 `kv_split` (`init` with communicator `var_agreed`, `packs`, `window` with optional dedup coverage, `dense_packed`, `dense`, `history`, `union_block` over `HostMemory` and the fabric `tp::host` collective), mapped fabric collective errors into `kv_split::Error` (`Comm`, plus `BufferTooShort` guards), and added `kv_split_host` (`cfg(test)`) mirroring `split_test.zig`: dense row-mode and capped union exchanges on 2/3 ranks with seeded selections, and packed/dedup/dense/history exchanges over both split families (random/one_owner/padded selections, `var_refuse` run, dedup scratch reset and history bounds). Random selections use a deterministic SplitMix64 replica of upstream's PRNG distribution; all row bytes and token counts are validated against the replicated pool values. deepseekv41 lib 385 passed / 0 (17 ignored); strict clippy clean. Gaps: device `Kernels` vtable/collectives and NCCL/RoCE transports; `split_roce_test.zig` transport/MR tests.
+
+**Decision:** Add host Exchange over safe `HostMemory` buffers and fabric host collectives; keep device transports separate; clippy clean.
+
+**Consequences:** DeepSeek V4.1 KV split dense/packed/dedup/history/union host exchange orchestration and its split_test host walks (including `TF_DSV41_KV_SPLIT_COMPACT`/dedup/history behaviour) are gated.
