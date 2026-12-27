@@ -36,6 +36,7 @@ pub mod tp_settings;
 pub mod hip_cache;
 pub mod hip_checkpoint;
 pub mod hip_facts;
+pub mod hip_load;
 pub mod hip_model;
 pub mod hip_ngram;
 pub mod hip_plan;

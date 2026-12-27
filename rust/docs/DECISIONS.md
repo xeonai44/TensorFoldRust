@@ -3021,3 +3021,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Harden the ported host pool boundary for Rust panics and remove the shared gather lock while keeping the upstream-visible errors and counters.
 
 **Consequences:** Rust callers cannot hang the pool or double-panic in `Drop` if a part panics, and pooled gathers do not serialize on one global output lock; the zero-copy worker page-fault spread remains a `'static` task adaptation gap.
+
+## ADR-319: FlashNext HIP load host helpers (draft vocabulary ids/spans and MTP names) are ported
+
+**Context:** T1591 added `flashnext::hip_load`, the pure-host subset of `zig/src/families/flashnext/hip/load.zig` (454 lines): `stem_name` (`load.zig:20`), `DRAFT_IDS`/`draft_ids` over the cmp-verified `proposal_table::TEXT` with the legacy recipe (`vocab = 248320`, defaults) via `tensorfold_core::proposal_legacy`, `Span`/`draft_spans` contiguous stored-row spans, and `MtpNames`/`mtp_names` built from `hip_tensors::mtp` suffixes under the index root, with all three mirrored upstream host tests (79591 ids, ids hash `998317c3…` and spans covering every id, MTP names for `language_model.mtp` and top-level `mtp` after `index::mtp_root`) plus a port-added `stem_name` join test. `Tables` already lives in `hip_checkpoint`. flashnext lib 408 passed / 0; strict clippy clean. Gaps: mapped-checkpoint `load`/`Weights`/`aroundOne`, device uploads and quant stacking.
+
+**Decision:** Port the checkpoint-independent loader helpers over the existing proposal-vocabulary, tensors, index and checkpoint-name modules without duplicating tables or parsing logic.
+
+**Consequences:** FlashNext's draft vocabulary identity (length/hash/spans) and MTP tensor naming under both index root spellings are gated in Rust.
+
+## ADR-320: FlashNext HIP load host audit hardening (shared Span, single embedded table)
+
+**Context:** T1592 applied the audit findings to `hip_load` and the draft table: `draft_spans` now returns the shared `tensorfold_core::quant::slice::Span` (`usize` endpoints, matching `load.zig:13 const Span = quant.Span`) so spans feed `quant::slice::take_rows` directly; the `draft_ids`/`draft_spans` error docs name `proposal_vocab::Error` and its legacy variants; upstream anchors were corrected (`Span` at `load.zig:13`, `draftSpans` at `load.zig:295`); `proposal_table::TEXT` now embeds the single tracked `kernels/flashnext/draft_vocab_default.txt` (cmp-verified against upstream), `engine::DEFAULT_DRAFT_VOCAB` aliases it, and the duplicate `tests/fixtures/draft_vocab_default.txt` was removed. flashnext hip_load 4 passed, proposal_table 1 passed; strict clippy clean.
+
+**Decision:** Use the core span type and one canonical embedded draft vocabulary instead of module-local duplicates.
+
+**Consequences:** Draft spans are directly consumable by the quant slicing path and the served default vocabulary and loader draft ids cannot drift.
