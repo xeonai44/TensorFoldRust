@@ -342,7 +342,7 @@ pub struct Search<T> {
 
 /// The first whole header at/after `from`, and where to search again (the
 /// first cut-off header, or before a late tag).
-fn search_heads<'a, T>(t: &'a [u8], from: usize, at: fn(&'a [u8], usize) -> Probe<T>) -> Search<T> {
+pub(crate) fn search_heads<'a, T>(t: &'a [u8], from: usize, at: fn(&'a [u8], usize) -> Probe<T>) -> Search<T> {
     let mut i = from;
     let mut first_more: Option<usize> = None;
     while let Some(p) = index_of(t, i, MARK) {

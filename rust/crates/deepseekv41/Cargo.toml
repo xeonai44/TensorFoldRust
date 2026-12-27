@@ -12,3 +12,6 @@ tensorfold-engine = { path = "../engine" }
 tensorfold-lanes = { path = "../lanes" }
 sha2.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[dev-dependencies]
+base64 = "0.22"
