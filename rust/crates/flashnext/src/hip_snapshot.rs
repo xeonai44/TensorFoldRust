@@ -1,0 +1,846 @@
+//! A stream's state after its first `at` prompt tokens, copied to host memory
+//! and back: the prompt cache's entries.
+//!
+//! Host subset of `zig/src/families/flashnext/hip/snapshot.zig` (224 lines)
+//! and the host-memory tests of `state_test.zig` (362 lines). Device copies
+//! are abstracted as [`MemCopy`] over [`HostCaches`] memory; agreement uses
+//! the ported `hip::collective` link. Cache pools, engine graph choice,
+//! failing-allocator walks and device stream/runtime handles stay gaps.
+
+use crate::hip_cache::Layout;
+use tensorfold_hip::collective::{every_rank, Link};
+
+/// Why a snapshot copy or restore was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotError {
+    SnapshotNotAtMark,
+    SnapshotTooLong,
+    SnapshotMismatch,
+    /// A copy or fill/sync operation failed (`snapshot.zig:14,26,45  hip.runtime.check`).
+    HipFailed,
+    /// No rank could resume and not every rank could be made fresh.
+    GroupStopped,
+    /// No rank resumed or one failed; every rank was made fresh and retries.
+    RestoreRefused,
+}
+
+impl std::fmt::Display for SnapshotError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            SnapshotError::SnapshotNotAtMark => "SnapshotNotAtMark",
+            SnapshotError::SnapshotTooLong => "SnapshotTooLong",
+            SnapshotError::SnapshotMismatch => "SnapshotMismatch",
+            SnapshotError::HipFailed => "HipFailed",
+            SnapshotError::GroupStopped => "GroupStopped",
+            SnapshotError::RestoreRefused => "RestoreRefused",
+        })
+    }
+}
+
+impl std::error::Error for SnapshotError {}
+
+/// The memory copies a snapshot performs: device-to-host (`down`),
+/// host-to-device (`up`), a fill (`memset`) and a stream sync.
+///
+/// Upstream: the `hip.Runtime` API calls behind `Copy` (`snapshot.zig:7`).
+/// The port keeps the copy seam host-safe so tests can inject failures and a
+/// bounce buffer.
+pub trait MemCopy {
+    /// `dst.len` bytes from device memory.
+    ///
+    /// # Errors
+    /// [`SnapshotError::HipFailed`] when the copy fails.
+    fn down(&mut self, dst: &mut [u8], src: &[u8]) -> Result<(), SnapshotError>;
+
+    /// `src` bytes to device memory.
+    ///
+    /// # Errors
+    /// [`SnapshotError::HipFailed`] when the copy fails.
+    fn up(&mut self, dst: &mut [u8], src: &[u8]) -> Result<(), SnapshotError>;
+
+    /// Fills device memory with `value`.
+    ///
+    /// # Errors
+    /// [`SnapshotError::HipFailed`] when the fill fails.
+    fn memset(&mut self, dst: &mut [u8], value: u8) -> Result<(), SnapshotError>;
+
+    /// Waits for the stream to idle.
+    ///
+    /// # Errors
+    /// [`SnapshotError::HipFailed`] when the sync fails.
+    fn sync(&mut self) -> Result<(), SnapshotError>;
+}
+
+/// One span of a cache's device memory a state at `at` holds
+/// (`snapshot.zig:56  const Region`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub offset: usize,
+    pub len: usize,
+}
+
+/// The spans of `l` holding the state at `at`: the sparse layers' first `at`
+/// rows a kv head at a time, the rest whole (`snapshot.zig:59  fn regions`).
+#[must_use]
+pub fn regions(l: &Layout, at: usize, ratio: usize) -> Vec<Region> {
+    let kv_heads = l.kv_heads;
+    let hd_bytes = l.head_dim * l.act;
+    let di_bytes = l.index_dim * l.act;
+    let mut out = Vec::new();
+    let mut base: usize = 0;
+    for _ in 0..l.sparse {
+        for kv in 0..2 {
+            for h in 0..kv_heads {
+                out.push(Region {
+                    offset: base + kv * l.kv_bytes + h * l.cap * hd_bytes,
+                    len: at * hd_bytes,
+                });
+            }
+        }
+        out.push(Region {
+            offset: base + 2 * l.kv_bytes,
+            len: at * di_bytes,
+        });
+        out.push(Region {
+            offset: base + 2 * l.kv_bytes + l.raw_bytes,
+            len: at / ratio * di_bytes,
+        });
+        base += 2 * l.kv_bytes + l.raw_bytes + l.pooled_bytes;
+    }
+    out.push(Region {
+        offset: base,
+        len: l.bytes() - base,
+    });
+    out
+}
+
+/// A stream's caches in host memory (`cache.zig`'s `Caches` fields the
+/// snapshot code reads; the device handle is omitted).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostCaches {
+    pub layout: Layout,
+    pub mem: Vec<u8>,
+    pub len: usize,
+    pub pooled: usize,
+    pub history: [i64; 2],
+    pub id: u32,
+}
+
+impl HostCaches {
+    /// Fresh caches: zeros, no positions, eos before any row
+    /// (`state_test.zig:109  fn caches`).
+    #[must_use]
+    pub fn new(layout: Layout, eos: i64) -> HostCaches {
+        HostCaches {
+            mem: vec![0u8; layout.bytes()],
+            layout,
+            len: 0,
+            pooled: 0,
+            history: [eos, eos],
+            id: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.mem
+    }
+
+    #[must_use]
+    pub fn bytes_mut(&mut self) -> &mut [u8] {
+        &mut self.mem
+    }
+
+    /// Makes the caches a new stream's (`cache.zig  Caches.reset`):
+    /// zeros, no positions, eos before any row.
+    ///
+    /// # Errors
+    /// [`SnapshotError::HipFailed`] when the fill or stream sync fails.
+    pub fn reset(&mut self, copy: &mut dyn MemCopy, eos: i64) -> Result<(), SnapshotError> {
+        copy.sync()?;
+        copy.memset(&mut self.mem, 0)?;
+        self.len = 0;
+        self.pooled = 0;
+        self.history = [eos, eos];
+        Ok(())
+    }
+}
+
+/// A kept state's bytes on the host (`snapshot.zig:76  pub const Saved`).
+pub struct Saved {
+    pub at: u32,
+    pub pooled: usize,
+    pub history: [i64; 2],
+    pub main: Vec<u8>,
+    pub head: Vec<u8>,
+    /// The slot the other ranks keep their own copy under.
+    pub slot: u32,
+}
+
+impl Saved {
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        (self.main.len() + self.head.len()) as u64
+    }
+}
+
+/// `side`: the part past the sparse layers (the last region) from a side
+/// buffer instead (`snapshot.zig:90  fn copyOut`; `forward.Mark`).
+fn copy_out(
+    copy: &mut dyn MemCopy,
+    c: &HostCaches,
+    at: usize,
+    ratio: usize,
+    side: Option<&[u8]>,
+) -> Result<Vec<u8>, SnapshotError> {
+    let list = regions(&c.layout, at, ratio);
+    let n: usize = list.iter().map(|r| r.len).sum();
+    let mut out = vec![0u8; n];
+    let mut off = 0usize;
+    for (i, r) in list.iter().enumerate() {
+        let last = i + 1 == list.len();
+        let src = match (side, last) {
+            (Some(s), true) => s,
+            _ => &c.mem[r.offset..r.offset + r.len],
+        };
+        if src.len() < r.len {
+            return Err(SnapshotError::SnapshotMismatch);
+        }
+        if r.len > 0 {
+            copy.down(&mut out[off..off + r.len], &src[..r.len])?;
+        }
+        off += r.len;
+    }
+    Ok(out)
+}
+
+fn copy_in(
+    copy: &mut dyn MemCopy,
+    c: &mut HostCaches,
+    at: usize,
+    ratio: usize,
+    bytes: &[u8],
+) -> Result<(), SnapshotError> {
+    let list = regions(&c.layout, at, ratio);
+    let mut off = 0usize;
+    for r in &list {
+        if off + r.len > bytes.len() {
+            return Err(SnapshotError::SnapshotMismatch);
+        }
+        if r.len > 0 {
+            copy.up(&mut c.mem[r.offset..r.offset + r.len], &bytes[off..off + r.len])?;
+        }
+        off += r.len;
+    }
+    if off != bytes.len() {
+        return Err(SnapshotError::SnapshotMismatch);
+    }
+    Ok(())
+}
+
+/// Saves `c` (and the head's `head`) after `at` prompt tokens; the stream is
+/// idle (`snapshot.zig:119  pub fn save`).
+///
+/// # Errors
+/// [`SnapshotError::SnapshotNotAtMark`] when `c.len != at`, or a copy/sync
+/// failure.
+#[allow(clippy::too_many_arguments, reason = "mirrors upstream save/saveFrom parameters")]
+pub fn save(
+    copy: &mut dyn MemCopy,
+    c: &HostCaches,
+    head: Option<&HostCaches>,
+    at: usize,
+    ratio: usize,
+) -> Result<Saved, SnapshotError> {
+    copy.sync()?;
+    if c.len != at {
+        return Err(SnapshotError::SnapshotNotAtMark);
+    }
+    save_from(copy, c, head, at, ratio, None, c.pooled, c.history)
+}
+
+/// The state at `at` inside the last prompt chunk (`forward.Mark`): rows
+/// below it from the caches, the rest from `side`
+/// (`snapshot.zig:133  pub fn saveMarked`).
+///
+/// # Errors
+/// [`SnapshotError::SnapshotNotAtMark`] when `c.len <= at`, or a copy/sync
+/// failure.
+#[allow(clippy::too_many_arguments, reason = "mirrors upstream saveMarked's Mark arguments")]
+pub fn save_marked(
+    copy: &mut dyn MemCopy,
+    c: &HostCaches,
+    head: Option<&HostCaches>,
+    at: usize,
+    ratio: usize,
+    side: &[u8],
+    history: [i64; 2],
+) -> Result<Saved, SnapshotError> {
+    copy.sync()?;
+    if c.len <= at {
+        return Err(SnapshotError::SnapshotNotAtMark);
+    }
+    save_from(copy, c, head, at, ratio, Some(side), at / ratio, history)
+}
+
+#[allow(clippy::too_many_arguments, reason = "mirrors upstream saveFrom parameters")]
+fn save_from(
+    copy: &mut dyn MemCopy,
+    c: &HostCaches,
+    head: Option<&HostCaches>,
+    at: usize,
+    ratio: usize,
+    side: Option<&[u8]>,
+    pooled: usize,
+    history: [i64; 2],
+) -> Result<Saved, SnapshotError> {
+    let main = copy_out(copy, c, at, ratio, side)?;
+    let h = match head {
+        Some(hc) => copy_out(copy, hc, at, ratio, None)?,
+        None => Vec::new(),
+    };
+    Ok(Saved {
+        at: at as u32,
+        pooled,
+        history,
+        main,
+        head: h,
+        slot: 0,
+    })
+}
+
+/// `saved` made the live state of `c` and `head`, or a failure part way
+/// through that leaves either changed (`snapshot.zig:171  fn restore`).
+///
+/// # Errors
+/// [`SnapshotError::SnapshotTooLong`], [`SnapshotError::SnapshotMismatch`] or
+/// a copy/sync failure.
+#[allow(clippy::too_many_arguments, reason = "mirrors upstream restore parameters")]
+pub fn restore(
+    copy: &mut dyn MemCopy,
+    saved: &Saved,
+    c: &mut HostCaches,
+    mut head: Option<&mut HostCaches>,
+    ratio: usize,
+) -> Result<(), SnapshotError> {
+    copy.sync()?;
+    if saved.at as usize + 1 > c.layout.cap {
+        return Err(SnapshotError::SnapshotTooLong);
+    }
+    let at = saved.at as usize;
+    copy_in(copy, c, at, ratio, &saved.main)?;
+    if let Some(h) = head.as_mut() {
+        copy_in(copy, h, at, ratio, &saved.head)?;
+    }
+    c.len = at;
+    c.pooled = saved.pooled;
+    c.history = saved.history;
+    if let Some(h) = head.as_mut() {
+        h.len = at;
+        h.pooled = at / ratio;
+    }
+    Ok(())
+}
+
+/// `saved` (null: no copy here) restored on every rank or none: all resume
+/// from it, or all start over (`RestoreRefused`)
+/// (`snapshot.zig:194  pub fn restoreAgreed`).
+///
+/// # Errors
+/// [`SnapshotError::RestoreRefused`] or [`SnapshotError::GroupStopped`].
+#[allow(clippy::too_many_arguments, reason = "mirrors upstream restoreAgreed parameters")]
+pub fn restore_agreed(
+    copy: &mut dyn MemCopy,
+    saved: Option<&Saved>,
+    c: &mut HostCaches,
+    mut head: Option<&mut HostCaches>,
+    ratio: usize,
+    eos: i64,
+    link: Option<&dyn Link>,
+) -> Result<(), SnapshotError> {
+    let mine = match saved {
+        Some(v) => restore(copy, v, c, head.as_deref_mut(), ratio),
+        None => Err(SnapshotError::RestoreRefused),
+    };
+    let mine_step = match &mine {
+        Ok(()) => Ok(()),
+        Err(_) => Err("RestoreFailed"),
+    };
+    if every_rank(link, mine_step) {
+        return Ok(());
+    }
+    // a part-restored rank, and every rank that restored beside one that
+    // failed, starts the prompt over from zero
+    let fresh_step = restore_fresh(copy, c, head, eos);
+    let fresh_status = match &fresh_step {
+        Ok(()) => Ok(()),
+        Err(_) => Err("FreshFailed"),
+    };
+    if !every_rank(link, fresh_status) {
+        return Err(SnapshotError::GroupStopped);
+    }
+    Err(SnapshotError::RestoreRefused)
+}
+
+fn restore_fresh(
+    copy: &mut dyn MemCopy,
+    c: &mut HostCaches,
+    head: Option<&mut HostCaches>,
+    eos: i64,
+) -> Result<(), SnapshotError> {
+    copy.sync()?;
+    c.reset(copy, eos)?;
+    if let Some(h) = head {
+        h.reset(copy, eos)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Gate;
+    use crate::hip_model::{Act, Dims};
+    use std::cell::Cell;
+    use std::sync::{Arc, Condvar, Mutex};
+    use tensorfold_hip::agree::{combine, How, Step, Verdict};
+    use tensorfold_hip::collective::LinkError;
+
+    const EOS: i64 = 99;
+    const RATIO: usize = 4;
+    const CAP: usize = 128;
+    const AT: usize = 64;
+    const KINDS: [bool; 3] = [false, true, false];
+
+    fn dims() -> Dims {
+        Dims {
+            hidden: 8,
+            streams: 2,
+            low: 2,
+            vocab: 16,
+            layers: 3,
+            eps: 1e-6,
+            heads: 2,
+            kv_heads: 2,
+            head_dim: 4,
+            rotary: 2,
+            theta: 10000.0,
+            key_heads: 1,
+            value_heads: 1,
+            key_dim: 2,
+            value_dim: 2,
+            conv: 3,
+            index_heads: 1,
+            index_dim: 4,
+            index_ratio: RATIO,
+            index_top: 2,
+            ple_dim: 8,
+            ple_taps: 2,
+            ngram: 2,
+            vocab_rows: 16,
+            gate: Gate::Sigmoid,
+        }
+    }
+
+    fn caches() -> HostCaches {
+        HostCaches::new(Layout::of(dims(), &KINDS, CAP, Act::Bf16), EOS)
+    }
+
+    /// Host copy seam with upstream `state_test.zig:15  const Host`'s failure
+    /// injection: copies in that go through before one fails, failed fills and
+    /// failed syncs.
+    #[derive(Default)]
+    struct Host {
+        copies_left: Option<usize>,
+        fail_fill: bool,
+        fail_sync: bool,
+    }
+
+    impl MemCopy for Host {
+        fn down(&mut self, dst: &mut [u8], src: &[u8]) -> Result<(), SnapshotError> {
+            assert_eq!(dst.len(), src.len());
+            dst.copy_from_slice(src);
+            Ok(())
+        }
+
+        fn up(&mut self, dst: &mut [u8], src: &[u8]) -> Result<(), SnapshotError> {
+            if let Some(left) = self.copies_left.as_mut() {
+                if *left == 0 {
+                    return Err(SnapshotError::HipFailed);
+                }
+                *left -= 1;
+            }
+            assert_eq!(dst.len(), src.len());
+            dst.copy_from_slice(src);
+            Ok(())
+        }
+
+        fn memset(&mut self, dst: &mut [u8], value: u8) -> Result<(), SnapshotError> {
+            if self.fail_fill {
+                return Err(SnapshotError::HipFailed);
+            }
+            dst.fill(value);
+            Ok(())
+        }
+
+        fn sync(&mut self) -> Result<(), SnapshotError> {
+            if self.fail_sync {
+                return Err(SnapshotError::HipFailed);
+            }
+            Ok(())
+        }
+    }
+
+    struct SavedFixture {
+        main: HostCaches,
+        head: HostCaches,
+        copy: Saved,
+    }
+
+    /// A stream's main caches and head with `AT` positions of patterned
+    /// state, and its copy (`state_test.zig:114  const Saved`).
+    fn saved_init(seed: u8) -> SavedFixture {
+        let mut main = caches();
+        let mut head = caches();
+        for (i, b) in main.bytes_mut().iter_mut().enumerate() {
+            *b = (i.wrapping_mul(7).wrapping_add(seed as usize)) as u8;
+        }
+        for (i, b) in head.bytes_mut().iter_mut().enumerate() {
+            *b = (i.wrapping_mul(5).wrapping_add(seed as usize)) as u8;
+        }
+        main.len = AT;
+        main.pooled = AT / RATIO;
+        main.history = [5, 6];
+        head.len = AT;
+        let mut host = Host::default();
+        let copy = save(&mut host, &main, Some(&head), AT, RATIO).unwrap();
+        SavedFixture { main, head, copy }
+    }
+
+    /// Caches are a new stream's: every byte zero, no positions, eos before
+    /// any row (`state_test.zig:144  fn expectFresh`).
+    fn expect_fresh(c: &HostCaches) {
+        assert!(c.bytes().iter().all(|&b| b == 0), "caches not zeroed");
+        assert_eq!(0, c.len);
+        assert_eq!(0, c.pooled);
+        assert_eq!([EOS, EOS], c.history);
+    }
+
+    /// Caches resumed `from`'s state: its first `at` rows of every sparse
+    /// layer and the rest whole, and its positions
+    /// (`state_test.zig:154  fn expectRestored`).
+    fn expect_restored(c: &HostCaches, from: &HostCaches) {
+        let l = &c.layout;
+        let tail = l.sparse * (2 * l.kv_bytes + l.raw_bytes + l.pooled_bytes);
+        let rows = AT * l.head_dim * l.act;
+        assert_eq!(&from.bytes()[tail..], &c.bytes()[tail..]);
+        assert_eq!(&from.bytes()[..rows], &c.bytes()[..rows]);
+        assert_eq!(AT, c.len);
+    }
+
+    /// Mirrors `state_test.zig:152` test "a lone rank's restore that fails at
+    /// any copy or allocation leaves fresh caches: the prompt starts from
+    /// zero" (the copy-failure sweep; the failing-allocator sweep is omitted
+    /// because the host port allocates infallibly).
+    #[test]
+    fn lone_rank_restore_copy_failures_leave_fresh_caches() {
+        let src = saved_init(3);
+        let mut failures = 0usize;
+        let mut k = 0usize;
+        loop {
+            let mut main = caches();
+            let mut head = caches();
+            let mut host = Host {
+                copies_left: Some(k),
+                ..Host::default()
+            };
+            match restore_agreed(
+                &mut host,
+                Some(&src.copy),
+                &mut main,
+                Some(&mut head),
+                RATIO,
+                EOS,
+                None,
+            ) {
+                Err(SnapshotError::RestoreRefused) => {
+                    expect_fresh(&main);
+                    expect_fresh(&head);
+                    failures += 1;
+                    k += 1;
+                    continue;
+                }
+                Ok(()) => {
+                    expect_restored(&main, &src.main);
+                    expect_restored(&head, &src.head);
+                    assert_eq!([5, 6], main.history);
+                    break;
+                }
+                Err(other) => panic!("unexpected restore error {other:?} at k={k}"),
+            }
+        }
+        // the head's copies come after the main state's: some of these failures
+        // left the main state restored
+        assert!(failures > 2, "failures={failures}");
+    }
+
+    /// Mirrors `state_test.zig:199` test "a lone rank whose caches cannot be
+    /// made fresh after a failed restore stops".
+    #[test]
+    fn lone_rank_that_cannot_reset_after_failed_restore_stops() {
+        let src = saved_init(3);
+        let mut main = caches();
+        let mut host = Host {
+            copies_left: Some(1),
+            fail_fill: true,
+            fail_sync: false,
+        };
+        let got = restore_agreed(
+            &mut host,
+            Some(&src.copy),
+            &mut main,
+            None,
+            RATIO,
+            EOS,
+            None,
+        );
+        assert_eq!(Err(SnapshotError::GroupStopped), got);
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Fails {
+        None,
+        Copy,
+        Missing,
+        Fill,
+    }
+
+    /// An in-memory two-rank loopback link: each `agree` call gathers both
+    /// ranks' steps for that round and combines them with `hip::agree`.
+    type Rounds = Vec<Vec<Option<Step>>>;
+
+    struct PairRendezvous {
+        world: usize,
+        state: Mutex<Rounds>,
+        cv: Condvar,
+    }
+
+    struct SharedEnd {
+        rank: usize,
+        inner: Arc<PairRendezvous>,
+    }
+
+    thread_local! {
+        static ROUND: Cell<usize> = const { Cell::new(0) };
+    }
+
+    impl Link for SharedEnd {
+        fn send(&self, _words: &[u32]) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn recv(&self, _out: &mut Vec<u32>) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn agree(&self, mine: Step, how: How) -> Result<Verdict, LinkError> {
+            let r = ROUND.with(|c| {
+                let v = c.get();
+                c.set(v + 1);
+                v
+            });
+            let mut rounds = self.inner.state.lock().unwrap();
+            while rounds.len() <= r {
+                rounds.push(vec![None; self.inner.world]);
+            }
+            rounds[r][self.rank] = Some(mine);
+            self.inner.cv.notify_all();
+            while rounds[r].iter().any(Option::is_none) {
+                rounds = self.inner.cv.wait(rounds).unwrap();
+            }
+            let steps: Vec<Step> = rounds[r].iter().map(|s| s.unwrap()).collect();
+            Ok(combine(&steps, how))
+        }
+    }
+
+    struct PairResult {
+        got: [Result<(), SnapshotError>; 2],
+        fresh: [bool; 2],
+        restored: [bool; 2],
+    }
+
+    type RankOutcome = (Result<(), SnapshotError>, bool, bool);
+
+    fn pair_rank(i: usize, link: &SharedEnd, fails: Fails) -> RankOutcome {
+        let src = saved_init((i + 1) as u8);
+        let mut main = caches();
+        let mut head = caches();
+        let mine = i == 1;
+        let mut host = Host::default();
+        if mine && fails == Fails::Copy {
+            host.copies_left = Some(2);
+        }
+        if mine && fails == Fails::Fill {
+            host.copies_left = Some(0);
+            host.fail_fill = true;
+        }
+        let copy: Option<&Saved> = if mine && fails == Fails::Missing {
+            None
+        } else {
+            Some(&src.copy)
+        };
+        let h: Option<&mut HostCaches> = if i == 0 { Some(&mut head) } else { None };
+        let got = restore_agreed(&mut host, copy, &mut main, h, RATIO, EOS, Some(link));
+        let mut fresh = false;
+        let mut restored = false;
+        match &got {
+            Err(SnapshotError::GroupStopped) => {}
+            Err(_) => {
+                expect_fresh(&main);
+                if i == 0 {
+                    expect_fresh(&head);
+                }
+                fresh = true;
+            }
+            Ok(()) => {
+                expect_restored(&main, &src.main);
+                restored = true;
+            }
+        }
+        (got, fresh, restored)
+    }
+
+    fn run_pair(fails: Fails) -> PairResult {
+        let shared = Arc::new(PairRendezvous {
+            world: 2,
+            state: Mutex::new(Vec::new()),
+            cv: Condvar::new(),
+        });
+        let mut out: [Option<RankOutcome>; 2] = [None, None];
+        std::thread::scope(|scope| {
+            let mut hs = Vec::new();
+            for i in 0..2 {
+                let shared = shared.clone();
+                hs.push(scope.spawn(move || {
+                    let link = SharedEnd { rank: i, inner: shared };
+                    pair_rank(i, &link, fails)
+                }));
+            }
+            for (i, h) in hs.into_iter().enumerate() {
+                out[i] = Some(h.join().unwrap());
+            }
+        });
+        let mut got = [Ok(()); 2];
+        let mut fresh = [false; 2];
+        let mut restored = [false; 2];
+        for (i, o) in out.into_iter().enumerate() {
+            let (g, f, r) = o.unwrap();
+            got[i] = g;
+            fresh[i] = f;
+            restored[i] = r;
+        }
+        PairResult {
+            got,
+            fresh,
+            restored,
+        }
+    }
+
+    /// Mirrors `state_test.zig:259` test "two ranks restore a state together:
+    /// both resume, or both start the prompt over, or both stop".
+    #[test]
+    fn two_ranks_restore_agreed_over_host_link() {
+        let ok = run_pair(Fails::None);
+        assert_eq!([Ok(()), Ok(())], ok.got);
+        assert_eq!([true, true], ok.restored);
+        for how in [Fails::Copy, Fails::Missing] {
+            let one = run_pair(how);
+            assert_eq!(
+                [
+                    Err(SnapshotError::RestoreRefused),
+                    Err(SnapshotError::RestoreRefused)
+                ],
+                one.got
+            );
+            assert_eq!([true, true], one.fresh);
+        }
+        let stuck = run_pair(Fails::Fill);
+        assert_eq!(
+            [
+                Err(SnapshotError::GroupStopped),
+                Err(SnapshotError::GroupStopped)
+            ],
+            stuck.got
+        );
+    }
+
+    /// A copy seam that moves bytes through a bounce buffer smaller than the
+    /// spans (`state_test.zig:344` test's `snapshot.Copy` bounce).
+    struct Bounce<'a> {
+        bounce: &'a mut [u8],
+    }
+
+    impl MemCopy for Bounce<'_> {
+        fn down(&mut self, dst: &mut [u8], src: &[u8]) -> Result<(), SnapshotError> {
+            assert_eq!(dst.len(), src.len());
+            let mut k = 0usize;
+            while k < dst.len() {
+                let n = self.bounce.len().min(dst.len() - k);
+                self.bounce[..n].copy_from_slice(&src[k..k + n]);
+                dst[k..k + n].copy_from_slice(&self.bounce[..n]);
+                k += n;
+            }
+            Ok(())
+        }
+
+        fn up(&mut self, dst: &mut [u8], src: &[u8]) -> Result<(), SnapshotError> {
+            assert_eq!(dst.len(), src.len());
+            let mut k = 0usize;
+            while k < dst.len() {
+                let n = self.bounce.len().min(dst.len() - k);
+                self.bounce[..n].copy_from_slice(&src[k..k + n]);
+                dst[k..k + n].copy_from_slice(&self.bounce[..n]);
+                k += n;
+            }
+            Ok(())
+        }
+
+        fn memset(&mut self, dst: &mut [u8], value: u8) -> Result<(), SnapshotError> {
+            dst.fill(value);
+            Ok(())
+        }
+
+        fn sync(&mut self) -> Result<(), SnapshotError> {
+            Ok(())
+        }
+    }
+
+    /// Mirrors `state_test.zig:344` test "a state copied through a bounce
+    /// buffer smaller than its spans is the direct copy's bytes, and restores
+    /// alike".
+    #[test]
+    fn bounce_buffer_copies_and_restores_equal_direct_copy() {
+        let src = saved_init(9);
+        let mut bounce = [0u8; 1000];
+        let mut through = Bounce {
+            bounce: &mut bounce,
+        };
+        let copy = save(&mut through, &src.main, Some(&src.head), AT, RATIO).unwrap();
+        assert_eq!(src.copy.main, copy.main);
+        assert_eq!(src.copy.head, copy.head);
+        let mut main = caches();
+        let mut head = caches();
+        restore_agreed(
+            &mut through,
+            Some(&copy),
+            &mut main,
+            Some(&mut head),
+            RATIO,
+            EOS,
+            None,
+        )
+        .unwrap();
+        expect_restored(&main, &src.main);
+        expect_restored(&head, &src.head);
+    }
+}
