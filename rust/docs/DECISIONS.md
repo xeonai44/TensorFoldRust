@@ -3181,3 +3181,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pure planner-to-lane translation and refusal wording, adapting ledger-integration assertions to direct wording/planner tests without inventing a server dependency.
 
 **Consequences:** DeepSeek V4.1 wait reasons (KV pool vs memory floor vs long-prompt skip), refusal tagging and exact memory-floor GiB wording are gated against the real host planner in Rust.
+
+## ADR-339: DeepSeek sched_verdict audit anchor corrections and adaptation notes
+
+**Context:** T1619 applied the read-only audit of `sched_verdict`: the audit found the wait/skip mapping, exact refusal strings, GiB formatting/rounding, saturation, rare function/API adaptations and the mirrored real-Planner test faithful; it corrected four upstream anchors (`held` 7, `short` 24, tests 181 and 197) and documented the Rust saturating floor cast and infallible-`format!` difference from Zig's `@intFromFloat` trap and OOM fallback sentence. No behavioural changes.
+
+**Decision:** Keep the faithful host port and align documentation with upstream lines and the accepted Rust adaptations.
+
+**Consequences:** Planner-verdict docs point at exact upstream declarations and the floor-cast/OOM differences are explicit.

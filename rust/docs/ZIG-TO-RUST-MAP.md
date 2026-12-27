@@ -10754,3 +10754,7 @@ T1608–T1616 were gated together on the integrated `port-t1612-lightonocr-nemot
 ## Ported (Phase 3, three-thousand-two-hundred-and-eighty-eighth tranche of the synced census -- DeepSeek V4.1 planner-verdict translation host)
 
 DeepSeek V4.1 `sched_verdict` host (held verdict/waits/refusal words mapping, short memory-floor GiB wording) with port-added mapping test, adapted ledger wording test and mirrored real-Planner refusal test; deepseekv41 sched_verdict 3 passed (ADR-338). Gaps: lane-host/load-ledger round-loop integration Rig tests.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-ninth tranche of the synced census -- DeepSeek sched_verdict audit anchors and adaptation notes)
+
+Corrected `sched_verdict` function/test anchors and documented saturating floor cast/infallible allocation difference per audit (ADR-339). No behavioural changes; deepseekv41 sched_verdict 3 passed.

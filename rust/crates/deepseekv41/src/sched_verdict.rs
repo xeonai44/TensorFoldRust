@@ -11,7 +11,7 @@ use tensorfold_lanes::lane_rounds::Verdict as LaneVerdict;
 
 /// The lane host's verdict for one not admitted; `before`/`after`: its
 /// counts; `words`: this pass's refusal wording
-/// (`sched_verdict.zig:8  pub fn held`).
+/// (`sched_verdict.zig:7  pub fn held`).
 pub fn held(
     v: SchedVerdict,
     before: &Counts,
@@ -39,7 +39,11 @@ pub fn held(
 }
 
 /// A memory refusal's words: the priced need against usable above the hard
-/// floor, each in GiB with two decimals (`sched_verdict.zig:27  pub fn short`).
+/// floor, each in GiB with two decimals (`sched_verdict.zig:24  pub fn short`).
+///
+/// Port adaptation: Rust's float-to-int cast saturates where Zig
+/// `@intFromFloat` traps on invalid floors, and `format!` aborts on
+/// allocation failure instead of returning Zig's fallback sentence.
 #[must_use]
 pub fn short(m: Short) -> String {
     let gib = 1024.0 * 1024.0 * 1024.0;
@@ -116,7 +120,7 @@ mod tests {
         );
     }
 
-    /// Mirrors `sched_verdict_test.zig:180` test "wait reason ledger:
+    /// Mirrors `sched_verdict_test.zig:181` test "wait reason ledger:
     /// DeepSeek's memory refusals in one pass each keep their own GiB words"
     /// at the wording layer.
     #[test]
@@ -152,7 +156,7 @@ mod tests {
         );
     }
 
-    /// Mirrors `sched_verdict_test.zig:196` test "memory refusal words: the
+    /// Mirrors `sched_verdict_test.zig:197` test "memory refusal words: the
     /// real planner's refusal reports priced need, usable above the floor and
     /// the floor".
     #[test]
