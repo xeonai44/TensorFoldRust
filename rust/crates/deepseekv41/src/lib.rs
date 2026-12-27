@@ -14,6 +14,7 @@ pub mod kv_progress;
 pub mod kv_resume_host;
 pub mod kv_split;
 pub mod kv_state;
+pub mod metal_early_host;
 pub mod metal_forward_host;
 pub mod metal_glue_host;
 pub mod metal_pool;
