@@ -10598,3 +10598,11 @@ DeepSeek V4.1 `kv_split` host Exchange (init/packs/window/densePacked/dense/hist
 ## Gate follow-up to the three-thousand-two-hundred-and-fifty-ninth tranche
 
 T1573 was gated on `port-t1573-deepseek-kv-split-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9922 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixtieth tranche of the synced census -- DeepSeek V4.1 KV split host Exchange audit hardening)
+
+DeepSeek V4.1 KV split host Exchange/`HostMemory` audit hardening: upstream compact aliases, `Args.rslot` mode, checked gather/buffer/psh/world validation, `plan_union` shape checks, dedup fallback/On/Off/single-table/nonzero-rank tests and doc reference fixes; deepseekv41 lib 387 passed / 17 ignored (ADR-310). Gaps: device kernels/transports, split_roce transport/MR tests.
+
+## Gate follow-up to the three-thousand-two-hundred-and-sixtieth tranche
+
+T1575 was gated on `port-t1575-kv-split-audit` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9924 passed / 0 failed / 19 ignored.

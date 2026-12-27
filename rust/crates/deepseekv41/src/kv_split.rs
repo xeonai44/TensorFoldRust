@@ -9,6 +9,11 @@
 //! `HostMemory` and the fabric host collective; device kernels and NCCL/RoCE
 //! transports stay gaps.
 //!
+//! The env switch parsers (`dedup_on`/`early_on`/`history_on`/`compact_mode_from`)
+//! parse an injected `raw` value; they do not read the process environment.
+//! `HostMemory` owns its buffers and ignores ABI-record pointer addresses;
+//! `rslot` mode follows `Args.rslot != 0` as upstream's kernels do.
+//!
 //! Gaps: device kernel vtables and `split_roce_test.zig`'s transport/MR
 //! tests; `split_test.zig`'s host exchanges are ported in `kv_split_host.rs`.
 
@@ -330,6 +335,8 @@ pub const MAX_WORLD: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     BadWorld,
+    BadShape,
+    BadPsh,
     RowOutsideTable,
     BufferTooShort,
     Comm(CollectiveError),
@@ -339,6 +346,8 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Error::BadWorld => "BadWorld",
+            Error::BadShape => "BadShape",
+            Error::BadPsh => "BadPsh",
             Error::RowOutsideTable => "RowOutsideTable",
             Error::BufferTooShort => "BufferTooShort",
             Error::Comm(e) => return write!(f, "Comm({e})"),
@@ -360,12 +369,17 @@ pub fn plan_union(input: UnionIn<'_>) -> Result<Vec<Block>, Error> {
     if input.world < 1 || input.world as usize > MAX_WORLD || input.rank >= input.world {
         return Err(Error::BadWorld);
     }
-    if input.k == 0 {
-        return Ok(Vec::new());
+    if input.k == 0 || input.sel.len() % input.k as usize != 0 {
+        return Err(Error::BadShape);
     }
-    let rows = u32::try_from(input.sel.len() / input.k as usize).unwrap_or(u32::MAX);
-    let seen_len = (input.table.len() as u64) << input.psh;
-    let mut seen = vec![0u32; usize::try_from(seen_len).map_err(|_| Error::RowOutsideTable)?];
+    if input.psh >= 32 {
+        return Err(Error::BadPsh);
+    }
+    let rows = u32::try_from(input.sel.len() / input.k as usize).map_err(|_| Error::BadShape)?;
+    let seen_len = (input.table.len() as u64)
+        .checked_shl(input.psh)
+        .ok_or(Error::BadShape)?;
+    let mut seen = vec![0u32; usize::try_from(seen_len).map_err(|_| Error::BadShape)?];
     let mut out = Vec::new();
     plan_range(&input, &mut seen, 0, rows, &mut out)?;
     Ok(out)
@@ -459,9 +473,13 @@ pub const COMPACT_ENV: &str = "TF_DSV41_KV_SPLIT_COMPACT";
 /// # Errors
 /// [`EnvError::InvalidEnvironment`] for a value outside the three modes.
 pub fn parse_compact(text: &str) -> Result<Compact, EnvError> {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "" | "0" | "off" => Ok(Compact::Off),
-        "1" | "on" => Ok(Compact::On),
+    match text
+        .trim_matches([' ', '\t'])
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "" | "0" | "off" | "no" | "false" => Ok(Compact::Off),
+        "1" | "on" | "yes" | "true" => Ok(Compact::On),
         "force" => Ok(Compact::Force),
         _ => Err(EnvError::InvalidEnvironment),
     }
@@ -496,68 +514,151 @@ pub struct HostMemory {
 }
 
 impl HostMemory {
-    fn copy_row(&mut self, dst_slot: usize, phys: u32, row_bytes: u32) {
-        let rb = row_bytes as usize;
-        let p = phys as usize * rb;
-        let d = dst_slot * rb;
-        self.send[d..d + rb].copy_from_slice(&self.base[p..p + rb]);
+    fn psh_mask(psh: u32) -> Result<u32, Error> {
+        if psh >= 32 {
+            return Err(Error::BadPsh);
+        }
+        Ok((1u32 << psh) - 1)
     }
 
-    /// Upstream: `split.zig:246  HostKernels.dense`.
+    fn slot_of(&self, row_mode: bool, row: usize) -> Result<usize, Error> {
+        if !row_mode {
+            return Ok(0);
+        }
+        let v = *self.rslot.get(row).ok_or(Error::BufferTooShort)?;
+        if v < 0 {
+            return Err(Error::RowOutsideTable);
+        }
+        usize::try_from(v).map_err(|_| Error::RowOutsideTable)
+    }
+
+    fn table_value(&self, slot: usize, page: usize, pts: u32) -> Result<u32, Error> {
+        let at = slot
+            .checked_mul(pts as usize)
+            .and_then(|x| x.checked_add(page))
+            .ok_or(Error::RowOutsideTable)?;
+        let v = *self.table.get(at).ok_or(Error::RowOutsideTable)?;
+        u32::try_from(v).map_err(|_| Error::RowOutsideTable)
+    }
+
+    fn phys_of(local: u32, psh: u32, row: u32) -> Result<usize, Error> {
+        let high = local.checked_shl(psh).ok_or(Error::RowOutsideTable)?;
+        let low = row & ((1u32 << psh) - 1);
+        usize::try_from(high | low).map_err(|_| Error::RowOutsideTable)
+    }
+
+    fn copy_row(&mut self, dst_slot: usize, phys: usize, row_bytes: u32) -> Result<(), Error> {
+        let rb = usize::try_from(row_bytes).map_err(|_| Error::BadShape)?;
+        let p = phys.checked_mul(rb).ok_or(Error::BufferTooShort)?;
+        let d = dst_slot.checked_mul(rb).ok_or(Error::BufferTooShort)?;
+        let src = self
+            .base
+            .get(p..p.checked_add(rb).ok_or(Error::BufferTooShort)?)
+            .ok_or(Error::BufferTooShort)?;
+        let dst = self
+            .send
+            .get_mut(d..d.checked_add(rb).ok_or(Error::BufferTooShort)?)
+            .ok_or(Error::BufferTooShort)?;
+        dst.copy_from_slice(src);
+        Ok(())
+    }
+
+    /// The host reference of `dense`: reads `sel`/`rslot`/`table`/`base` from
+    /// this struct's owned fields and writes `send`/`tok` (the ABI record's
+    /// addresses are ignored by the port).
+    ///
+    /// Upstream: `split.zig:285  HostKernels.dense`.
     ///
     /// # Errors
-    /// [`Error::RowOutsideTable`] when a logical row's page is outside the table.
+    /// [`Error::RowOutsideTable`] for a negative `rslot` or a page outside the
+    /// table; [`Error::BadPsh`] for `psh >= 32`; [`Error::BadWorld`] for
+    /// `world == 0`; [`Error::BufferTooShort`] for short buffers.
     pub fn dense(&mut self, a: DenseArgs) -> Result<(), Error> {
-        if a.world == 0 || a.world > MAX_WORLD as u32 {
+        if a.world == 0 {
             return Err(Error::BadWorld);
         }
-        let n = a.rows as usize * a.k as usize;
+        Self::psh_mask(a.psh)?;
+        let k = a.k as usize;
+        let n = (a.rows as usize)
+            .checked_mul(k)
+            .ok_or(Error::BadShape)?;
+        if self.sel.len() < n {
+            return Err(Error::BufferTooShort);
+        }
+        let rb = usize::try_from(a.row_bytes).map_err(|_| Error::BadShape)?;
+        if self.send.len() < n.checked_mul(rb).ok_or(Error::BufferTooShort)? {
+            return Err(Error::BufferTooShort);
+        }
         self.tok.resize(n, 0);
-        let mask = (1u32 << a.psh) - 1;
+        let row_mode = a.rslot != 0;
         for i in 0..n {
             let sel = self.sel[i];
             let t = sel.max(0) as u32;
-            let row = i / a.k as usize;
-            let s = if !self.rslot.is_empty() { self.rslot[row] as usize } else { 0 };
+            let row = i.checked_div(k).unwrap_or(0);
+            let s = self.slot_of(row_mode, row)?;
             let page = (t >> a.psh) as usize;
-            if s * a.pts as usize + page >= self.table.len() {
-                return Err(Error::RowOutsideTable);
-            }
-            let local = self.table[s * a.pts as usize + page] as u32;
-            let phys = (local << a.psh) | (t & mask);
-            self.copy_row(i, phys, a.row_bytes);
+            let local = self.table_value(s, page, a.pts)?;
+            let phys = Self::phys_of(local, a.psh, t)?;
+            self.copy_row(i, phys, a.row_bytes)?;
             self.tok[i] = if sel < 0 {
                 -1
             } else {
-                (owner_of(t, a.psh, a.world) * n as u32 + i as u32) as i32
+                let token = owner_of(t, a.psh, a.world)
+                    .checked_mul(u32::try_from(n).map_err(|_| Error::BadShape)?)
+                    .and_then(|x| x.checked_add(u32::try_from(i).ok()?))
+                    .ok_or(Error::RowOutsideTable)?;
+                i32::try_from(token).map_err(|_| Error::RowOutsideTable)?
             };
         }
         Ok(())
     }
 
-    /// Upstream: `split.zig:349  HostKernels.gather`.
-    pub fn gather(&mut self, phys: &[u32], row_bytes: u32, n: u32) {
-        let rb = row_bytes as usize;
-        for (i, &row) in phys.iter().take(n as usize).enumerate() {
-            let p = row as usize * rb;
-            let d = i * rb;
-            self.send[d..d + rb].copy_from_slice(&self.base[p..p + rb]);
-        }
-    }
-
-    /// Upstream: `split.zig:300  HostKernels.pack`.
+    /// Upstream: `split.zig:305  HostKernels.gather`.
     ///
     /// # Errors
-    /// [`Error::BadWorld`] for an invalid world/rank, [`Error::RowOutsideTable`]
-    /// for a row past the split table.
+    /// [`Error::BufferTooShort`] when `phys` or `send` is short.
+    pub fn gather(&mut self, phys: &[u32], row_bytes: u32, n: u32) -> Result<(), Error> {
+        let rb = usize::try_from(row_bytes).map_err(|_| Error::BadShape)?;
+        let count = n as usize;
+        if phys.len() < count {
+            return Err(Error::BufferTooShort);
+        }
+        if self.send.len() < count.checked_mul(rb).ok_or(Error::BufferTooShort)? {
+            return Err(Error::BufferTooShort);
+        }
+        for (i, &row) in phys.iter().take(count).enumerate() {
+            self.copy_row(i, row as usize, row_bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Upstream: `split.zig:254  HostKernels.pack`.
+    ///
+    /// # Errors
+    /// [`Error::BadWorld`] for an invalid world/rank, [`Error::BadPsh`],
+    /// [`Error::RowOutsideTable`] or [`Error::BufferTooShort`].
     pub fn pack(&mut self, a: PackArgs) -> Result<(), Error> {
         if a.world < 1 || a.world as usize > MAX_WORLD || a.rank >= a.world {
             return Err(Error::BadWorld);
         }
-        let n = a.rows as usize * a.k as usize;
+        Self::psh_mask(a.psh)?;
+        let k = a.k as usize;
+        let n = (a.rows as usize)
+            .checked_mul(k)
+            .ok_or(Error::BadShape)?;
+        if self.sel.len() < n {
+            return Err(Error::BufferTooShort);
+        }
+        let rb = usize::try_from(a.row_bytes).map_err(|_| Error::BadShape)?;
+        if self.send.len() < n.checked_mul(rb).ok_or(Error::BufferTooShort)? {
+            return Err(Error::BufferTooShort);
+        }
+        let row_mode = a.rslot != 0;
+        if row_mode && self.rslot.len() < a.rows as usize {
+            return Err(Error::BufferTooShort);
+        }
         self.tok.resize(n, 0);
         self.lens.resize(a.world as usize, 0);
-        let mask = (1u32 << a.psh) - 1;
         let mut count = [0u32; MAX_WORLD];
         for i in 0..n {
             let sel = self.sel[i];
@@ -565,59 +666,86 @@ impl HostMemory {
                 self.tok[i] = -1;
                 continue;
             }
-            let t = sel as u32;
+            let t = u32::try_from(sel).map_err(|_| Error::RowOutsideTable)?;
             let o = owner_of(t, a.psh, a.world) as usize;
             let at = count[o];
-            count[o] += 1;
-            self.tok[i] = (o as u32 * n as u32 + at) as i32;
+            count[o] = count[o].checked_add(1).ok_or(Error::RowOutsideTable)?;
+            let token = o
+                .checked_mul(n)
+                .and_then(|x| x.checked_add(at as usize))
+                .ok_or(Error::RowOutsideTable)?;
+            self.tok[i] = i32::try_from(token).map_err(|_| Error::RowOutsideTable)?;
             if o != a.rank as usize {
                 continue;
             }
-            let row = i / a.k as usize;
-            let s = if !self.rslot.is_empty() { self.rslot[row] as usize } else { 0 };
+            let row = i.checked_div(k).unwrap_or(0);
+            let s = self.slot_of(row_mode, row)?;
             let page = (t >> a.psh) as usize;
-            if s * a.pts as usize + page >= self.table.len() {
-                return Err(Error::RowOutsideTable);
-            }
-            let local = self.table[s * a.pts as usize + page] as u32;
-            let phys = (local << a.psh) | (t & mask);
-            self.copy_row(at as usize, phys, a.row_bytes);
+            let local = self.table_value(s, page, a.pts)?;
+            let phys = Self::phys_of(local, a.psh, t)?;
+                self.copy_row(at as usize, phys, a.row_bytes)?;
         }
         for o in 0..a.world as usize {
-            self.lens[o] = (count[o] * a.row_bytes) as i32;
+            self.lens[o] = i32::try_from(u64::from(count[o]) * u64::from(a.row_bytes))
+                .map_err(|_| Error::RowOutsideTable)?;
         }
         Ok(())
     }
 
-    /// Upstream: `split.zig:205  HostKernels.dedup` (`dedup_*`'s steps in
+    /// Upstream: `split.zig:199  HostKernels.dedup` (`dedup_*`'s steps in
     /// order on host memory: the first entry of each key, places among each
     /// owner's first entries).
     ///
     /// # Errors
-    /// [`Error::BadWorld`] or [`Error::RowOutsideTable`].
+    /// [`Error::BadWorld`], [`Error::BadPsh`], [`Error::RowOutsideTable`] or
+    /// [`Error::BufferTooShort`].
     pub fn dedup(&mut self, d: DedupArgs) -> Result<(), Error> {
         let a = d.p;
         if a.world < 1 || a.world as usize > MAX_WORLD || a.rank >= a.world {
             return Err(Error::BadWorld);
         }
-        let n = a.rows as usize * a.k as usize;
+        Self::psh_mask(a.psh)?;
+        let k = a.k as usize;
+        let n = (a.rows as usize)
+            .checked_mul(k)
+            .ok_or(Error::BadShape)?;
+        if self.sel.len() < n {
+            return Err(Error::BufferTooShort);
+        }
+        let rb = usize::try_from(a.row_bytes).map_err(|_| Error::BadShape)?;
+        if self.send.len() < n.checked_mul(rb).ok_or(Error::BufferTooShort)? {
+            return Err(Error::BufferTooShort);
+        }
+        let row_mode = a.rslot != 0;
+        if row_mode && self.rslot.len() < a.rows as usize {
+            return Err(Error::BufferTooShort);
+        }
+        let span = (a.pts as usize)
+            .checked_shl(a.psh)
+            .ok_or(Error::RowOutsideTable)?;
+        let key = |rslot: &[i32], k: usize, span: usize, i: usize, t: i32| -> Result<usize, Error> {
+            let s = if row_mode {
+                let v = *rslot.get(i / k.max(1)).ok_or(Error::BufferTooShort)?;
+                if v < 0 {
+                    return Err(Error::RowOutsideTable);
+                }
+                usize::try_from(v).map_err(|_| Error::RowOutsideTable)?
+            } else {
+                0
+            };
+            s.checked_mul(span)
+                .and_then(|x| x.checked_add(t as usize))
+                .ok_or(Error::RowOutsideTable)
+        };
         self.tok.resize(n, 0);
         self.first.resize(n, -1);
         self.place.resize(n, 0);
         self.lens.resize(a.world as usize, 0);
-        let mask = (1u32 << a.psh) - 1;
-        let span = (a.pts as usize) << a.psh;
-        let key = |rslot: &[i32], k: u32, i: usize, t: i32| -> usize {
-            let s = if rslot.is_empty() { 0 } else { rslot[i / k as usize] as usize };
-            s * span + t as usize
-        };
         for i in 0..n {
             if self.sel[i] >= 0 {
-                let at = key(&self.rslot, a.k, i, self.sel[i]);
-                if at >= self.map.len() {
-                    return Err(Error::RowOutsideTable);
-                }
-                self.map[at] = self.map[at].min(i as i32);
+                let at = key(&self.rslot, k, span, i, self.sel[i])?;
+                let m = self.map.get_mut(at).ok_or(Error::RowOutsideTable)?;
+                *m = (*m).min(i as i32);
             }
         }
         let mut count = [0u32; MAX_WORLD];
@@ -625,81 +753,88 @@ impl HostMemory {
             self.first[i] = if self.sel[i] < 0 {
                 -1
             } else {
-                let at = key(&self.rslot, a.k, i, self.sel[i]);
-                if at >= self.map.len() {
-                    return Err(Error::RowOutsideTable);
-                }
-                self.map[at]
+                let at = key(&self.rslot, k, span, i, self.sel[i])?;
+                *self.map.get(at).ok_or(Error::RowOutsideTable)?
             };
             if self.first[i] != i as i32 {
                 continue;
             }
-            let t = self.sel[i] as u32;
+            let t = u32::try_from(self.sel[i]).map_err(|_| Error::RowOutsideTable)?;
             let o = owner_of(t, a.psh, a.world) as usize;
             self.place[i] = count[o] as i32;
             if o == a.rank as usize {
-                let s = if !self.rslot.is_empty() {
-                    self.rslot[i / a.k as usize] as usize
-                } else {
-                    0
-                };
+                let s = self.slot_of(row_mode, i / k.max(1))?;
                 let page = (t >> a.psh) as usize;
-                if s * a.pts as usize + page >= self.table.len() {
-                    return Err(Error::RowOutsideTable);
-                }
-                let local = self.table[s * a.pts as usize + page] as u32;
-                let phys = (local << a.psh) | (t & mask);
-                self.copy_row(count[o] as usize, phys, a.row_bytes);
+                let local = self.table_value(s, page, a.pts)?;
+                let phys = Self::phys_of(local, a.psh, t)?;
+                self.copy_row(count[o] as usize, phys, a.row_bytes)?;
             }
-            count[o] += 1;
-        }
+            count[o] = count[o].checked_add(1).ok_or(Error::RowOutsideTable)?;
+            }
         for i in 0..n {
             if self.first[i] < 0 {
                 self.tok[i] = -1;
                 continue;
             }
-            let t = self.sel[i] as u32;
+            let t = u32::try_from(self.sel[i]).map_err(|_| Error::RowOutsideTable)?;
             let owner = owner_of(t, a.psh, a.world);
             let first = self.first[i] as usize;
-            self.tok[i] = (owner * n as u32 + self.place[first] as u32) as i32;
+            let place = *self.place.get(first).ok_or(Error::RowOutsideTable)?;
+            let token = (owner as usize)
+                .checked_mul(n)
+                .and_then(|x| x.checked_add(usize::try_from(place).ok()?))
+                .ok_or(Error::RowOutsideTable)?;
+            self.tok[i] = i32::try_from(token).map_err(|_| Error::RowOutsideTable)?;
         }
         for i in 0..n {
             if self.first[i] == i as i32 {
                 let t = self.sel[i];
                 if t >= 0 {
-                    let at = key(&self.rslot, a.k, i, t);
-                    if at >= self.map.len() {
-                        return Err(Error::RowOutsideTable);
-                    }
-                    self.map[at] = i32::MAX;
+                    let at = key(&self.rslot, k, span, i, t)?;
+                    *self.map.get_mut(at).ok_or(Error::RowOutsideTable)? = i32::MAX;
                 }
             }
         }
         for o in 0..a.world as usize {
-            self.lens[o] = (count[o] * a.row_bytes) as i32;
+            self.lens[o] = i32::try_from(u64::from(count[o]) * u64::from(a.row_bytes))
+                .map_err(|_| Error::RowOutsideTable)?;
         }
         Ok(())
     }
 
-    /// Upstream: `split.zig:181  HostKernels.history`.
+    /// Upstream: `split.zig:174  HostKernels.history`.
     ///
     /// # Errors
-    /// [`Error::RowOutsideTable`] when a selected row's page is outside the
-    /// slot's mapped pages.
+    /// [`Error::BadWorld`], [`Error::BadPsh`], [`Error::RowOutsideTable`] or
+    /// [`Error::BufferTooShort`].
     pub fn history(&mut self, a: HistArgs) -> Result<(), Error> {
-        let n = a.rows as usize * a.k as usize;
+        if a.world == 0 {
+            return Err(Error::BadWorld);
+        }
+        Self::psh_mask(a.psh)?;
+        let k = a.k as usize;
+        let n = (a.rows as usize)
+            .checked_mul(k)
+            .ok_or(Error::BadShape)?;
+        if self.sel.len() < n {
+            return Err(Error::BufferTooShort);
+        }
+        let rb = usize::try_from(a.row_bytes).map_err(|_| Error::BadShape)?;
+        if self.send.len() < (a.m as usize).checked_mul(rb).ok_or(Error::BufferTooShort)? {
+            return Err(Error::BufferTooShort);
+        }
+        if self.table.len() < a.pages as usize {
+            return Err(Error::RowOutsideTable);
+        }
         self.tok.resize(n, 0);
-        let mask = (1u32 << a.psh) - 1;
-        let rb = a.row_bytes as usize;
         for i in 0..a.m as usize {
-            let lp = a.rank + a.world * ((i as u32) >> a.psh);
-            if lp >= a.pages {
+            let lp = a.rank as usize + a.world as usize * (i >> a.psh);
+            if lp >= a.pages as usize {
                 continue;
             }
-            let phys = ((self.table[lp as usize] as usize) << a.psh) | (i as u32 & mask) as usize;
-            let d = i * rb;
-            let p = phys * rb;
-            self.send[d..d + rb].copy_from_slice(&self.base[p..p + rb]);
+            let local = u32::try_from(self.table[lp]).map_err(|_| Error::RowOutsideTable)?;
+            let phys = Self::phys_of(local, a.psh, u32::try_from(i).map_err(|_| Error::BadShape)?)?;
+            self.copy_row(i, phys, a.row_bytes)?;
         }
         for i in 0..n {
             let t = self.sel[i];
@@ -707,12 +842,15 @@ impl HostMemory {
                 self.tok[i] = -1;
                 continue;
             }
-            let u = t as u32;
+            let u = u32::try_from(t).map_err(|_| Error::RowOutsideTable)?;
             if (u >> a.psh) >= a.pages {
                 return Err(Error::RowOutsideTable);
             }
-            self.tok[i] = (owner_of(u, a.psh, a.world) * a.m
-                + history_index(u, a.psh, a.world)) as i32;
+            let token = owner_of(u, a.psh, a.world)
+                .checked_mul(a.m)
+                .and_then(|x| x.checked_add(history_index(u, a.psh, a.world)))
+                .ok_or(Error::RowOutsideTable)?;
+            self.tok[i] = i32::try_from(token).map_err(|_| Error::RowOutsideTable)?;
         }
         Ok(())
     }
@@ -761,6 +899,13 @@ impl Exchange {
                 && self.comm.var_fits(usize::try_from(nbytes).unwrap_or(usize::MAX)))
     }
 
+    fn check_world(&self, world: u32) -> Result<(), Error> {
+        if world != self.comm.world() {
+            return Err(Error::BadWorld);
+        }
+        Ok(())
+    }
+
     fn all_gather_bytes(
         &self,
         mem: &HostMemory,
@@ -769,7 +914,8 @@ impl Exchange {
         stream: Stream,
     ) -> Result<(), Error> {
         let world = self.comm.world() as usize;
-        if mem.send.len() < shard || recv.len() < shard * world {
+        let total = shard.checked_mul(world).ok_or(Error::BufferTooShort)?;
+        if mem.send.len() < shard || recv.len() < total {
             return Err(Error::BufferTooShort);
         }
         self.comm
@@ -791,7 +937,8 @@ impl Exchange {
         stream: Stream,
     ) -> Result<(), Error> {
         let world = self.comm.world() as usize;
-        if mem.send.len() < stride || mem.lens.len() < world || recv.len() < stride * world {
+        let total = stride.checked_mul(world).ok_or(Error::BufferTooShort)?;
+        if mem.send.len() < stride || mem.lens.len() < world || recv.len() < total {
             return Err(Error::BufferTooShort);
         }
         self.comm
@@ -819,6 +966,7 @@ impl Exchange {
         recv: &mut [u8],
         stream: Stream,
     ) -> Result<(), Error> {
+        self.check_world(a.world)?;
         let nbytes = u64::from(a.rows) * u64::from(a.k) * u64::from(a.row_bytes);
         if self.packs(nbytes) {
             if let Some(d) = self.dedup {
@@ -848,7 +996,11 @@ impl Exchange {
         recv: &mut [u8],
         stream: Stream,
     ) -> Result<(), Error> {
-        let n = (a.rows as usize) * (a.k as usize) * (a.row_bytes as usize);
+        self.check_world(a.world)?;
+        let n = (a.rows as usize)
+            .checked_mul(a.k as usize)
+            .and_then(|x| x.checked_mul(a.row_bytes as usize))
+            .ok_or(Error::BufferTooShort)?;
         if mem.send.len() < n {
             return Err(Error::BufferTooShort);
         }
@@ -868,7 +1020,11 @@ impl Exchange {
         recv: &mut [u8],
         stream: Stream,
     ) -> Result<(), Error> {
-        let n = (a.rows as usize) * (a.k as usize) * (a.row_bytes as usize);
+        self.check_world(a.world)?;
+        let n = (a.rows as usize)
+            .checked_mul(a.k as usize)
+            .and_then(|x| x.checked_mul(a.row_bytes as usize))
+            .ok_or(Error::BufferTooShort)?;
         if mem.send.len() < n {
             return Err(Error::BufferTooShort);
         }
@@ -888,7 +1044,10 @@ impl Exchange {
         recv: &mut [u8],
         stream: Stream,
     ) -> Result<(), Error> {
-        let n = (a.m as usize) * (a.row_bytes as usize);
+        self.check_world(a.world)?;
+        let n = (a.m as usize)
+            .checked_mul(a.row_bytes as usize)
+            .ok_or(Error::BufferTooShort)?;
         if mem.send.len() < n {
             return Err(Error::BufferTooShort);
         }
@@ -910,11 +1069,13 @@ impl Exchange {
         recv: &mut [u8],
         stream: Stream,
     ) -> Result<(), Error> {
-        let n = (m as usize) * (row_bytes as usize);
+        let n = (m as usize)
+            .checked_mul(row_bytes as usize)
+            .ok_or(Error::BufferTooShort)?;
         if mem.send.len() < n {
             return Err(Error::BufferTooShort);
         }
-        mem.gather(phys, row_bytes, m);
+        mem.gather(phys, row_bytes, m)?;
         self.all_gather_bytes(mem, n, recv, stream)
     }
 }
@@ -944,6 +1105,11 @@ mod tests {
         assert_eq!(parse_compact(" ON "), Ok(Compact::On));
         assert_eq!(parse_compact("1"), Ok(Compact::On));
         assert_eq!(parse_compact("force"), Ok(Compact::Force));
+        assert_eq!(parse_compact("\tYES "), Ok(Compact::On));
+        assert_eq!(parse_compact("true"), Ok(Compact::On));
+        assert_eq!(parse_compact("no"), Ok(Compact::Off));
+        assert_eq!(parse_compact("FALSE"), Ok(Compact::Off));
+        assert_eq!(parse_compact("on\n"), Err(EnvError::InvalidEnvironment));
         assert_eq!(parse_compact("2"), Err(EnvError::InvalidEnvironment));
     }
 
@@ -1236,7 +1402,7 @@ mod tests {
         // same-key entries share one token in dedup but not in dense
         assert_eq!(ded.tok[0], ded.tok[5]);
         assert_ne!(pack.tok[0], pack.tok[5]);
-        // lens count unique owned rows x row_bytes (4 unique values), others 0
+        // lens count unique owned rows x row_bytes (7 unique rows), others 0
         assert_eq!(ded.lens[0], 7 * row_bytes as i32);
         assert_eq!(ded.lens[1], 0);
         // map reset after dedup
@@ -1292,4 +1458,99 @@ mod tests {
             assert_eq!(&h.send[i * rb..(i + 1) * rb], &h.base[phys * rb..(phys + 1) * rb]);
         }
     }
+    /// Port-added (audit follow-up): single-table `rslot == 0` dense/pack mode
+    /// ignores the row list, guards short buffers/channels, and plan_union
+    /// refuses malformed shapes.
+    #[test]
+    fn host_memory_single_table_and_guards() {
+        let base: Vec<u8> = (0..32u8).collect();
+        let make = || HostMemory {
+            base: base.clone(),
+            table: vec![0, 1],
+            sel: vec![0, 3],
+            rslot: vec![9], // ignored when a.rslot == 0
+            send: vec![0; 8],
+            lens: vec![-7; 2],
+            ..HostMemory::default()
+        };
+        let da = DenseArgs {
+            rows: 1,
+            k: 2,
+            pts: 2,
+            rslot: 0,
+            psh: 1,
+            row_bytes: 4,
+            world: 2,
+            ..DenseArgs::default()
+        };
+        let mut m = make();
+        m.dense(da).expect("dense single table");
+        assert_eq!(m.tok, [0, 3]);
+        assert_eq!(&m.send[0..4], &base[0..4]);
+        assert_eq!(&m.send[4..8], &base[12..16]);
+        let pa = PackArgs::of(da, 0, 0);
+        let mut m = make();
+        m.pack(pa).expect("pack single table");
+        assert_eq!(m.tok, [0, 2]);
+        assert_eq!(m.lens, [4, 4]);
+        assert_eq!(&m.send[0..4], &base[0..4]);
+        // short phys, short send, high psh and short base are refused
+        let mut m = make();
+        assert_eq!(Err(Error::BufferTooShort), m.gather(&[0], 4, 2));
+        let mut short = make();
+        short.send = vec![0; 1];
+        assert_eq!(Err(Error::BufferTooShort), short.dense(da));
+        let mut psh = make();
+        assert_eq!(Err(Error::BadPsh), psh.dense(DenseArgs { psh: 32, ..da }));
+        let mut base = make();
+        base.base = vec![0; 4];
+        assert_eq!(Err(Error::BufferTooShort), base.dense(da));
+        // plan_union refuses k=0, a remainder, psh >= 32 and world/rank
+        let empty_sel: [i32; 0] = [];
+        let bad_world = plan_union(UnionIn {
+            sel: &empty_sel,
+            k: 1,
+            table: &[],
+            psh: 1,
+            world: 0,
+            rank: 0,
+            row_bytes: 4,
+            cap: 4,
+        });
+        assert_eq!(Err(Error::BadWorld), bad_world);
+        let bad_k = plan_union(UnionIn {
+            sel: &empty_sel,
+            k: 0,
+            table: &[],
+            psh: 1,
+            world: 1,
+            rank: 0,
+            row_bytes: 4,
+            cap: 4,
+        });
+        assert_eq!(Err(Error::BadShape), bad_k);
+        let rem = plan_union(UnionIn {
+            sel: &[0],
+            k: 2,
+            table: &[0],
+            psh: 1,
+            world: 1,
+            rank: 0,
+            row_bytes: 4,
+            cap: 4,
+        });
+        assert_eq!(Err(Error::BadShape), rem);
+        let psh = plan_union(UnionIn {
+            sel: &empty_sel,
+            k: 1,
+            table: &[],
+            psh: 32,
+            world: 1,
+            rank: 0,
+            row_bytes: 4,
+            cap: 4,
+        });
+        assert_eq!(Err(Error::BadPsh), psh);
+    }
+
 }

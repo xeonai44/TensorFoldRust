@@ -1,4 +1,4 @@
-//! Host tests from `zig/src/families/deepseek_v41/kv/split_test.zig` (365
+//! Host tests from `zig/src/families/deepseek_v41/kv/split_test.zig` (327
 //! lines): split KV's exchange on in-process host ranks over the fabric host
 //! collective and `kv_split::HostMemory`, with every row read after the
 //! exchange matching the replicated pool's. Random selections use a
@@ -96,7 +96,7 @@ fn fill_family0(
     }
 }
 
-/// Mirrors `split_test.zig:31  fn rank` for the dense row-mode and capped
+/// Mirrors `split_test.zig:21  fn rank` for the dense row-mode and capped
 /// union host exchanges.
 fn rank(comm: tensorfold_fabric::tp::collective::Collective, me: u32, ctx: &Ctx) -> Result<(), BodyError> {
     let world = comm.world();
@@ -257,7 +257,7 @@ const PFAMS: [Family<'static>; 2] = [
     },
 ];
 
-/// The replicated row of family `f`, slot `s`, row `t` (`split_test.zig:125  fn pvalue`).
+/// The replicated row of family `f`, slot `s`, row `t` (`split_test.zig:114  fn pvalue`).
 fn pvalue(f: usize, s: usize, t: usize, i: usize) -> u8 {
     (f.wrapping_mul(101)
         .wrapping_add(s.wrapping_mul(61))
@@ -413,7 +413,7 @@ fn history_check(
     Ok(())
 }
 
-/// Mirrors `split_test.zig:138  fn packedRank`.
+/// Mirrors `split_test.zig:122  fn packedRank`.
 fn packed_rank(
     comm: tensorfold_fabric::tp::collective::Collective,
     me: u32,
@@ -665,4 +665,100 @@ fn split_packed_dedup_dense_replicated_and_history_union() {
         packed_rank,
     )
     .expect("host run with refused var lengths");
+    host::run_with(
+        2,
+        Options { var_refuse: 2 },
+        PCtx { seed: 3, refuse: 1 },
+        packed_rank,
+    )
+    .expect("host run with the second rank refusing var lengths");
+}
+
+
+/// Port-added: dedup coverage negatives, dedup fallback in `window`, `On`
+/// with agreed lengths, `Off` with dedup present, and single-table rows.
+#[test]
+fn split_window_dedup_coverage_and_single_table_mode() {
+    // Dedup::covers refuses short entries, a short map, rslot 0 and zero rows.
+    let pa = PackArgs {
+        rows: 1,
+        k: 2,
+        pts: 2,
+        rslot: 1,
+        psh: 1,
+        ..PackArgs::default()
+    };
+    let full = Dedup {
+        map_rows: 12,
+        entries: 2,
+        slots: 3,
+        ..Dedup::default()
+    };
+    assert!(full.covers(&pa));
+    assert!(!Dedup { entries: 1, ..full }.covers(&pa));
+    assert!(!Dedup { map_rows: 11, ..full }.covers(&pa));
+    assert!(!full.covers(&PackArgs { rslot: 0, ..pa }));
+    assert!(!full.covers(&PackArgs { rows: 0, ..pa }));
+
+    host::run(1, (), |comm, _me, _| {
+        let base: Vec<u8> = (0..64u8).collect();
+        let make = || HostMemory {
+            base: base.clone(),
+            table: vec![0, 1],
+            sel: vec![0, 2],
+            rslot: vec![9], // ignored: both records carry a.rslot == 0
+            send: vec![0; 2 * 4],
+            map: vec![i32::MAX; 12],
+            ..HostMemory::default()
+        };
+        let da = DenseArgs {
+            rows: 1,
+            k: 2,
+            pts: 2,
+            rslot: 0,
+            psh: 1,
+            row_bytes: 4,
+            world: 1,
+            ..DenseArgs::default()
+        };
+        let pa = PackArgs::of(da, 0, 0);
+        let on = Exchange::init(comm, Compact::On).expect("on");
+        assert!(on.var_ok);
+        assert!(on.packs(8));
+        // dedup covers false: window falls back to densePacked
+        let mut fallback = on;
+        fallback.dedup = Some(Dedup { entries: 0, ..full });
+        let mut mem = make();
+        let mut recv = vec![0u8; 8];
+        fallback.window(&mut mem, pa, &mut recv, 0).expect("fallback");
+        assert_eq!(mem.tok, [0, 1]);
+        assert_eq!(mem.lens, [8]);
+        assert_eq!(&recv[0..4], &base[0..4]);
+        assert_eq!(&recv[4..8], &base[8..12]);
+        // dedup covers true: window runs the deduplicated pack and resets the map
+        let mut covered = on;
+        covered.dedup = Some(Dedup {
+            slots: 1,
+            ..full
+        });
+        let mut mem = make();
+        let mut recv = vec![0u8; 8];
+        covered.window(&mut mem, pa, &mut recv, 0).expect("dedup");
+        assert_eq!(mem.tok, [0, 1]);
+        assert_eq!(mem.lens, [8]);
+        assert_eq!(&recv[0..4], &base[0..4]);
+        assert_eq!(&recv[4..8], &base[8..12]);
+        assert!(mem.map.iter().all(|&m| m == i32::MAX));
+        // Off with dedup present stays dense and still releases its rows
+        let off = Exchange::init(comm, Compact::Off).expect("off");
+        assert!(!off.packs(8));
+        let mut mem = make();
+        let mut recv = vec![0u8; 8];
+        off.window(&mut mem, pa, &mut recv, 0).expect("dense");
+        assert_eq!(mem.tok, [0, 1]);
+        assert_eq!(&recv[0..4], &base[0..4]);
+        assert_eq!(&recv[4..8], &base[8..12]);
+        Ok(())
+    })
+    .expect("host run");
 }
