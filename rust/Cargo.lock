@@ -1910,6 +1910,7 @@ dependencies = [
  "sha2",
  "tensorfold-core",
  "tensorfold-engine",
+ "tensorfold-fabric",
  "tensorfold-lanes",
 ]
 

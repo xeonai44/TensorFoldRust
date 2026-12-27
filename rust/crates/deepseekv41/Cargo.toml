@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 tensorfold-core = { path = "../core" }
 tensorfold-engine = { path = "../engine" }
+tensorfold-fabric = { path = "../fabric" }
 tensorfold-lanes = { path = "../lanes" }
 sha2.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
