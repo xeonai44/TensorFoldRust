@@ -10654,3 +10654,7 @@ FlashNext `hip_tables` (Shard/Rows/Workers: word/table bytes, split/locate, span
 ## Ported (Phase 3, three-thousand-two-hundred-and-sixty-eighth tranche of the synced census -- FlashNext tables host gather and host_pool audit hardening)
 
 Hardened pooled gather (per-part owned staging/output, per-part warm/copy order, honest adaptation docs), added pool cold-path bad-row and non-wide split pool tests, and made `host_pool` panic-safe (`catch_unwind` part errors, poison-tolerant locks, non-panicking Drop); correct upstream anchors (ADR-318). flashnext hip_tables 8 passed, host_pool 6 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-sixty-seventh and three-thousand-two-hundred-and-sixty-eighth tranches
+
+T1587–T1589 were gated together on `port-t1587-flashnext-tables-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9944 passed / 0 failed / 19 ignored.
