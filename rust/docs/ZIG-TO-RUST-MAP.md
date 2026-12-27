@@ -10738,3 +10738,11 @@ Nemotron `cuda_wide` + cuda_state window_rows/shared_rows (switch, refusal/allow
 ## Ported (Phase 3, three-thousand-two-hundred-and-eighty-fifth tranche of the synced census -- Nemotron cuda_wide audit hardening)
 
 Aligned TF_NEMOTRON_WIDE_ROUNDS env flag rule (exact "1" only) with test, restored upstream unguarded check_rows division contract, corrected function/test anchors (ADR-335). nemotron cuda_wide 7 passed.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-sixth tranche of the synced census -- Qwen3.5 ByteHinge BF16 embedding row format host plan)
+
+Qwen3.5 `cuda_bytehinge` host subset (Descriptor/Choice/Staging, staging, supported shape gate, choose/row_choice, Plan bytes/release/host init/upload_check) with 5 mirrored upstream host tests + 1 port-added table planning test; qwen35 226 passed / 0 (ADR-336). Gaps: device allocation/arena upload, pack/restore/equal kernels, Storage.gather, allocation-counter path.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-seventh tranche of the synced census -- Qwen3.5 ByteHinge audit hardening)
+
+Added repr(C) Descriptor, corrected anchors, zero-copy row planning with checked offset cast, documented tag invariant and allocation-path scope (ADR-337). qwen35 cuda_bytehinge 6 passed.

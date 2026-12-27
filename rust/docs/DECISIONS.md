@@ -3157,3 +3157,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Align environment parsing and out-of-contract arithmetic with upstream instead of permissive/saturating Rust variants, and fix documentation anchors.
 
 **Consequences:** The wide-rounds switch cannot be enabled by unintended environment spellings, shared-check row division follows upstream's trap contract, and docs point at exact lines.
+
+## ADR-336: Qwen3.5 ByteHinge BF16 embedding row format host plan is ported
+
+**Context:** T1614 added `qwen35::cuda_bytehinge`, the pure-host subset of `zig/src/families/qwen3_5/cuda_bytehinge.zig` (224 lines): constants (`VOCAB`, `RAW_BYTES`, `DIRECTORY_BYTES`), `Descriptor`, `Choice`, `Staging`/`staging`, `supported` over the host `Geometry` (whole 0, Qwen arithmetic, no loop, embeds, untied, dense27, vocab, embed bits 16, modelopt, no CT, `has_nvfp4`), `choose` (raw vs 3/4-bit exponent rows aligned to 16) and `row_choice` (exponent range exception counts), and `Plan` (`bytes`, `release`, host `init` over supplied BF16 table bytes with shape/kind/device-storage checks, and `upload_check` validating staging/raw shape before device allocation). Mirrored all five upstream host tests (exponent row choice; single release; disjoint raw/restored staging halves; invalid upload staging/raw refusal before allocation; tied head/staged model/different format refusals) plus a port-added benign/all-zero table planning test. qwen35 lib 226 passed / 0; strict clippy clean. Gaps: device allocation/arena upload, pack/restore/equal kernels, `Storage.gather`, and the device-path allocation counter check.
+
+**Decision:** Port ByteHinge's format selection and directory/heap planning over the existing SM110 geometry and ModelOpt helpers, keeping the device upload seam explicit.
+
+**Consequences:** ByteHinge eligibility, row encoding choice, directory descriptor layout, heap budget rejection and staging validation are gated in Rust.
+
+## ADR-337: Qwen3.5 ByteHinge audit hardening (repr(C), anchors, zero-copy row planning)
+
+**Context:** T1615 applied the ByteHinge audit: `Descriptor` is now `#[repr(C)]` to match upstream's `extern struct` directory layout; `release`/`init`/`upload` line anchors were corrected; the `Choice.tag` widened representation invariant is documented; host `init` now scans table bytes zero-copy through an iterator helper instead of allocating a `Vec<u16>` per row (~248k allocations for a full vocab), with a checked `u32` directory offset conversion; `upload_check` and the invalid-upload test documentation now state that the allocation-counter assertion belongs to the unported device path. The audit found staging, supported gate, exponent/choice math, descriptor packing and tests faithful. qwen35 cuda_bytehinge 6 passed; strict clippy clean.
+
+**Decision:** Guarantee the descriptor ABI, remove the per-row allocation regression and tighten documentation per audit.
+
+**Consequences:** ByteHinge directory layout is ABI-stable, host planning scales without per-row heap churn, and docs accurately scope host versus device behavior.
