@@ -66,6 +66,7 @@ pub mod hip_draft_select;
 pub mod hip_draft_weights;
 pub mod hip_memory;
 pub mod hip_model_view;
+pub mod hip_native;
 pub mod hip_plan;
 pub mod hip_prefix;
 pub mod hip_prompt_rows;
