@@ -3054,6 +3054,14 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 
 **Consequences:** Malformed link messages and out-of-range cache slots are refused before indexing on the follower path logic that is ported; device loop remains a documented gap.
 
+## ADR-323: FlashNext HIP DeltaNet replay host layout and address geometry are ported
+
+**Context:** T1596 added `flashnext::hip_gdn`, the host subset of `zig/src/families/flashnext/hip/gdn_replay.zig` (400 lines): `WINDOW_ROWS`, `SLOTS`, `PlanError::UnsupportedPlan`, `supported(dims, layers)` (key dim 128, eight value rows a wave, gated heads, conv 1..=8, positive layers), `Layout` (`of` with even pointer words, `desc`, private `start`, `total`), `Plan` geometry (`geometry(dims)` validating shapes and deriving room/strides/channels, `bytes(dims)`, `slots_bytes`, `kept_of(layer, at)` section addresses, `samples_of`, `keep_words`), with all three mirrored upstream host tests (layout pointer words/total, fixture `Dims::of` supported and every unsupported shape mutation, layer kept sections offsets) plus a port-added geometry/bytes test over the fixture dims. flashnext lib 420 passed / 0 on the combined final tree; strict clippy clean. Gaps: device buffer allocation, `fill`/`send`/`keep` launches, `linear` kernels and `Slots.init/deinit`.
+
+**Decision:** Port the plan's pure word-layout and address arithmetic with an explicit shape refusal and shared `Dims`, keeping device allocation and launches on the HIP engine.
+
+**Consequences:** FlashNext HIP DeltaNet plan selection, descriptor/kept section offsets, sample addresses and per-slot byte admission are gated in Rust.
+
 ## ADR-324: FlashNext native/worker host audit hardening (exact refusal names, anchors, wording tests)
 
 **Context:** T1597 applied the audit findings: `hip_native` maps the Rust index's collapsed `MissingFlashField` to upstream's `MissingFlashTensor` in the "lacks a Flash Next tensor" refusal (documenting the adaptation for `IncompleteFlashAffine`/JSON syntax errors, which the Rust index collapses) and documents `prompt_cache_bytes`'s saturating float cast versus Zig `@intFromFloat`; the module doc now lists `check`/`gibs`/`readIndex` and the long fit refusal among the gaps and scopes admission refusal wording to `admit`; upstream line anchors were corrected (`Refused` 39, `Verdict` 51, `admit` 61, `capacity` 114, `promptCacheBytes` 217, `test promptCacheBytes` 223; worker `fromInt` 15, `need` 16, `slotFits` 27). Added a port-added test asserting exact `admit` refusal text for a group-64 config, world-3 uneven TP split and missing-tensor index. flashnext hip_native 5 passed, hip_worker 3 passed, lib 416 passed / 0; strict clippy clean.
@@ -3061,3 +3069,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Tighten refusal wording to upstream's error names and document the few Rust index/cast adaptations explicitly, with exact-text tests.
 
 **Consequences:** Native admission refusal text for the common paths is pinned, audit-identified anchor drift is removed, and remaining collapsed error distinctions are documented rather than silent.
+
+## ADR-325: FlashNext HIP DeltaNet replay host audit hardening (anchors, fill gap, offset coverage)
+
+**Context:** T1599 applied the read-only audit of `hip_gdn`: corrected upstream line anchors (`slots` 19, `supported` 22, `desc` 50, `start` 55, `total` 60, `UnsupportedPlan` 90, `init` 89, `bytes` 128, `Slots.bytes` 269, Plan address fields 80-87), documented that upstream's host-side `fill` (control/descriptor writes) is also not yet ported, aligned the `Layout::desc` assertion order with upstream, and extended the port-added geometry test with per-layer `kept_of`/`samples_of` stride assertions. The audit found the ported arithmetic, supported shape checks, alignment and three mirrored tests faithful; no behavioural divergence. flashnext hip_gdn 4 passed; strict clippy clean.
+
+**Decision:** Keep the faithful host port and close the documentation/coverage audit items without changing geometry semantics.
+
+**Consequences:** The remaining `fill` host-side gap is explicit and the layout/address math and supported-shape boundaries are documented and gated.
