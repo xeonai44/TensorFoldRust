@@ -42,7 +42,7 @@ impl std::error::Error for Error {}
 
 const ROWS_PER_PART: usize = 2;
 
-/// The shard sizes `Rows::split` derives (`tables.zig:40  Split`).
+/// The shard sizes `Rows::split` derives (`tables.zig:48  Split`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Split {
     pub wide: usize,
@@ -50,7 +50,7 @@ pub struct Split {
     pub extra: usize,
 }
 
-/// A row's shard and its row in it (`tables.zig:48  locate`'s return).
+/// A row's shard and its row in it (`tables.zig:63  locate`'s return).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Location {
     pub shard: usize,
@@ -88,7 +88,7 @@ impl<'a> Rows<'a> {
     }
 
     /// The shard sizes `starts` shows, or zeros when they follow no such run
-    /// and a row must be searched for (`tables.zig:41  pub fn split`).
+    /// and a row must be searched for (`tables.zig:48  pub fn split`).
     #[must_use]
     pub fn split(starts: &[usize]) -> Split {
         let zero = Split::default();
@@ -121,7 +121,7 @@ impl<'a> Rows<'a> {
     }
 
     /// Row `id`'s shard and its row in it: a shard's rows are a contiguous
-    /// run, so the sizes need no search (`tables.zig:60  pub fn locate`).
+    /// run, so the sizes need no search (`tables.zig:63  pub fn locate`).
     ///
     /// # Errors
     /// [`Error::NgramRowOutOfRange`] past the last shard's rows.
@@ -161,7 +161,7 @@ impl<'a> Rows<'a> {
     }
 
     /// Every byte a gather reads (a shard's three arrays): the pages a
-    /// checkpoint release over the weights keeps (`tables.zig:77  pub fn spans`).
+    /// checkpoint release over the weights keeps (`tables.zig:80  pub fn spans`).
     #[must_use]
     pub fn spans(&self) -> Vec<&'a [u8]> {
         let mut out = Vec::with_capacity(self.shards.len() * 3);
@@ -174,7 +174,7 @@ impl<'a> Rows<'a> {
     }
 
     /// Each id's packed words, scales and biases into the staging slices in id
-    /// order; `w`'s parts warm first (`tables.zig:88  pub fn gather`).
+    /// order; `w`'s parts warm first (`tables.zig:91  pub fn gather`).
     ///
     /// # Errors
     /// [`Error::StagingTooSmall`], [`Error::NgramRowOutOfRange`] or a pool
@@ -199,46 +199,80 @@ impl<'a> Rows<'a> {
         let per = n.div_ceil(parts);
         if w.cold(self, ids) && w.pool.is_some() {
             // Port adaptation: `host_pool::Pool` takes a `'static` task, so the
-            // rows are staged into owned buffers before the pool's parts copy
-            // them into the staging output (the page warming still runs first).
-            let mut data: Vec<RowBytes> = Vec::with_capacity(n);
-            for &id in ids {
-                w.warm_row(self, id);
-                let at = self.locate(id)?;
-                let sh = self.shards[at.shard];
-                data.push(RowBytes {
-                    words: sh.words[at.row * wb..][..wb].to_vec(),
-                    scales: sh.scales[at.row * tb..][..tb].to_vec(),
-                    biases: sh.biases[at.row * tb..][..tb].to_vec(),
-                });
+            // caller stages each part's rows into owned buffers (warming them
+            // first, then locating) and the pool's workers copy their own part
+            // into a per-part output buffer; `gather` then joins the parts in
+            // order. This does not spread the page faults over workers the way
+            // upstream's borrowed `Parts` does.
+            let mut part_rows: Vec<Vec<RowBytes>> = Vec::with_capacity(parts);
+            for p in 0..parts {
+                let first = (p * per).min(n);
+                let last = (first + per).min(n);
+                let mut chunk = Vec::with_capacity(last - first);
+                for &id in &ids[first..last] {
+                    w.warm_row(self, id);
+                    let at = self.locate(id)?;
+                    let sh = self.shards[at.shard];
+                    chunk.push(RowBytes {
+                        words: sh.words[at.row * wb..][..wb].to_vec(),
+                        scales: sh.scales[at.row * tb..][..tb].to_vec(),
+                        biases: sh.biases[at.row * tb..][..tb].to_vec(),
+                    });
+                }
+                part_rows.push(chunk);
             }
+            let outs: Vec<Mutex<OutBufs>> = (0..parts)
+                .map(|p| {
+                    let first = (p * per).min(n);
+                    let last = (first + per).min(n);
+                    let rows = last - first;
+                    Mutex::new(OutBufs {
+                        words: vec![0u8; rows * wb],
+                        scales: vec![0u8; rows * tb],
+                        biases: vec![0u8; rows * tb],
+                    })
+                })
+                .collect();
             let task = Arc::new(GatherTask {
-                rows: Arc::new(data),
-                per,
+                parts: part_rows,
                 wb,
                 tb,
-                out: Mutex::new(OutBufs {
-                    words: vec![0u8; need_w],
-                    scales: vec![0u8; need_t],
-                    biases: vec![0u8; need_t],
-                }),
+                out: outs,
             });
             let pool = w.pool.as_ref().expect("checked");
             pool.run(parts, task.clone())
                 .map_err(|e| Error::Pool(e.to_string()))?;
-            let out = task
-                .out
-                .lock()
-                .map_err(|_| Error::Pool("poisoned".to_string()))?;
-            words[..need_w].copy_from_slice(&out.words);
-            scales[..need_t].copy_from_slice(&out.scales);
-            biases[..need_t].copy_from_slice(&out.biases);
+            for (p, slot) in task.out.iter().enumerate() {
+                let first = (p * per).min(n);
+                let last = (first + per).min(n);
+                let out = slot
+                    .lock()
+                    .map_err(|_| Error::Pool("poisoned".to_string()))?;
+                words[first * wb..last * wb].copy_from_slice(&out.words);
+                scales[first * tb..last * tb].copy_from_slice(&out.scales);
+                biases[first * tb..last * tb].copy_from_slice(&out.biases);
+            }
             return Ok(());
         }
-        for &id in ids {
-            w.warm_row(self, id);
+        // warm each part's rows immediately before copying that part, as
+        // upstream `Parts.part` does: the reads of a part wait together
+        let mut first = 0usize;
+        while first < n {
+            let last = (first + per).min(n);
+            for &id in &ids[first..last] {
+                w.warm_row(self, id);
+            }
+            for (idx, &id) in ids[first..last].iter().enumerate() {
+                let at = self.locate(id)?;
+                let sh = self.shards[at.shard];
+                let i = first + idx;
+                words[i * wb..][..wb].copy_from_slice(&sh.words[at.row * wb..][..wb]);
+                scales[i * tb..][..tb].copy_from_slice(&sh.scales[at.row * tb..][..tb]);
+                biases[i * tb..][..tb].copy_from_slice(&sh.biases[at.row * tb..][..tb]);
+            }
+            first = last;
         }
-        copy_rows(self, ids, wb, tb, words, scales, biases, 0)
+        Ok(())
     }
 }
 
@@ -254,57 +288,34 @@ struct RowBytes {
     biases: Vec<u8>,
 }
 
-/// One gather part: copies the rows `[first, last)` into the task's owned
-/// staging vectors, then `gather` copies them into the caller's slices.
+/// One gather part: copies the staged rows of `part` into that part's own
+/// output buffer (no shared lock across parts); `gather` then joins them in
+/// order into the caller's slices.
 struct GatherTask {
-    rows: Arc<Vec<RowBytes>>,
-    per: usize,
+    parts: Vec<Vec<RowBytes>>,
     wb: usize,
     tb: usize,
-    out: Mutex<OutBufs>,
+    out: Vec<Mutex<OutBufs>>,
 }
 
 impl Task for GatherTask {
     fn run(&self, part: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let first = (part * self.per).min(self.rows.len());
-        let last = (first + self.per).min(self.rows.len());
-        if first >= last {
+        let Some(rows) = self.parts.get(part) else {
+            return Ok(());
+        };
+        if rows.is_empty() {
             return Ok(());
         }
-        let mut out = self
-            .out
+        let mut out = self.out[part]
             .lock()
             .map_err(|_| Error::Pool("poisoned".to_string()))?;
-        for i in first..last {
-            let row = &self.rows[i];
+        for (i, row) in rows.iter().enumerate() {
             out.words[i * self.wb..][..self.wb].copy_from_slice(&row.words);
             out.scales[i * self.tb..][..self.tb].copy_from_slice(&row.scales);
             out.biases[i * self.tb..][..self.tb].copy_from_slice(&row.biases);
         }
         Ok(())
     }
-}
-
-#[allow(clippy::too_many_arguments, reason = "mirrors the gather's three staging slices")]
-fn copy_rows(
-    rows: &Rows<'_>,
-    ids: &[u32],
-    wb: usize,
-    tb: usize,
-    words: &mut [u8],
-    scales: &mut [u8],
-    biases: &mut [u8],
-    first: usize,
-) -> Result<(), Error> {
-    for (idx, &id) in ids.iter().enumerate() {
-        let at = rows.locate(id)?;
-        let sh = rows.shards[at.shard];
-        let i = first + idx;
-        words[i * wb..][..wb].copy_from_slice(&sh.words[at.row * wb..][..wb]);
-        scales[i * tb..][..tb].copy_from_slice(&sh.scales[at.row * tb..][..tb]);
-        biases[i * tb..][..tb].copy_from_slice(&sh.biases[at.row * tb..][..tb]);
-    }
-    Ok(())
 }
 
 /// The parked workers a gather spreads its page faults over (none: the caller
@@ -316,7 +327,7 @@ pub struct Workers {
 
 impl Workers {
     /// Whether a row of `ids` holds a page no gather asked for yet (a warm
-    /// gather copies alone, waking no worker) (`tables.zig:123  pub fn cold`).
+    /// gather copies alone, waking no worker) (`tables.zig:122  pub fn cold`).
     pub fn cold(&mut self, r: &Rows<'_>, ids: &[u32]) -> bool {
         let wb = r.word_bytes();
         let tb = r.table_bytes();
@@ -338,7 +349,7 @@ impl Workers {
     }
 
     /// Row `id`'s three pages, best effort: a row past the last shard is
-    /// refused by the copy (`tables.zig:171  fn ask`).
+    /// refused by the copy (`tables.zig:169  fn ask`).
     fn warm_row(&mut self, r: &Rows<'_>, id: u32) {
         let Ok(at) = r.locate(id) else { return };
         let sh = r.shards[at.shard];
@@ -373,7 +384,7 @@ mod tests {
         biases: Vec<u8>,
     }
 
-    /// Synthetic shards (`tables.zig:308  const Fake`): arrays leaked in the
+    /// Synthetic shards (`tables.zig:302  const Fake`): arrays leaked in the
     /// test process so the borrowed `Rows` can point at them.
     struct Fake {
         rows: Rows<'static>,
@@ -737,5 +748,55 @@ mod tests {
             };
             assert_eq!(r.as_ptr(), want.as_ptr());
         }
+    }
+    /// Port-added: the pool cold path refuses an out-of-range id the same way
+    /// the caller path does (the staged copy checks `locate` before `pool.run`).
+    #[test]
+    fn hip_tables_pool_cold_path_refuses_bad_row() {
+        let sizes = [8usize; 4];
+        let total: usize = sizes.iter().sum();
+        let mut f = Fake::init(&sizes, 160, 4, 32, true);
+        let wb = f.rows.word_bytes();
+        let tb = f.rows.table_bytes();
+        let mut ids = vec![0u32, 1, 2, 3];
+        let mut words = zeros(ids.len() * wb);
+        let mut scales = zeros(ids.len() * tb);
+        let mut biases = zeros(ids.len() * tb);
+        ids[2] = total as u32;
+        assert_eq!(
+            Err(Error::NgramRowOutOfRange),
+            f.rows
+                .gather(&mut f.workers, &ids, &mut words, &mut scales, &mut biases)
+        );
+        assert_eq!(0, f.workers.pool.as_ref().unwrap().calls());
+    }
+
+    /// Port-added: a shard run with unequal sizes (`wide == 0`) takes the
+    /// pool path too and matches the searched gather.
+    #[test]
+    fn hip_tables_pool_non_wide_split_matches_searched_gather() {
+        let sizes = [3usize, 5, 2, 7, 4];
+        let total: usize = sizes.iter().sum();
+        let ids: Vec<u32> = (0..64u32).map(|i| (i * 13) % total as u32).collect();
+        let mut f = Fake::init(&sizes, 160, 4, 32, true);
+        assert_eq!(0, f.rows.wide);
+        let wb = f.rows.word_bytes();
+        let tb = f.rows.table_bytes();
+        let mut want = zeros(ids.len() * wb);
+        let mut want_scales = zeros(ids.len() * tb);
+        let mut want_biases = zeros(ids.len() * tb);
+        searched_gather(
+            &f.rows,
+            &ids,
+            &mut want,
+            &mut want_scales,
+            &mut want_biases,
+        )
+        .unwrap();
+        let got = f.gathered(&ids).unwrap();
+        assert_eq!(want, got.words);
+        assert_eq!(want_scales, got.scales);
+        assert_eq!(want_biases, got.biases);
+        assert_eq!(1, f.workers.pool.as_ref().unwrap().calls());
     }
 }

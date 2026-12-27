@@ -166,18 +166,18 @@ impl Pool {
             return Err(Error::TooManyParts);
         }
         self.calls.fetch_add(1, Ordering::Relaxed);
-        let _call = self.shared.call.lock().expect("call lock");
+        let _call = self.shared.call.lock().unwrap_or_else(|e| e.into_inner());
         {
-            let mut threads = self.threads.lock().expect("threads lock");
+            let mut threads = self.threads.lock().unwrap_or_else(|e| e.into_inner());
             while threads.len() < parts - 1 {
                 let w = threads.len();
-                *self.shared.wakes[w].0.lock().expect("wake lock") = 0;
+                *self.shared.wakes[w].0.lock().unwrap_or_else(|e| e.into_inner()) = 0;
                 threads.push(start(&self.shared, w)?);
             }
         }
-        *self.shared.task.lock().expect("task lock") = Some(task);
+        *self.shared.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(task);
         for failed in &self.shared.failed[..parts] {
-            *failed.lock().expect("failed lock") = None;
+            *failed.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         self.shared.done.store(0, Ordering::Relaxed);
         self.shared.waking.store(0, Ordering::Relaxed);
@@ -186,14 +186,14 @@ impl Pool {
             .state
             .store(generation << 32 | (parts as u64) << 16, Ordering::Release);
         drain(&self.shared);
-        let mut guard = self.shared.done_lock.lock().expect("done lock");
+        let mut guard = self.shared.done_lock.lock().unwrap_or_else(|e| e.into_inner());
         while self.shared.done.load(Ordering::Acquire) != parts as u32 {
-            guard = self.shared.done_cv.wait(guard).expect("done wait");
+            guard = self.shared.done_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
         }
         drop(guard);
-        *self.shared.task.lock().expect("task lock") = None;
+        *self.shared.task.lock().unwrap_or_else(|e| e.into_inner()) = None;
         for failed in &self.shared.failed[..parts] {
-            if let Some(err) = failed.lock().expect("failed lock").take() {
+            if let Some(err) = failed.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 return Err(Error::Part(err));
             }
         }
@@ -213,11 +213,13 @@ impl Drop for Pool {
         self.shared.stopping.store(true, Ordering::Release);
         let threads = self.threads.get_mut().expect("threads lock");
         for (lock, cv) in &self.shared.wakes[..threads.len()] {
-            *lock.lock().expect("wake lock") += 1;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) += 1;
             cv.notify_one();
         }
         for thread in threads.drain(..) {
-            thread.join().expect("a worker joins");
+            // a panicking part is caught in `drain`; do not panic in Drop if a
+            // worker still unwound by another path
+            let _ = thread.join();
         }
     }
 }
@@ -247,13 +249,24 @@ fn drain(shared: &Shared) {
             wake_one(shared, parts - 1);
         }
         let task = {
-            let slot = shared.task.lock().expect("task lock");
+            let slot = shared.task.lock().unwrap_or_else(|e| e.into_inner());
             slot.as_ref().expect("a task in a call").clone()
         };
-        let result = task.run(part as usize);
-        *shared.failed[part as usize].lock().expect("failed lock") = result.err();
+        // Rust port addition: a panicking part is turned into an error so the
+        // other parts keep running and the caller's wait still completes
+        // (upstream tasks return errors and cannot panic).
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            task.run(part as usize)
+        }))
+        .unwrap_or_else(|_| {
+            Err(Box::new(Error::Io(std::io::Error::other("a pool part panicked")))
+                as Box<dyn std::error::Error + Send + Sync>)
+        });
+        *shared.failed[part as usize]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = result.err();
         if shared.done.fetch_add(1, Ordering::AcqRel) + 1 == parts {
-            let _guard = shared.done_lock.lock().expect("done lock");
+            let _guard = shared.done_lock.lock().unwrap_or_else(|e| e.into_inner());
             shared.done_cv.notify_all();
         }
         s = shared.state.load(Ordering::Acquire);
@@ -270,7 +283,7 @@ fn wake_one(shared: &Shared, workers: u32) {
         return;
     }
     let (lock, cv) = &shared.wakes[w as usize];
-    *lock.lock().expect("wake lock") += 1;
+    *lock.lock().unwrap_or_else(|e| e.into_inner()) += 1;
     cv.notify_one();
 }
 
@@ -281,9 +294,9 @@ fn work(shared: Arc<Shared>, w: usize) {
     let (lock, cv) = &shared.wakes[w];
     let mut seen: u64 = 0;
     loop {
-        let mut now = lock.lock().expect("wake lock");
+        let mut now = lock.lock().unwrap_or_else(|e| e.into_inner());
         while *now == seen {
-            now = cv.wait(now).expect("wake wait");
+            now = cv.wait(now).unwrap_or_else(|e| e.into_inner());
         }
         seen = *now;
         drop(now);
@@ -560,5 +573,30 @@ mod tests {
         ));
         assert_eq!(p.spawned(), 0);
         assert_eq!(p.shared.state.load(Ordering::Acquire), 0);
+    }
+    /// Port-added: a panicking part becomes the call's error, does not hang
+    /// the other parts or later calls, and workers exit cleanly on drop.
+    #[test]
+    fn panicking_part_is_reported_and_pool_stays_usable() {
+        struct Boom;
+        impl Task for Boom {
+            fn run(&self, part: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+                if part == 1 {
+                    panic!("part one exploded");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                Ok(())
+            }
+        }
+        struct Ok0;
+        impl Task for Ok0 {
+            fn run(&self, _part: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+                Ok(())
+            }
+        }
+        let p = Pool::new();
+        let err = p.run(4, Arc::new(Boom)).expect_err("panicking part fails");
+        assert!(matches!(err, Error::Part(_)), "got {err:?}");
+        p.run(4, Arc::new(Ok0)).expect("pool reusable after panic");
     }
 }
