@@ -3021,3 +3021,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Harden the ported host pool boundary for Rust panics and remove the shared gather lock while keeping the upstream-visible errors and counters.
 
 **Consequences:** Rust callers cannot hang the pool or double-panic in `Drop` if a part panics, and pooled gathers do not serialize on one global output lock; the zero-copy worker page-fault spread remains a `'static` task adaptation gap.
+
+## ADR-319: FlashNext HIP load host helpers (draft vocabulary ids/spans and MTP names) are ported
+
+**Context:** T1591 added `flashnext::hip_load`, the pure-host subset of `zig/src/families/flashnext/hip/load.zig` (454 lines): `stem_name` (`load.zig:20`), `DRAFT_IDS`/`draft_ids` over the cmp-verified `proposal_table::TEXT` with the legacy recipe (`vocab = 248320`, defaults) via `tensorfold_core::proposal_legacy`, `Span`/`draft_spans` contiguous stored-row spans, and `MtpNames`/`mtp_names` built from `hip_tensors::mtp` suffixes under the index root, with all three mirrored upstream host tests (79591 ids, ids hash `998317c3…` and spans covering every id, MTP names for `language_model.mtp` and top-level `mtp` after `index::mtp_root`) plus a port-added `stem_name` join test. `Tables` already lives in `hip_checkpoint`. flashnext lib 408 passed / 0; strict clippy clean. Gaps: mapped-checkpoint `load`/`Weights`/`aroundOne`, device uploads and quant stacking.
+
+**Decision:** Port the checkpoint-independent loader helpers over the existing proposal-vocabulary, tensors, index and checkpoint-name modules without duplicating tables or parsing logic.
+
+**Consequences:** FlashNext's draft vocabulary identity (length/hash/spans) and MTP tensor naming under both index root spellings are gated in Rust.

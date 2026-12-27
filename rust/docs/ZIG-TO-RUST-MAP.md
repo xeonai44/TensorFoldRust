@@ -10658,3 +10658,7 @@ Hardened pooled gather (per-part owned staging/output, per-part warm/copy order,
 ## Gate follow-up to the three-thousand-two-hundred-and-sixty-seventh and three-thousand-two-hundred-and-sixty-eighth tranches
 
 T1587–T1589 were gated together on `port-t1587-flashnext-tables-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9944 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixty-ninth tranche of the synced census -- FlashNext HIP load host helpers)
+
+FlashNext `hip_load` host subset (`stem_name`, `DRAFT_IDS`/`draft_ids`, `Span`/`draft_spans`, `MtpNames`/`mtp_names`) with 3 mirrored upstream tests + 1 port-added join test using the cmp-verified `proposal_table::TEXT`; flashnext 408 passed / 0 (ADR-319). Gaps: mapped-checkpoint `load`/`Weights`/`aroundOne`, device uploads, quant stacking.
