@@ -3053,3 +3053,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the rank message validation boundary as its own host module with explicit errors and bounds checks.
 
 **Consequences:** Malformed link messages and out-of-range cache slots are refused before indexing on the follower path logic that is ported; device loop remains a documented gap.
+
+## ADR-323: FlashNext HIP DeltaNet replay host layout and address geometry are ported
+
+**Context:** T1596 added `flashnext::hip_gdn`, the host subset of `zig/src/families/flashnext/hip/gdn_replay.zig` (400 lines): `WINDOW_ROWS`, `SLOTS`, `PlanError::UnsupportedPlan`, `supported(dims, layers)` (key dim 128, eight value rows a wave, gated heads, conv 1..=8, positive layers), `Layout` (`of` with even pointer words, `desc`, private `start`, `total`), `Plan` geometry (`geometry(dims)` validating shapes and deriving room/strides/channels, `bytes(dims)`, `slots_bytes`, `kept_of(layer, at)` section addresses, `samples_of`, `keep_words`), with all three mirrored upstream host tests (layout pointer words/total, fixture `Dims::of` supported and every unsupported shape mutation, layer kept sections offsets) plus a port-added geometry/bytes test over the fixture dims. flashnext lib 419 passed / 0; strict clippy clean. Gaps: device buffer allocation, `fill`/`send`/`keep` launches, `linear` kernels and `Slots.init/deinit`.
+
+**Decision:** Port the plan's pure word-layout and address arithmetic with an explicit shape refusal and shared `Dims`, keeping device allocation and launches on the HIP engine.
+
+**Consequences:** FlashNext HIP DeltaNet plan selection, descriptor/kept section offsets, sample addresses and per-slot byte admission are gated in Rust.

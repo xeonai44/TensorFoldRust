@@ -10674,3 +10674,7 @@ FlashNext `hip_native` host subset (constants, Verdict, admit with group/index/T
 ## Ported (Phase 3, three-thousand-two-hundred-and-seventy-second tranche of the synced census -- FlashNext HIP worker message validation)
 
 FlashNext `hip_worker` host subset (Op/from_word/words, step with StepError fixed-word checks, slot_fits) with 2 mirrored security tests + 1 port-added Op round-trip test; flashnext 415 passed / 0 (ADR-322). Gaps: follow loop cache leasing/forward/snapshot/link.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-third tranche of the synced census -- FlashNext HIP DeltaNet replay host layout)
+
+FlashNext `hip_gdn` host subset (window/slots constants, supported shapes, Layout, Plan geometry/kept/samples/keepWords, slots_bytes) with 3 mirrored upstream tests + 1 port-added geometry/bytes test; flashnext 419 passed / 0 (ADR-323). Gaps: device allocation, fill/send/keep launches, linear kernels, Slots.init/deinit.
