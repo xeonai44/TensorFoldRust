@@ -10801,3 +10801,7 @@ T1621–T1623 were gated on `port-t1621-flashnext-hip-cache-pool` with `RUST_TES
 ## Ported (Phase 3, three-thousand-two-hundred-and-ninety-third tranche of the synced census -- FlashNext HIP engine graph-choice host seam)
 
 FlashNext `hip_engine_choice` host subset (Key/Pick/ChoiceError/Graphs/Seg/EngineChoice choose/key_of) with mirrored state_test graph-choice pool test + port-added states/refusals test (ADR-343). flashnext lib 428 passed / 0. Gaps: device round/capture/replay launches, graph exec, engine load/streams/policy.
+
+## Gate follow-up to the three-thousand-two-hundred-and-ninety-third and three-thousand-two-hundred-and-ninety-fourth tranches
+
+T1625–T1626 were gated on `port-t1625-flashnext-engine-choice` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9996 passed / 0 failed / 19 ignored.
