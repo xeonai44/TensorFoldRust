@@ -2957,3 +2957,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Harden the host `Exchange`/`HostMemory` API with explicit error enums and checked arithmetic; add negative coverage; keep the documented host adaptations (`HostMemory` ignores ABI pointer addresses; env parsers take injected raw values).
 
 **Consequences:** DeepSeek V4.1 KV split host Exchange behaves consistently with upstream host kernels on malformed inputs/aliases and has audit-driven negative-path coverage.
+
+## ADR-311: Session store tier restore API and session_slots golden replay are ported
+
+**Context:** T1577 added `Store::begin_restore`/`settle`/`settle_all` with `RestoreJob`/`TierRestoreError` (`store.zig:217/316/367` semantics: slot page mapping now, extent read/base-first at settle, last-file blobs, origin/LRU/hits_disk updates, slot truncate on error), made RAM `save` run `trim_ram`/`enforce` like upstream `store_ram.zig`, and shared bounded state across `restore_ram` and later parks through `SharedBounded = Rc<RefCell<Box<dyn Bounded>>>` + `BoundedHandle` so a restored RAM entry keeps its blobs for a later park (fixing the ownership loss in the earlier port; existing core tests updated). Added `kv_session_slots_host` mirroring `session_slots_test.zig` (golden steps over 4 slots for replicated and split-rank stores: probes, spills, RAM/disk resume, save points, row checks, state/RAM/disk/pool expectations). Copied `session_slots_golden.json`, `session_slots_split_golden.json` and `sched_golden.json` byte-identically (cmp verified; sched golden reserved for the scheduler replay gap). deepseekv41 lib 389 passed / 0 (17 ignored); core 1656 passed / 0 (1 ignored); strict clippy clean. Gaps: async tier runner/threads (inline runner), sched_test golden replay still needs planner/store adapter, device IO paths.
+
+**Decision:** Add the synchronous tier restore API and shared bounded ownership with explicit error types; port the golden replays with safe Rust and cmp-verified fixtures.
+
+**Consequences:** Session store tier restore, post-save trim/enforce, golden-backed RAM/disk/spill/resume decisions with row checks on replicated and split ranks are gated.
+
+## ADR-312: DeepSeek V4.1 KV resend host walk is ported
+
+**Context:** T1578 added `kv_resend_host` mirroring `resend_test.zig` (123 lines): 2 x 1M and 4 x 740K turns under served admission push the first chat to NVMe; `find` returns the non-RAM file hit at 1M, `begin_restore`/`settle` restore its blobs, and `history_of` accepts the prompt's prefix while refusing another prompt (`NotTheEntry`) and no prompt (`NotInRam`), with `NotInRam` from the raw index. deepseekv41 lib 390 passed / 0 (17 ignored); strict clippy clean.
+
+**Decision:** Port the resend walk over the new tier restore API with safe Rust.
+
+**Consequences:** NVMe resend history validation after the first chat is parked is gated.
