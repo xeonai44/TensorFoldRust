@@ -11,7 +11,7 @@ use crate::exl3_midm;
 
 /// x's and y's element types (linear.cu DType).
 ///
-/// Upstream: `exl3.zig:12  pub const DType`.
+/// Upstream: `exl3.zig:18  pub const DType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum DType {
@@ -22,7 +22,7 @@ pub enum DType {
 
 /// The three codebooks (exl3_format.zig's, numbered as the kernel's).
 ///
-/// Upstream: `exl3.zig:15  pub const Codebook`.
+/// Upstream: `exl3.zig:21  pub const Codebook`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Codebook {
@@ -45,7 +45,7 @@ impl Codebook {
 /// One compiled kernel: 2 * bits halves, a codebook, and the warps one block
 /// runs.
 ///
-/// Upstream: `exl3.zig:18  pub const Variant`.
+/// Upstream: `exl3.zig:24  pub const Variant`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Variant {
     pub halves: u32,
@@ -102,7 +102,7 @@ const fn build_variants() -> [Variant; 90] {
 /// Every instantiation of exl3_linear.cu: every width (whole bits, the mul1
 /// half steps), 2, 4 and 8 warps.
 ///
-/// Upstream: `exl3.zig:24  pub const variants`.
+/// Upstream: `exl3.zig:27  pub const variants`.
 pub const VARIANTS: [Variant; 90] = build_variants();
 
 /// The kernel's extern "C" name for an instantiation
@@ -269,7 +269,7 @@ impl std::error::Error for Error {}
 /// One layer's tensors on the device: the trellis words, the Hadamard scales,
 /// the optional bias, shape and layout.
 ///
-/// Upstream: `exl3.zig:112  pub const Weight`.
+/// Upstream: `exl3.zig:115  pub const Weight`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Weight {
     /// u32 words, `stride_k` and `stride_nb` apart
@@ -343,7 +343,7 @@ pub fn plan_of(w: Weight) -> Plan {
 
 /// The module's host-side `Linear` knobs (the loaded functions are device-only).
 ///
-/// Upstream: `exl3.zig:167  pub const Linear`.
+/// Upstream: `exl3.zig:168  pub const Linear`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Linear {
     /// 17-128 rows on the mid-M kernels where a width has them

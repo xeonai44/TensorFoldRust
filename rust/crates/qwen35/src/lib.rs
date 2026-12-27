@@ -85,6 +85,7 @@ pub mod weights_config;
 pub mod weights_modelopt;
 pub mod state;
 pub mod cuda_shard;
+pub mod cuda_shard_plan;
 pub mod stages;
 pub mod weights;
 
