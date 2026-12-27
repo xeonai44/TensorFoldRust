@@ -3,10 +3,11 @@
 //!
 //! Host subset of `zig/src/families/flashnext/hip/native.zig` (375 lines):
 //! the public constants, `Verdict`, `admit` (format/group check, index
-//! admission, weight/token/stream byte plan and window fit with refusal
-//! wording), `prompt_cache_bytes`, `capacity` and their host tests. `open`,
-//! `follow`, `prepare`, `engineOf`, `cardRoom` and `lanesOf` stay
-//! device/runtime gaps.
+//! admission, weight/token/stream byte plan and window fit with `admit`'s
+//! refusal wording), `prompt_cache_bytes`, `capacity` and their host tests.
+//! `open`, `follow`, `prepare`, `engineOf`, `cardRoom`, `lanesOf` and
+//! `check` (whose long fit refusal, config/index file reads and `gibs` stay
+//! device/file gaps) are not ported.
 
 use crate::affine::{self, Spec};
 use crate::config::{self, Config};
@@ -32,7 +33,7 @@ pub const MTP_CONFIDENCE_RDNA3_5: f64 = 0.8;
 /// counts its own (`native.zig:26  pub const scratch_bytes`).
 pub const SCRATCH_BYTES: u64 = 2 << 30;
 
-/// The refusal marker (`native.zig:35  pub const Refused = error{Refused}`);
+/// The refusal marker (`native.zig:39  pub const Refused = error{Refused}`);
 /// the reason is written into the caller's `problem` string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -55,7 +56,7 @@ fn refuse(problem: &mut String, text: String) -> Result<Verdict, Refused> {
 /// The checkpoint's verdict: its format and tensors, and whether a rank's
 /// share and one stream fit `room`.
 ///
-/// Upstream: `native.zig:42  pub const Verdict`.
+/// Upstream: `native.zig:51  pub const Verdict`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Verdict {
     pub spec: Spec,
@@ -78,6 +79,11 @@ fn affine_error_name(e: &affine::Error) -> &'static str {
 fn config_error_name(e: &config::Error) -> String {
     match e {
         config::Error::Affine(a) => affine_error_name(a).to_owned(),
+        // Port adaptation: the Rust index/check collapses upstream's
+        // `MissingFlashTensor`/`IncompleteFlashAffine` into this config error
+        // (and JSON syntax errors into `InvalidFlashIndex`); missing tensors
+        // are the dominant upstream name, so the refusal wording matches it.
+        config::Error::MissingFlashField => "MissingFlashTensor".to_owned(),
         other => format!("{other:?}"),
     }
 }
@@ -98,7 +104,7 @@ fn plan_error_name(e: &hip_plan::PlanError) -> String {
 }
 
 /// Admits `c` with the index text `index_json` on rank `rank` of `world` at
-/// `window` positions in `room` bytes (`native.zig:57  pub fn admit`).
+/// `window` positions in `room` bytes (`native.zig:61  pub fn admit`).
 ///
 /// `problem` receives the refusal's wording when this returns
 /// [`Refused::Refused`].
@@ -177,7 +183,7 @@ pub fn admit(
 }
 
 /// The positions a stream holds: the window and a verify's rows past it, on
-/// 64 (`native.zig:136  fn capacity`).
+/// 64 (`native.zig:114  fn capacity`).
 #[must_use]
 pub fn capacity(window: usize) -> usize {
     let rows = window + crate::hip_cache::MAX_WINDOW + 1;
@@ -185,7 +191,10 @@ pub fn capacity(window: usize) -> usize {
 }
 
 /// The prompt cache's bytes: the flag's, else 16 GiB; on shared pages no more
-/// than the room the streams leave (`native.zig:249  fn promptCacheBytes`).
+/// than the room the streams leave (`native.zig:217  fn promptCacheBytes`).
+///
+/// Port adaptation: Rust's float-to-int cast is saturating where Zig's
+/// `@intFromFloat` panics on negative/NaN/out-of-range flags.
 #[must_use]
 pub fn prompt_cache_bytes(flag: Option<f64>, shared: bool, room: u64, streams: u64) -> u64 {
     if let Some(g) = flag {
@@ -259,7 +268,7 @@ mod tests {
         assert!(four.weights > three.weights && four.host > three.host);
     }
 
-    /// Mirrors `native.zig:252  test promptCacheBytes`.
+    /// Mirrors `native.zig:223  test promptCacheBytes`.
     #[test]
     fn prompt_cache_bytes_uses_flag_or_shared_room() {
         let g: u64 = 1 << 30;
@@ -283,5 +292,49 @@ mod tests {
         assert_eq!(64, capacity(55));
         assert_eq!(128, capacity(56));
         assert_eq!(262208, capacity(262144));
+    }
+    /// Port-added: `admit`'s refusal wording matches upstream's exact messages
+    /// for a non-group-32 checkpoint, an uneven TP split and a missing tensor.
+    #[test]
+    fn admit_refusal_wording_matches_upstream() {
+        let gib: u64 = 1 << 30;
+        let mut problem = String::new();
+        let text = std::str::from_utf8(FIXTURE)
+            .unwrap()
+            .replace("\"group_size\": 32", "\"group_size\": 64");
+        let c64 = config::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            Err(Refused::Refused),
+            admit(&c64, INDEX.as_bytes(), 1, 0, 4096, 28 * gib, &mut problem)
+        );
+        assert_eq!(
+            "Flash Next on HIP reads group-32 MLX affine checkpoints; this one has groups of 64",
+            problem
+        );
+        let c = fixture(4);
+        assert_eq!(
+            Err(Refused::Refused),
+            admit(&c, INDEX.as_bytes(), 3, 0, 4096, 28 * gib, &mut problem)
+        );
+        assert_eq!(
+            "--tp 3 does not split Flash Next's heads, experts and vocabulary evenly (UnevenSplit)",
+            problem
+        );
+        assert_eq!(
+            Err(Refused::Refused),
+            admit(
+                &c,
+                br#"{"weight_map": {"x": "a.safetensors"}}"#,
+                4,
+                0,
+                4096,
+                28 * gib,
+                &mut problem
+            )
+        );
+        assert_eq!(
+            "the checkpoint's index lacks a Flash Next tensor (MissingFlashTensor)",
+            problem
+        );
     }
 }
