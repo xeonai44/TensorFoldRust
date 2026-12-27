@@ -10746,3 +10746,7 @@ Qwen3.5 `cuda_bytehinge` host subset (Descriptor/Choice/Staging, staging, suppor
 ## Ported (Phase 3, three-thousand-two-hundred-and-eighty-seventh tranche of the synced census -- Qwen3.5 ByteHinge audit hardening)
 
 Added repr(C) Descriptor, corrected anchors, zero-copy row planning with checked offset cast, documented tag invariant and allocation-path scope (ADR-337). qwen35 cuda_bytehinge 6 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-eighty-second through three-thousand-two-hundred-and-eighty-seventh tranches
+
+T1608–T1616 were gated together on the integrated `port-t1612-lightonocr-nemotron-host` tree with `RUST_TEST_THREADS=8`. The first run hit the existing CLI `info` scratch-directory collision (`info::tests::info_keeps_mlx_format_precedence_over_modelopt`, passing standalone) while clippy/check/doc exited 0. The final rerun on the same integrated tree passed all four gate commands (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`): 211 `test result:` lines, zero `FAILED`, summed 9990 passed / 0 failed / 19 ignored.
