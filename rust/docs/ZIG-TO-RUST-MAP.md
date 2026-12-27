@@ -10793,3 +10793,7 @@ FlashNext `hip_snapshot` cache `Pool` host port (make/lease/unlease/holds, PoolE
 ## Ported (Phase 3, three-thousand-two-hundred-and-ninety-second tranche of the synced census -- FlashNext HIP cache Pool audit hardening)
 
 Hardened cache Pool port: fresh-allocation Clone identity, non-Clone Pool, upstream-style unlease indexing, reset/OutOfMemory docs and anchors, stronger failed-slot retention/made/holds assertions (ADR-342). flashnext hip_snapshot 6 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-ninety-first and three-thousand-two-hundred-and-ninety-second tranches
+
+T1621–T1623 were gated on `port-t1621-flashnext-hip-cache-pool` with `RUST_TEST_THREADS=8`: clippy, check and doc exited 0. The first full test run hit the existing core `keepalive` timing test (`keepalive::tests::ticks_stop_once_the_keep_warm_window_has_passed_and_resume_when_a_request_ends`, passing standalone); the full workspace rerun passed: 211 `test result:` lines, zero `FAILED`, summed 9994 passed / 0 failed / 19 ignored.
