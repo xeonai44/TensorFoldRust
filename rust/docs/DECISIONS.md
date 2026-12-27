@@ -2973,3 +2973,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the resend walk over the new tier restore API with safe Rust.
 
 **Consequences:** NVMe resend history validation after the first chat is parked is gated.
+
+## ADR-313: DeepSeek V4.1 sched_test golden replay adapter is ported
+
+**Context:** T1580 added `Store::forget` (upstream `store.zig:402`: busy check, disk file removal with `HasDependents` keeping delta bases, disk `stats.bad`, `file=false`, expired note and index removal for non-RAM entries) with `ForgetError`, and added `kv_sched_host` mirroring `sched_test.zig` (440 lines) over the Rust `kv_sched::Planner`, a session-store adapter for `look`/`pool`, the host page pool and inline disk tier, using the cmp-verified `sched_golden.json`. The replay checks arrivals (foreground before background), cancellations, admissions/waits/refusals, spills and evictions, damaged restores (`begin_restore`/`settle` failure -> truncate, `forget`, `damaged`), pieces/ran/saves, finals/windows/ended, piece/decode seconds, adaptive rows/debt/fair rounds, queue, RAM/disk lengths, pool availability, and final planner counters. deepseekv41 lib 391 passed / 0 (17 ignored); core 1656 passed / 0 (1 ignored); strict clippy clean. Gaps: async tier runner threads (inline runner); device IO paths.
+
+**Decision:** Add the explicit `forget` error API and port the scheduler golden replay with safe Rust over the existing planner/store/pool/tier ports.
+
+**Consequences:** DeepSeek V4.1 scheduler golden decisions, damaged-entry recovery and session-tier state across 107 rounds/11 jobs are gated.
