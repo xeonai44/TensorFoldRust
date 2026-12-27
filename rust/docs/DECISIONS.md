@@ -3117,3 +3117,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the host folding arithmetic and threading with explicit shape errors and the existing BF16 rounding module.
 
 **Consequences:** DSpark's one-time hidden-head fold into the target unembedding is gated for exact binary64/binary32/BF16 rounding and checkpoint row-major transposition.
+
+## ADR-331: Inkling2 DSpark fold audit anchor corrections
+
+**Context:** T1607 applied the read-only audit of `dspark_fold`: the audit found the constants, `value`, binary64 `dot` rounding through `bf16_round::bits`, shape checks, hidden-weight transpose, thread chunking/join order, local-buffer join semantics and both mirrored tests faithful; it corrected six stale upstream line anchors (`DSparkFoldShape` 53, `value` 9, `dot` 15, `fold` 43, tests 75 and 89) and noted that Rust's `vec!` infallible allocation replaces upstream's `OutOfMemory` path. No behavioural changes.
+
+**Decision:** Keep the faithful host fold and align the documentation anchors.
+
+**Consequences:** DSpark fold docs point at the exact upstream declarations; allocation-failure behavior remains a documented Rust-host difference.

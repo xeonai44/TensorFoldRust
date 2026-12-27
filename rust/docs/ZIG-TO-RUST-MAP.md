@@ -10714,3 +10714,7 @@ Checked u32 EXL3 shape/span conversions, narrowed unplaced/own_plan visibility, 
 ## Ported (Phase 3, three-thousand-two-hundred-and-eightieth tranche of the synced census -- Inkling2 DSpark hidden-head fold host dot/fold)
 
 Inkling2 `dspark_fold` (constants, FoldError, value, binary64 dot through bf16_round, fold with shape checks, transpose and 8-part scoped-thread join) with both mirrored upstream tests; inkling2 438 passed / 0 (ADR-330). Gaps: Metal upload/launch and engine integration.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-first tranche of the synced census -- Inkling2 DSpark fold audit anchors)
+
+Corrected six `dspark_fold` upstream line anchors and documented the infallible-allocation difference per audit (ADR-331). No behavioural changes; inkling2 438 passed.

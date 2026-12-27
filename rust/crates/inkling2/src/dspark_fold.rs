@@ -11,7 +11,7 @@ pub const HIDDEN: usize = 2304;
 pub const RANK: usize = 256;
 pub const VOCABULARY: usize = 201_024;
 
-/// Why a fold was refused (`dspark_fold.zig:57  error.DSparkFoldShape`).
+/// Why a fold was refused (`dspark_fold.zig:53  error.DSparkFoldShape`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FoldError {
     DSparkFoldShape,
@@ -25,14 +25,14 @@ impl std::fmt::Display for FoldError {
 
 impl std::error::Error for FoldError {}
 
-/// The binary64 value of BF16 bits (`dspark_fold.zig:7  pub fn value`).
+/// The binary64 value of BF16 bits (`dspark_fold.zig:9  pub fn value`).
 #[must_use]
 pub fn value(h: u16) -> f64 {
     f64::from(bf16_round::value(h))
 }
 
 /// The reference's binary64 dot, rounded once through binary32 to BF16
-/// (`dspark_fold.zig:13  pub fn dot`).
+/// (`dspark_fold.zig:15  pub fn dot`).
 ///
 /// # Panics
 /// When `u.len() != w.len()` (upstream `std.debug.assert`).
@@ -75,7 +75,7 @@ impl Work<'_> {
 }
 
 /// `phi[r,v] = bf16(f32(f64(U[v]) . f64(hidden_out[:,r])))`, `beta[v]` likewise
-/// for its bias (`dspark_fold.zig:48  pub fn fold`).
+/// for its bias (`dspark_fold.zig:43  pub fn fold`).
 ///
 /// `hidden_weight` is the checkpoint's row-major `[hidden][rank]` layout.
 /// The port computes each part into local buffers and joins them in rank
@@ -170,7 +170,7 @@ mod tests {
     use super::*;
     use crate::bf16_round::{bits, value as bf_value};
 
-    /// Mirrors `dspark_fold.zig:77` test "the binary64 fold does not collapse a
+    /// Mirrors `dspark_fold.zig:75` test "the binary64 fold does not collapse a
     /// discriminating binary32 intermediate".
     #[test]
     fn binary64_fold_keeps_discriminating_binary32_intermediate() {
@@ -189,7 +189,7 @@ mod tests {
         assert_eq!(1.0f32, bf_value(bits(sum)));
     }
 
-    /// Mirrors `dspark_fold.zig:90` test "fold checks every published shape".
+    /// Mirrors `dspark_fold.zig:89` test "fold checks every published shape".
     #[test]
     fn fold_checks_published_shapes_and_transposes_hidden_rows() {
         let u = vec![0u16; HIDDEN];
