@@ -13,7 +13,7 @@ use super::config::Config;
 /// An image's pixel bounds under a `max_tokens` budget: the processor's, its
 /// most cut to that many tokens.
 ///
-/// Upstream: `geometry.zig:13  pub fn bounds`.
+/// Upstream: `geometry.zig:14  pub fn bounds`.
 #[must_use]
 pub fn bounds(c: &Config, max_tokens: u32) -> [u64; 2] {
     patches::bounds(&c.patches(), max_tokens)
@@ -22,7 +22,7 @@ pub fn bounds(c: &Config, max_tokens: u32) -> [u64; 2] {
 /// Bytes to patches: decoded as 0.6.6 decoded them (core/picture), resized as
 /// torchvision does, cut in merge order.
 ///
-/// Upstream: `geometry.zig:18  pub fn prepare`.
+/// Upstream: `geometry.zig:19  pub fn prepare`.
 ///
 /// # Errors
 /// The decoder's refusal, a zero token budget, or the aspect bound.
@@ -33,7 +33,7 @@ pub fn prepare(bytes: &[u8], c: &Config, max_tokens: u32) -> Result<Prepared, Er
 /// RGB to patches; the hash covers the bytes' hash and the grid, so one
 /// picture at two budgets is two images.
 ///
-/// Upstream: `geometry.zig:23  pub fn prepareRgb`.
+/// Upstream: `geometry.zig:24  pub fn prepareRgb`.
 ///
 /// # Errors
 /// A zero token budget or the aspect bound.
@@ -49,7 +49,7 @@ pub fn prepare_rgb(
 /// Patches in merge order (block row, block column, row, column), each
 /// `[channel, frame, y, x]`, the frame repeated.
 ///
-/// Upstream: `geometry.zig:28  pub fn patchify`.
+/// Upstream: `geometry.zig:29  pub fn patchify`.
 #[must_use]
 pub fn patchify(img: &Rgb, c: &Config) -> Vec<f32> {
     patches::patchify(img, &c.patches())
@@ -70,7 +70,7 @@ mod tests {
         .expect("vision config")
     }
 
-    /// Mirrors `geometry.zig:35` test "patches in merge order, each channel
+    /// Mirrors `geometry.zig:39` test "patches in merge order, each channel
     /// by frame by row by column, normalized".
     #[test]
     fn patches_in_merge_order_normalized() {
@@ -106,7 +106,7 @@ mod tests {
         }
     }
 
-    /// Mirrors `geometry.zig:59` test "bounds follow the budget, and the hash
+    /// Mirrors `geometry.zig:64` test "bounds follow the budget, and the hash
     /// names the grid".
     #[test]
     fn bounds_follow_budget_and_hash_names_grid() {
