@@ -10666,3 +10666,7 @@ FlashNext `hip_load` host subset (`stem_name`, `DRAFT_IDS`/`draft_ids`, `Span`/`
 ## Ported (Phase 3, three-thousand-two-hundred-and-seventieth tranche of the synced census -- FlashNext HIP load host audit hardening)
 
 Hardened `hip_load`: shared `quant::slice::Span` return, proposal_vocab error docs, corrected upstream anchors, single embedded draft table via `proposal_table::TEXT`/`engine::DEFAULT_DRAFT_VOCAB` with duplicate fixture removed (ADR-320). flashnext hip_load 4 passed, proposal_table 1 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-sixty-ninth and three-thousand-two-hundred-and-seventieth tranches
+
+T1591–T1592 were gated together on `port-t1591-flashnext-hip-load-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9948 passed / 0 failed / 19 ignored.
