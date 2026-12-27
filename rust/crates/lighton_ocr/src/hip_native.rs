@@ -1,7 +1,8 @@
 //! LightOnOCR-3-1B native HIP admission and memory plan.
 //!
 //! Host subset of `zig/src/families/lighton_ocr/backend/hip/native.zig`
-//! (356 lines): public constants, `Limits`/`ImageShare`, backend host
+//! (356 lines): public constants and refusals (the `Vision`/`Options` aliases
+//! stay with the device/serve gaps), `Limits`/`ImageShare`, backend host
 //! constants (`max_window`, `round_rows`, `prompt_rows`), `fixed_bytes`,
 //! `slot_bytes`, `Plan` (`init`/`total`/`fit`), `Pool`, `Admission` and its
 //! upstream display format, `cache_bytes`, and all five host tests from
@@ -114,7 +115,7 @@ impl From<hip_tower::Error> for Error {
     }
 }
 
-/// A rank above 0 / non-single-rank refusal (`native.zig:27  pub fn refusal`).
+/// A rank above 0 / non-single-rank refusal (`native.zig:31  pub fn refusal`).
 #[must_use]
 pub fn refusal(tp: usize) -> Option<&'static str> {
     if tp != 1 {
@@ -130,19 +131,19 @@ pub fn drawer_device_bytes(rows: usize) -> usize {
     rows * (8 + MAX_CANDIDATES * 6)
 }
 
-/// Upstream: `backend.zig:57  fn sampleScratch`.
+/// Upstream: `backend.zig:56  fn sampleScratch`.
 #[must_use]
 pub fn sample_scratch(c: &Config) -> usize {
     ROUND_ROWS * (c.vocab as usize).div_ceil(1024) * 8 + 512
 }
 
-/// Upstream: `backend.zig:61  pub fn fixedBytes`.
+/// Upstream: `backend.zig:60  pub fn fixedBytes`.
 #[must_use]
 pub fn fixed_bytes(c: &Config) -> usize {
     drawer_device_bytes(ROUND_ROWS) + sample_scratch(c)
 }
 
-/// Upstream: `backend.zig:65  pub fn slotBytes`.
+/// Upstream: `backend.zig:64  pub fn slotBytes`.
 #[must_use]
 pub fn slot_bytes(c: &Config, limits: Option<Limits>) -> usize {
     c.vocab as usize * 2
@@ -158,7 +159,7 @@ fn checked_mul(a: usize, b: usize) -> Result<usize, Error> {
 }
 
 /// Pure memory plan: raw BF16 offsets double into an FP32 arena, preserving
-/// every checkpoint value exactly (`native.zig:66  pub const Plan`).
+/// every checkpoint value exactly (`native.zig:72  pub const Plan`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub weight_bytes: usize,
@@ -168,7 +169,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Upstream: `native.zig:72  pub fn init`.
+    /// Upstream: `native.zig:78  pub fn init`.
     ///
     /// # Errors
     /// [`Error::PastContext`], [`Error::BadImageLimits`], or a text/tower
@@ -201,7 +202,7 @@ impl Plan {
         })
     }
 
-    /// Upstream: `native.zig:89  pub fn total`.
+    /// Upstream: `native.zig:92  pub fn total`.
     ///
     /// # Errors
     /// [`Error::Overflow`] on overflow.
@@ -212,7 +213,7 @@ impl Plan {
         )
     }
 
-    /// Upstream: `native.zig:93  pub fn fit`.
+    /// Upstream: `native.zig:96  pub fn fit`.
     ///
     /// # Errors
     /// [`Error::ParallelPastRows`], [`Error::NoStreamFits`] or
@@ -249,7 +250,7 @@ pub struct Pool {
 }
 
 /// The measured pool and full proposed allocation, retained even when
-/// admission refuses before allocation (`native.zig:112  const Admission`).
+/// admission refuses before allocation (`native.zig:108  const Admission`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Admission {
     pub device: i32,
@@ -299,7 +300,7 @@ window={} physical={} streams={} fixed={} unified={}",
     }
 }
 
-/// Upstream: `native.zig:258  fn cacheBytes`.
+/// Upstream: `native.zig:267  fn cacheBytes`.
 ///
 /// # Errors
 /// [`Error::BadCacheBudget`] for a non-finite, negative or out-of-range
@@ -453,5 +454,31 @@ mod tests {
         ] {
             assert_eq!(Err(Error::BadImageLimits), bad.check(8192));
         }
+    }
+
+    /// Port-added: default cache budget, upper-bound refusal, and the
+    /// Admission display's null-limit / fixed=false branches.
+    #[test]
+    fn cache_default_upper_bound_and_null_limit_display() {
+        assert_eq!(Ok(2usize << 30), cache_bytes(None, 8));
+        assert_eq!(Err(Error::BadCacheBudget), cache_bytes(Some(f64::INFINITY), 8));
+        assert_eq!(
+            Err(Error::BadCacheBudget),
+            cache_bytes(Some(usize::MAX as f64 / (1u64 << 30) as f64), 8)
+        );
+        let d = Admission {
+            device: 1,
+            pool: Pool { free: 1, total: 2, reserve: 0, limit: None, unified: true },
+            held: 0,
+            room: 10,
+            plan: Plan { weight_bytes: 4, fixed_bytes: 2, stream_bytes: 2, capacity: 16 },
+            window: 4,
+            streams: 0,
+            fixed: false,
+        };
+        let text = format!("{d}");
+        assert!(text.contains("limit=null"), "{text}");
+        assert!(text.contains("fixed=false unified=true"), "{text}");
+        assert!(text.contains("requested=8 bytes"), "{text}");
     }
 }

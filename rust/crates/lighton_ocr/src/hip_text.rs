@@ -91,7 +91,7 @@ fn geometry(c: &Config, context: usize) -> Result<(), Error> {
 /// One slot's K/V histories over every layer, including the caller's physical
 /// verification slack.
 ///
-/// Upstream: `text.zig:95  pub fn streamBytes`.
+/// Upstream: `text.zig:101  pub fn streamBytes`.
 ///
 /// # Errors
 /// [`Error::TextShape`] for a refused geometry or context.
@@ -130,7 +130,7 @@ pub struct Scratch {
 }
 
 impl Scratch {
-    /// Upstream: `text.zig:40  pub fn init`.
+    /// Upstream: `text.zig:45  pub fn init`.
     ///
     /// # Errors
     /// [`Error::TextShape`] for a refused geometry or an overflowing byte
@@ -187,7 +187,7 @@ impl Scratch {
     }
 }
 
-/// Upstream: `text.zig:100  pub fn scratchBytes`.
+/// Upstream: `text.zig:106  pub fn scratchBytes`.
 ///
 /// # Errors
 /// As [`Scratch::init`].
@@ -195,7 +195,7 @@ pub fn scratch_bytes(c: &Config, context: usize) -> Result<usize, Error> {
     Ok(Scratch::init(c, context)?.bytes)
 }
 
-/// Upstream: `text.zig:104  pub fn hostBytes`.
+/// Upstream: `text.zig:110  pub fn hostBytes`.
 #[must_use]
 pub fn host_bytes() -> usize {
     128 * 4 + 128 * 4
