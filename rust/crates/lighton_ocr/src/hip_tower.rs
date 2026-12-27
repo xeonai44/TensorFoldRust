@@ -62,7 +62,7 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// Upstream: `tower.zig:20  pub fn init`.
+    /// Upstream: `tower.zig:22  pub fn init`.
     ///
     /// # Errors
     /// [`Error::UnsupportedLightOnGeometry`], [`Error::ImageGrid`] or
@@ -116,7 +116,7 @@ fn take(at: &mut usize, bytes: usize) -> usize {
 }
 
 impl Scratch {
-    /// Upstream: `tower.zig:58  pub fn init`.
+    /// Upstream: `tower.zig:59  pub fn init`.
     ///
     /// # Errors
     /// [`Error::UnsupportedLightOnGeometry`] or [`Error::BadImagePatches`].
@@ -167,7 +167,7 @@ impl Scratch {
     }
 }
 
-/// Bytes the largest served grid's scratch needs (`tower.zig:99  pub fn scratchBytes`).
+/// Bytes the largest served grid's scratch needs (`tower.zig:94  pub fn scratchBytes`).
 ///
 /// # Errors
 /// [`Error::UnsupportedLightOnGeometry`] when the config's vision geometry differs.
