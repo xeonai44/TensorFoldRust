@@ -10554,3 +10554,15 @@ Fabric hybrid chunk_route (+1) and RoCE 10240 KiB mailbox refusal (+1); fabric 2
 ## Gate follow-up to the three-thousand-two-hundred-and-thirty-fourth through three-thousand-two-hundred-and-fifty-second tranches
 
 T1544–T1562 were integrated on the `port-t1544-int` branch and gated as one combined tree with `RUST_TEST_THREADS=8`. The full gate ran all four commands, each exit 0: `cargo test --workspace --no-fail-fast`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace`, `cargo doc --workspace --no-deps`. The test log has 211 `test result:` lines, zero `FAILED` lines, summed 9879 passed / 0 failed / 19 ignored. Strict all-target clippy clean, check clean, doc clean. Remaining documented host gaps: Qwen 3.5 HIP prompt tail/tower/device open/load and engine.chatBf16 tower check; DeepSeek V4.1 KV device Exchange/collectives, RoCE/SHM transport, session_slots/resend golden tier replays needing restore API; Nemotron HIP costs device timing and engine/forward/load/model/worker kernels; FlashNext HIP kernels/allocations; Hy4Flash device kernels/loaders/NVMe/media; LightOnOCR tower runtime; fabric RoCE/NCCL transports; all device-bound backends across Metal/CUDA/HIP/XPU/Vulkan/Windows AFD/live server loops as previously recorded.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifty-third tranche of the synced census -- DeepSeek V4.1 Metal pool host allocator, setting and buffer spans)
+
+DeepSeek V4.1 `metal_pool` host pool allocation/moves/dirty blocks and pool_bufs span geometry with 17 tests; deepseekv41 367 passed / 17 ignored (ADR-303). Gaps: FailingAllocator walk (Rust allocations infallible), Metal Bufs init/shared/apply device paths.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifty-fourth tranche of the synced census -- Inkling2 Metal attention_plan host geometry and dispatch planner)
+
+Inkling2 `attention_plan` host geometry, ABI, chunk sizing and prompt/decode dispatch planning with 7 mirrored tests + 1 port-added; inkling2 436 / 0 (ADR-304). Gaps: Metal shaders/compilation/dispatch.
+
+## Gate follow-up to the three-thousand-two-hundred-and-fifty-third and three-thousand-two-hundred-and-fifty-fourth tranches
+
+T1564–T1565 were gated together on `port-t1564-metal-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9904 passed / 0 failed / 19 ignored.
