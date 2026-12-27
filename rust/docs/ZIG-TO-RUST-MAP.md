@@ -10722,3 +10722,31 @@ Corrected six `dspark_fold` upstream line anchors and documented the infallible-
 ## Gate follow-up to the three-thousand-two-hundred-and-seventy-sixth through three-thousand-two-hundred-and-eighty-first tranches
 
 T1601–T1607 were gated together on the integrated `port-t1600-flashnext-hip-snapshot` tree with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9970 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-second tranche of the synced census -- LightOnOCR HIP native admission plan/fit/cache/display)
+
+LightOnOCR `hip_native` host subset (constants/refusals, ImageShare/Limits, backend host constants, fixed/slot bytes, Plan init/total/fit, Pool/Admission display, cache_bytes) with 5 mirrored upstream host tests + 1 port-added boundary test; lighton_ocr 30 passed / 0 (ADR-332). Gaps: open/load/follow, device pools, weight upload, native graph entry.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-third tranche of the synced census -- LightOnOCR hip_native audit anchors and coverage)
+
+Corrected hip_native/native/backend and adjacent hip_text/hip_tower anchors, clarified omitted Vision/Options aliases, added default-budget/Infinity/null-limit/fixed=false display test (ADR-333). lighton_ocr hip_native 7 passed, lib 31 passed.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-fourth tranche of the synced census -- Nemotron TF_NEMOTRON_WIDE_ROUNDS host policy and shared items)
+
+Nemotron `cuda_wide` + cuda_state window_rows/shared_rows (switch, refusal/allowed, with_lessons, window_fits, check_rows, batches, streams, shared_items) with 6 mirrored upstream tests (source-text call-site checks omitted/documented) + 1 port-added row-limit test; nemotron 191 passed / 0 (ADR-334). Gaps: engine/slide/lanes integration and CUDA wide-row kernels.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-fifth tranche of the synced census -- Nemotron cuda_wide audit hardening)
+
+Aligned TF_NEMOTRON_WIDE_ROUNDS env flag rule (exact "1" only) with test, restored upstream unguarded check_rows division contract, corrected function/test anchors (ADR-335). nemotron cuda_wide 7 passed.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-sixth tranche of the synced census -- Qwen3.5 ByteHinge BF16 embedding row format host plan)
+
+Qwen3.5 `cuda_bytehinge` host subset (Descriptor/Choice/Staging, staging, supported shape gate, choose/row_choice, Plan bytes/release/host init/upload_check) with 5 mirrored upstream host tests + 1 port-added table planning test; qwen35 226 passed / 0 (ADR-336). Gaps: device allocation/arena upload, pack/restore/equal kernels, Storage.gather, allocation-counter path.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-seventh tranche of the synced census -- Qwen3.5 ByteHinge audit hardening)
+
+Added repr(C) Descriptor, corrected anchors, zero-copy row planning with checked offset cast, documented tag invariant and allocation-path scope (ADR-337). qwen35 cuda_bytehinge 6 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-eighty-second through three-thousand-two-hundred-and-eighty-seventh tranches
+
+T1608–T1616 were gated together on the integrated `port-t1612-lightonocr-nemotron-host` tree with `RUST_TEST_THREADS=8`. The first run hit the existing CLI `info` scratch-directory collision (`info::tests::info_keeps_mlx_format_precedence_over_modelopt`, passing standalone) while clippy/check/doc exited 0. The final rerun on the same integrated tree passed all four gate commands (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`): 211 `test result:` lines, zero `FAILED`, summed 9990 passed / 0 failed / 19 ignored.

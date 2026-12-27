@@ -3125,3 +3125,51 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Keep the faithful host fold and align the documentation anchors.
 
 **Consequences:** DSpark fold docs point at the exact upstream declarations; allocation-failure behavior remains a documented Rust-host difference.
+
+## ADR-332: LightOnOCR HIP native admission plan, fit, cache budget and display are ported
+
+**Context:** T1608 added `lighton_ocr::hip_native`, the pure-host subset of `zig/src/families/lighton_ocr/backend/hip/native.zig` (356 lines) plus the host helpers it reads from `backend.zig` and `hip_serve/draw.zig`: constants/refusals (`MODEL_TYPE`, `ALSO_MODEL_TYPES`, `FORMATS`, `DEFAULT_CONTEXT`, `REASONING`, `SLIDE_REFUSAL`, `CONFIDENCE_REFUSAL`, `PREFILL_STEP`), `ImageShare`/`Limits::check`, `MAX_WINDOW`/`ROUND_ROWS`/`PROMPT_ROWS`/`MAX_CANDIDATES`, `drawer_device_bytes`, `sample_scratch`, `fixed_bytes`, `slot_bytes`, `Plan` (`init`/`total`/`fit` with checked arithmetic and explicit errors), `Pool`, `Admission` and its exact Display format, `refusal(tp)`, and `cache_bytes`. Mirrored all five upstream host tests (stream admission never lowers fixed parallel count; non-finite/negative cache budgets; widened weights + verify slack plan and `PastContext`; exact admission message; receipt plan on an idle 30 GiB card) plus a port-added refusal/limit boundary test. `lighton_ocr` lib 30 passed / 0 at that commit; strict clippy clean. Gaps: `open`/`load`/`follow`, device pools, weight upload, native graph entry and the compile-only sixth test.
+
+**Decision:** Port the admission and memory arithmetic over the existing `hip_text`/`hip_tower` scratch/stream calculators and crate config, with explicit errors and exact admission wording.
+
+**Consequences:** LightOnOCR HIP memory plans, stream/admission refusals, prompt-cache budgets and admission diagnostics are gated on the cmp-verified config fixture without a device.
+
+## ADR-333: LightOnOCR hip_native audit anchors, header and display/default-budget coverage
+
+**Context:** T1611 applied the audit findings: corrected `native.zig`/`backend.zig` anchors in `hip_native`, adjacent anchors in `hip_text`/`hip_tower`, clarified that the `Vision`/`Options` aliases remain device/serve gaps (and `ImageShare` is a local enum since no shared type exists in the crate), and added a port-added test pinning the default 2 GiB cache budget, `Infinity`/upper-bound refusal, and the Admission display's `limit=null`/`fixed=false` branches. The audit found constants, plan/fit arithmetic, Display text, cache budget and mirrored tests faithful. lighton_ocr hip_native 7 passed, lib 31 passed / 0; strict clippy clean.
+
+**Decision:** Close documentation drift and pin the previously untested display/budget branches without changing behavior.
+
+**Consequences:** LightOnOCR HIP host docs point at exact upstream lines and the null-limit/non-fixed display and cache-budget edges are covered.
+
+## ADR-334: Nemotron TF_NEMOTRON_WIDE_ROUNDS host policy, row helpers and shared items are ported
+
+**Context:** T1609 added `nemotron::cuda_wide`, a port of `zig/src/families/nemotron/cuda_wide.zig` (166 lines) plus the host row helpers it reads from `cuda_state.zig`: `NARROW_STREAMS`/`WIDE_STREAMS`, `MAX_ROWS`/`AFFINE4_MAX_ROWS`, `on()` (env switch), `window_rows` (latent non-Bolt 32 else affine-4 16), `shared_rows` (32 with switch), `allowed`/`refusal` with upstream reason wording, `with_lessons`, `window_fits`, `check_rows`, `batches`, `streams`, and `shared_items` (16-row tiles, halves at members 0/`half`, item counts 2/2 or 4/2). Mirrored all six upstream tests (16-row shared plan items; streams/allowed/refusal cases; shared check rounds reaching 17-32 rows while single streams stay within 16; refusal reasons; saved lessons reset to 8 streams; draft batching), omitting the three upstream source-text call-site assertions because the CUDA engine/slide/lanes loops are not ported (documented), plus a port-added row-limit/switch test. nemotron lib 191 passed / 0; strict clippy clean. Gaps: engine/slide/lanes call-site integration and CUDA wide-row kernels.
+
+**Decision:** Port the switch policy and shared-round row/item math over the existing Nemotron `Config` with explicit reasons and direct behavioral tests.
+
+**Consequences:** Nemotron wide-round eligibility, stream caps, shared row checks, 16-row shared expert plan words and lesson fallback are gated in Rust.
+
+## ADR-335: Nemotron wide-rounds audit hardening (flag rule, check_rows contract, anchors)
+
+**Context:** T1613 applied the read-only audit of `cuda_wide`: `on()` now uses `switch_from`, accepting only exact `"1"` per upstream's `.flag` environment rule (the earlier `true`/`yes`/`on` acceptance contradicted upstream and the crate's flag table), with a port-added check for all non-`"1"` forms; `check_rows` computes `(room - waiting).min(window)` and `% cap` unguarded like upstream (out-of-contract waits/caps trap rather than silently returning 0); all function and test line anchors were corrected per the audit. The audit found constants, row helpers, refusal order/wording, `with_lessons`, batches/streams/shared_items and the six mirrored tests faithful. nemotron cuda_wide 7 passed, strict clippy clean.
+
+**Decision:** Align environment parsing and out-of-contract arithmetic with upstream instead of permissive/saturating Rust variants, and fix documentation anchors.
+
+**Consequences:** The wide-rounds switch cannot be enabled by unintended environment spellings, shared-check row division follows upstream's trap contract, and docs point at exact lines.
+
+## ADR-336: Qwen3.5 ByteHinge BF16 embedding row format host plan is ported
+
+**Context:** T1614 added `qwen35::cuda_bytehinge`, the pure-host subset of `zig/src/families/qwen3_5/cuda_bytehinge.zig` (224 lines): constants (`VOCAB`, `RAW_BYTES`, `DIRECTORY_BYTES`), `Descriptor`, `Choice`, `Staging`/`staging`, `supported` over the host `Geometry` (whole 0, Qwen arithmetic, no loop, embeds, untied, dense27, vocab, embed bits 16, modelopt, no CT, `has_nvfp4`), `choose` (raw vs 3/4-bit exponent rows aligned to 16) and `row_choice` (exponent range exception counts), and `Plan` (`bytes`, `release`, host `init` over supplied BF16 table bytes with shape/kind/device-storage checks, and `upload_check` validating staging/raw shape before device allocation). Mirrored all five upstream host tests (exponent row choice; single release; disjoint raw/restored staging halves; invalid upload staging/raw refusal before allocation; tied head/staged model/different format refusals) plus a port-added benign/all-zero table planning test. qwen35 lib 226 passed / 0; strict clippy clean. Gaps: device allocation/arena upload, pack/restore/equal kernels, `Storage.gather`, and the device-path allocation counter check.
+
+**Decision:** Port ByteHinge's format selection and directory/heap planning over the existing SM110 geometry and ModelOpt helpers, keeping the device upload seam explicit.
+
+**Consequences:** ByteHinge eligibility, row encoding choice, directory descriptor layout, heap budget rejection and staging validation are gated in Rust.
+
+## ADR-337: Qwen3.5 ByteHinge audit hardening (repr(C), anchors, zero-copy row planning)
+
+**Context:** T1615 applied the ByteHinge audit: `Descriptor` is now `#[repr(C)]` to match upstream's `extern struct` directory layout; `release`/`init`/`upload` line anchors were corrected; the `Choice.tag` widened representation invariant is documented; host `init` now scans table bytes zero-copy through an iterator helper instead of allocating a `Vec<u16>` per row (~248k allocations for a full vocab), with a checked `u32` directory offset conversion; `upload_check` and the invalid-upload test documentation now state that the allocation-counter assertion belongs to the unported device path. The audit found staging, supported gate, exponent/choice math, descriptor packing and tests faithful. qwen35 cuda_bytehinge 6 passed; strict clippy clean.
+
+**Decision:** Guarantee the descriptor ABI, remove the per-row allocation regression and tighten documentation per audit.
+
+**Consequences:** ByteHinge directory layout is ABI-stable, host planning scales without per-row heap churn, and docs accurately scope host versus device behavior.

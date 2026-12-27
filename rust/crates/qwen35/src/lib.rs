@@ -58,6 +58,7 @@ pub mod looped_schedule;
 pub mod cuda_dspine_config;
 pub mod cuda_explain;
 pub mod cuda_attention;
+pub mod cuda_bytehinge;
 pub mod hip_costs;
 pub mod hip_draft_config;
 pub mod hip_draft_host;
