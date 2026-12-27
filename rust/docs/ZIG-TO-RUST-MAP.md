@@ -10606,3 +10606,15 @@ DeepSeek V4.1 KV split host Exchange/`HostMemory` audit hardening: upstream comp
 ## Gate follow-up to the three-thousand-two-hundred-and-sixtieth tranche
 
 T1575 was gated on `port-t1575-kv-split-audit` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9924 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixty-first tranche of the synced census -- Session store tier restore API + session_slots golden replay)
+
+Core `session_store` `begin_restore`/`settle`/`settle_all`, post-save `trim_ram`/`enforce`, shared bounded state across restore/park; deepseekv41 `kv_session_slots_host` golden replays (replicated + split ranks 0/1) with cmp-verified `session_slots_golden.json`, `session_slots_split_golden.json` and copied `sched_golden.json`; deepseekv41 lib 389 passed / 17 ignored, core 1656 passed / 1 ignored (ADR-311). Gaps: async tier runner threads, scheduler golden replay adapter, device IO.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixty-second tranche of the synced census -- DeepSeek V4.1 KV resend host walk)
+
+DeepSeek V4.1 `kv_resend_host` (1 test): 2x1M + 4x740K turns park the first chat and resend validates its history via begin_restore/settle/history_of; deepseekv41 lib 390 passed / 17 ignored (ADR-312). Gaps: async tier threads/device IO.
+
+## Gate follow-up to the three-thousand-two-hundred-and-sixty-first and three-thousand-two-hundred-and-sixty-second tranches
+
+T1577–T1578 were gated together on `port-t1577-session-tier` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9927 passed / 0 failed / 19 ignored.
