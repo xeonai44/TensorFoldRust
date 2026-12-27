@@ -15,7 +15,8 @@ pub const VOCAB: usize = 248_320;
 const GROUPS: usize = WIDTH / 8;
 const ROW_BYTES: usize = WIDTH * 2;
 pub const RAW_BYTES: usize = VOCAB * ROW_BYTES;
-/// Upstream: `cuda_bytehinge.zig:15  const Descriptor`.
+/// Upstream: `cuda_bytehinge.zig:15  const Descriptor` (`extern struct`).
+#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Descriptor {
     pub offset16: u32,
@@ -26,7 +27,9 @@ pub const DIRECTORY_BYTES: usize = VOCAB * std::mem::size_of::<Descriptor>();
 /// Row encoding choice (`cuda_bytehinge.zig:16  const Choice`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choice {
-    /// `u2` upstream: 0 raw, 1 three-bit, 2 four-bit.
+    /// `u2` upstream: 0 raw, 1 three-bit, 2 four-bit (the public fields
+    /// keep the widened `u8` representation; only these three tags are
+    /// produced by [`choose`]).
     pub tag: u8,
     pub exceptions: u32,
     pub bytes: usize,
@@ -129,23 +132,34 @@ pub fn choose(bad3: u32, bad4: u32) -> Choice {
 ///
 /// # Panics
 /// When `words.len() < WIDTH` (upstream slices a fixed 5120-word row).
-#[must_use]
-pub fn row_choice(words: &[u16]) -> Choice {
-    assert!(words.len() >= WIDTH, "a ByteHinge row is {WIDTH} u16 words");
+fn row_choice_from(words: impl Iterator<Item = u16>) -> Choice {
     let mut bad3 = 0u32;
     let mut bad4 = 0u32;
-    for chunk in words[..WIDTH].chunks_exact(32) {
-        for &word in chunk {
-            let exponent = (word >> 7) & 0xff;
-            if exponent.wrapping_sub(115) >= 8 {
-                bad3 += 1;
-            }
-            if exponent.wrapping_sub(108) >= 16 {
-                bad4 += 1;
-            }
+    for word in words {
+        let exponent = (word >> 7) & 0xff;
+        if exponent.wrapping_sub(115) >= 8 {
+            bad3 += 1;
+        }
+        if exponent.wrapping_sub(108) >= 16 {
+            bad4 += 1;
         }
     }
     choose(bad3, bad4)
+}
+
+#[must_use]
+pub fn row_choice(words: &[u16]) -> Choice {
+    assert!(words.len() >= WIDTH, "a ByteHinge row is {WIDTH} u16 words");
+    row_choice_from(words[..WIDTH].iter().copied())
+}
+
+fn row_choice_bytes(bytes: &[u8]) -> Choice {
+    debug_assert_eq!(bytes.len(), WIDTH * 2);
+    row_choice_from(
+        bytes[..WIDTH * 2]
+            .chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]])),
+    )
 }
 
 /// A packed directory and heap (`cuda_bytehinge.zig:51  pub const Plan`).
@@ -161,13 +175,13 @@ impl Plan {
         self.heap_bytes + DIRECTORY_BYTES
     }
 
-    /// Upstream: `cuda_bytehinge.zig:60  pub fn release`; Rust releases the
+    /// Upstream: `cuda_bytehinge.zig:63  pub fn release`; Rust releases the
     /// directory by dropping the `Option`'s value.
     pub fn release(plan: &mut Option<Plan>) {
         *plan = None;
     }
 
-    /// Host planning from an already-read BF16 table (`cuda_bytehinge.zig:65
+    /// Host planning from an already-read BF16 table (`cuda_bytehinge.zig:68
     /// pub fn init`; upstream reads the table through `Checkpoint.expect`,
     /// here the caller supplies its bytes after shape/dtype validation).
     ///
@@ -197,13 +211,9 @@ impl Plan {
         let mut directory = Vec::with_capacity(VOCAB);
         let mut offset: usize = 0;
         for i in 0..VOCAB {
-            let row_words: Vec<u16> = table[i * WIDTH * 2..][..WIDTH * 2]
-                .chunks_exact(2)
-                .map(|b| u16::from_le_bytes([b[0], b[1]]))
-                .collect();
-            let row = row_choice(&row_words);
+            let row = row_choice_bytes(&table[i * WIDTH * 2..][..WIDTH * 2]);
             directory.push(Descriptor {
-                offset16: (offset / 16) as u32,
+                offset16: u32::try_from(offset / 16).expect("ByteHinge directory offset fits u32"),
                 info: ((row.tag as u32) << 30) | row.exceptions,
             });
             offset += row.bytes;
@@ -218,9 +228,9 @@ impl Plan {
         Ok(Some(p))
     }
 
-    /// Upstream: `cuda_bytehinge.zig:101  pub fn upload`'s host validation:
-    /// staging and raw-row checks happen before any device allocation or
-    /// kernel work.
+    /// Upstream: `cuda_bytehinge.zig:91  pub fn upload`'s host validation:
+    /// staging and raw-row checks happen before the device allocation/kernel
+    /// path (which remains unported, so no allocation counter is exercised).
     ///
     /// # Errors
     /// [`Error::RowShape`] when the stage is too small or `raw` is not
@@ -327,7 +337,9 @@ mod tests {
     }
 
     /// Mirrors `cuda_bytehinge.zig:177` test "format coexistence: an invalid
-    /// ByteHinge upload stops before allocating table bytes".
+    /// ByteHinge upload stops before allocating table bytes" (host validation
+    /// path: staging and raw checks return RowShape; the device allocation
+    /// counter is a device-path gap).
     #[test]
     fn format_coexistence_invalid_upload_stops_early() {
         let plan = Plan {
