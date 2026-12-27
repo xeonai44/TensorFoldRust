@@ -35,6 +35,7 @@ pub mod tfq3_files;
 pub mod tp_settings;
 pub mod hip_cache;
 pub mod hip_checkpoint;
+pub mod hip_engine_choice;
 pub mod hip_facts;
 pub mod hip_gdn;
 pub mod hip_load;
