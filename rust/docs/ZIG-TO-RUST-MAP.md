@@ -10474,3 +10474,83 @@ DeepSeek V4.1 247→259 (+12, 17 ignored) (ADR-283).
 T1540–T1543 were merged together on the integration branch and gated as one combined tree. Default-thread full-workspace reruns hit known parallel flakes (`prompt_learn` rollback, `score_routes`, `completions` kept-probs) that pass standalone; the full workspace test rerun with `RUST_TEST_THREADS=8` passed 9583 / 0.
 
 Gate: lanes 970 / 0, core 1736 / 0, engine 70 / 0, server 1607 / 0, CLI/native 528 / 0, workspace 9583 / 0 (19 ignored), strict all-target clippy clean, check clean, doc clean.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirty-fourth tranche of the synced census -- Hy4Flash loader/model/weights host tests, Engram rows, IHC, rank/MLA weights, fixtures)
+
+Hy4Flash host loader/model weights, MLA/rank weights, Engram rows and IHC with upstream fixtures (ADR-284).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirty-fifth tranche of the synced census -- Hy4Flash FP8 host group A: config/partition/memory/batch/cache/disk/engram/hash/pack/head/logprobs/media/pages/sample/snap/tp/vision)
+
+Hy4Flash FP8 host planning group A with config fixture (ADR-285).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirty-sixth tranche of the synced census -- Hy4Flash FP8 host group B: backend/dfly/run/follower/forward/index/weights/layer/virtual/mla/mlp/model/native/partition/prof/root/nvfp4/engram reader/nvme)
+
+Hy4Flash FP8 host planning group B; hy4flash 156 / 0, fixture cmp-verified (ADR-286).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirty-seventh tranche of the synced census -- DeepSeek V4.1 draft host: DSpark/spec/tree/calib env+measure/golden/cost table)
+
+DeepSeek V4.1 draft host modules with 4 cmp-verified golden fixtures (ADR-287).
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirty-eighth tranche of the synced census -- DeepSeek V4.1 KV host: budget/device/layout/placement/progress/sched/sess/split)
+
+DeepSeek V4.1 KV host geometry, scheduling and split planning/host kernels (ADR-288). Gaps: Exchange device methods/collectives, RoCE/SHM transport, golden tier replays.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-thirty-ninth tranche of the synced census -- DeepSeek V4.1 serve host: tokenizer/encoder/template/serve_json/sampling/tools/tool_stream/tool_types/goldens)
+
+DeepSeek V4.1 serve host parsing/rendering/tools/sampling with 4 cmp-verified fixtures; deepseekv41 349 / 0 (17 ignored) (ADR-289). Gaps: live HTTP/WS/engine loop, device sampling gather.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fortieth tranche of the synced census -- FlashNext HIP host: facts/model dims/cache layout/ngram hasher/byte plan/tensor names+shapes/checkpoint tables)
+
+FlashNext HIP host modules with mirrored tests (ADR-290). Gaps: HIP kernels/replay/draft batch/lanes/mixers/engine/model/load/snapshot/worker/cache device allocations.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-forty-first tranche of the synced census -- Qwen 3.5 HIP host: drafter config/select, memory geometry, prefix chunks)
+
+Qwen 3.5 HIP drafter config/select, memory geometry and prefix chunks; qwen35 172 / 0 lib (ADR-291). Gaps: HIP drafter launches and engine memory allocations.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-forty-second tranche of the synced census -- Nemotron HIP host: current config + tensors/widths/plan/admit)
+
+Nemotron current config (config_test.zig 10 + config_bolt_test.zig 6) and HIP host admission/widths/plan/tensors with cmp-verified fixtures; negation of stale config port (ADR-292). Gaps: costs.zig timing and engine/forward/load/model/worker kernels.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-forty-third tranche of the synced census -- LightOnOCR HIP tower host: grid/scratch/output range)
+
+LightOnOCR HIP tower host Shape/Scratch/scratchBytes/outputRange with 3 mirrored tests; lighton_ocr 24 / 0 (ADR-293). Gaps: Tower runtime/encode/weight arena/kernels.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-forty-fourth tranche of the synced census -- Qwen 3.5 HIP host: prompt-row policy + drafter context)
+
+Qwen 3.5 HIP prompt rows (9 tests) and drafter context (6 tests); qwen35 187 / 0 (ADR-294). Gaps: prompt/frame device launches.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-forty-fifth tranche of the synced census -- Qwen 3.5 HIP host: drafter host quantization + weight shape)
+
+Qwen 3.5 HIP drafter MLX affine-4 host quantization (5 tests); qwen35 192 / 0 (ADR-295). Gaps: checkpoint loader/device upload.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-forty-sixth tranche of the synced census -- Qwen 3.5 HIP host: round plan layout + drafter host helpers)
+
+Qwen 3.5 HIP round plan Layout/fill (2 tests) and drafter frame layout/rings/absorb checks/step cost/logit widen (4 + 1 port-added); qwen35 200 / 0 (ADR-296). Gaps: HIP buffers/uploads/frames.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-forty-seventh tranche of the synced census -- Qwen 3.5 HIP host: model-view constants, image clipping, taps)
+
+Qwen 3.5 HIP model-view conv channels/qk constants/ImageRun clip/Taps (2 + 2 port-added); qwen35 203 / 0 (ADR-297). Gaps: device projections/layers.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-forty-eighth tranche of the synced census -- Nemotron HIP host: model dims, round planning, page/state sizing, slots)
+
+Nemotron HIP Dims (1), round planning (4), page/state sizing (3) and slots (1); nemotron 184 / 0 (ADR-298). Gaps: device plan upload/pages/pool/forward/round launches.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-forty-ninth tranche of the synced census -- Qwen 3.5 HIP host: prompt-tail facts + host follow-ups)
+
+Qwen 3.5 HIP prompt-tail facts (3, host model summary adaptation), conv channels and frame block guard; qwen35 208 / 0 (ADR-299). Gaps: device prompt tail launches/tower.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fiftieth tranche of the synced census -- Qwen 3.5 HIP native metadata + config-only refusals)
+
+Qwen 3.5 HIP native formats/Native metadata and decision/one-rank/BF16-drafter refusals (4 adapted tests) with cmp-verified LightOn fixtures; qwen35 212 / 0 (ADR-300). Gaps: device open/load and engine.chatBf16 tower check.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifty-first tranche of the synced census -- DeepSeek V4.1 KV resume_host snapshot RAM resume)
+
+DeepSeek V4.1 KV resume_host full/partial RAM page restore walk (+1); deepseekv41 367 / 0, ownership adaptation documented (ADR-301). Gaps: session_slots/resend goldens need tier restore API; split device Exchange/collectives.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifty-second tranche of the synced census -- Hybrid chunkRoute host rule + RoCE slot cap refusal)
+
+Fabric hybrid chunk_route (+1) and RoCE 10240 KiB mailbox refusal (+1); fabric 233 / 0 (ADR-302). Gaps: RoCE/NCCL transport, sockets/SHM, MR init/device tests.
+
+## Gate follow-up to the three-thousand-two-hundred-and-thirty-fourth through three-thousand-two-hundred-and-fifty-second tranches
+
+T1544–T1562 were integrated on the `port-t1544-int` branch and gated as one combined tree with `RUST_TEST_THREADS=8`. The full gate ran all four commands, each exit 0: `cargo test --workspace --no-fail-fast`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace`, `cargo doc --workspace --no-deps`. The test log has 211 `test result:` lines, zero `FAILED` lines, summed 9879 passed / 0 failed / 19 ignored. Strict all-target clippy clean, check clean, doc clean. Remaining documented host gaps: Qwen 3.5 HIP prompt tail/tower/device open/load and engine.chatBf16 tower check; DeepSeek V4.1 KV device Exchange/collectives, RoCE/SHM transport, session_slots/resend golden tier replays needing restore API; Nemotron HIP costs device timing and engine/forward/load/model/worker kernels; FlashNext HIP kernels/allocations; Hy4Flash device kernels/loaders/NVMe/media; LightOnOCR tower runtime; fabric RoCE/NCCL transports; all device-bound backends across Metal/CUDA/HIP/XPU/Vulkan/Windows AFD/live server loops as previously recorded.

@@ -2397,6 +2397,7 @@ dependencies = [
  "tensorfold-core",
  "tensorfold-cuda",
  "tensorfold-engine",
+ "tensorfold-hip",
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
