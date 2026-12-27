@@ -10750,3 +10750,7 @@ Added repr(C) Descriptor, corrected anchors, zero-copy row planning with checked
 ## Gate follow-up to the three-thousand-two-hundred-and-eighty-second through three-thousand-two-hundred-and-eighty-seventh tranches
 
 T1608–T1616 were gated together on the integrated `port-t1612-lightonocr-nemotron-host` tree with `RUST_TEST_THREADS=8`. The first run hit the existing CLI `info` scratch-directory collision (`info::tests::info_keeps_mlx_format_precedence_over_modelopt`, passing standalone) while clippy/check/doc exited 0. The final rerun on the same integrated tree passed all four gate commands (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`): 211 `test result:` lines, zero `FAILED`, summed 9990 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-eighth tranche of the synced census -- DeepSeek V4.1 planner-verdict translation host)
+
+DeepSeek V4.1 `sched_verdict` host (held verdict/waits/refusal words mapping, short memory-floor GiB wording) with port-added mapping test, adapted ledger wording test and mirrored real-Planner refusal test; deepseekv41 sched_verdict 3 passed (ADR-338). Gaps: lane-host/load-ledger round-loop integration Rig tests.

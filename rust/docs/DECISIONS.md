@@ -3173,3 +3173,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Guarantee the descriptor ABI, remove the per-row allocation regression and tighten documentation per audit.
 
 **Consequences:** ByteHinge directory layout is ABI-stable, host planning scales without per-row heap churn, and docs accurately scope host versus device behavior.
+
+## ADR-338: DeepSeek V4.1 planner-verdict translation to lane-host waits and refusal words is ported
+
+**Context:** T1618 added `deepseekv41::sched_verdict`, a port of `zig/src/families/deepseek_v41/sched_verdict.zig` (32 lines): `held` maps `kv_sched::Verdict` to `lane_rounds::Verdict` (Admit; Wait -> `KvPool` when `pool_waits` advanced else `MemoryFloor`; Skip -> `PrefillConcurrent`; Refuse -> lane final with words), and `short` formats a memory refusal's priced need and usable bytes above the floor in GiB with two decimals, saturating usable to 0 GiB. Ported three host tests: a port-added mapping test over every verdict kind, an adaptation of the ledger's "memory refusals in one pass each keep their own GiB words" at the wording layer, and the mirrored real-`kv_sched::Planner` test (`refuse_s` wait then memory refusal with exact `3.00/2.75/6.00` wording and `mem_refused == 1`). deepseekv41 sched_verdict 3 passed; strict clippy clean. Gaps: the lane-host/load-ledger round-loop integration tests (Rig over `api.LaneHost`/`Ledger`) and submit/step plumbing stay runtime gaps.
+
+**Decision:** Port the pure planner-to-lane translation and refusal wording, adapting ledger-integration assertions to direct wording/planner tests without inventing a server dependency.
+
+**Consequences:** DeepSeek V4.1 wait reasons (KV pool vs memory floor vs long-prompt skip), refusal tagging and exact memory-floor GiB wording are gated against the real host planner in Rust.
