@@ -10618,3 +10618,11 @@ DeepSeek V4.1 `kv_resend_host` (1 test): 2x1M + 4x740K turns park the first chat
 ## Gate follow-up to the three-thousand-two-hundred-and-sixty-first and three-thousand-two-hundred-and-sixty-second tranches
 
 T1577–T1578 were gated together on `port-t1577-session-tier` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9927 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixty-third tranche of the synced census -- Session store forget + DeepSeek V4.1 sched_test golden replay)
+
+Core `session_store::forget` with `ForgetError`; deepseekv41 `kv_sched_host` golden replay over Planner + Store adapter + pool + inline tier using cmp-verified `sched_golden.json` (107 rounds/11 jobs); deepseekv41 lib 391 passed / 17 ignored, core 1656 passed / 1 ignored (ADR-313). Gaps: async tier runner threads, device IO.
+
+## Gate follow-up to the three-thousand-two-hundred-and-sixty-third tranche
+
+T1580 was gated on `port-t1580-sched-golden` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9928 passed / 0 failed / 19 ignored.
