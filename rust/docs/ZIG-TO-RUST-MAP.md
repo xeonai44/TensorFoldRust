@@ -10694,3 +10694,23 @@ Corrected `hip_gdn` upstream anchors, documented unported host-side `fill`, alig
 ## Gate follow-up to the three-thousand-two-hundred-and-seventy-first through three-thousand-two-hundred-and-seventy-fifth tranches
 
 T1593–T1597 and T1596–T1599 were gated together on `port-t1596-flashnext-gdn-host` with `RUST_TEST_THREADS=8` (the merged tree including T1591–T1592): all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9960 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-sixth tranche of the synced census -- FlashNext HIP snapshot host regions/save/restore/agreement)
+
+FlashNext `hip_snapshot` host subset (Region/regions, HostCaches, Saved, MemCopy, copy_out/copy_in, save, save_marked, restore, restore_agreed over hip::collective::every_rank) + tensorfold-hip dependency, with 4 mirrored host-memory tests; flashnext 424 passed / 0 (ADR-326). Gaps: Cache Pool/reset internals, engine graph selection, failing-allocator sweep, real HIP runtime/stream, mmap host pages.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-seventh tranche of the synced census -- FlashNext HIP snapshot host audit hardening)
+
+Removed extra reset sync, added UnknownSnapshot and real error-name agreement steps, corrected anchors, guarded bounce, added side/marked/bounds/sync test (ADR-327). flashnext hip_snapshot 5 passed, lib 425 passed.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-eighth tranche of the synced census -- Qwen3.5 CUDA dense shard-column plan host cuts)
+
+Qwen3.5 `cuda_shard_plan` (Part/dims, unplaced EXL3 Weight, Cut/cut_of, view pinned_columns, own_plan columns+planOf) with all 3 mirrored upstream host tests; qwen35 220 passed / 0 (ADR-328). Gaps: device upload/launch walks.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-seventy-ninth tranche of the synced census -- Qwen3.5 shard-plan audit hardening and exl3 anchors)
+
+Checked u32 EXL3 shape/span conversions, narrowed unplaced/own_plan visibility, documented ALL_PARTS, corrected cuda_shard_plan anchors and stale exl3.rs anchors (ADR-329). qwen35 cuda_shard_plan 3 passed, cuda exl3 40 passed.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eightieth tranche of the synced census -- Inkling2 DSpark hidden-head fold host dot/fold)
+
+Inkling2 `dspark_fold` (constants, FoldError, value, binary64 dot through bf16_round, fold with shape checks, transpose and 8-part scoped-thread join) with both mirrored upstream tests; inkling2 438 passed / 0 (ADR-330). Gaps: Metal upload/launch and engine integration.
