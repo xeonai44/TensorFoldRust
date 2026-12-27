@@ -18,12 +18,17 @@ pub const MAX_ROWS: usize = 32;
 /// The affine-4 row tile (`affine4_kernels.zig:29  Affine4Kernels.max_rows`).
 pub const AFFINE4_MAX_ROWS: usize = 16;
 
+/// The flag rule's parse: only exact `"1"` turns the switch on; `"0"` and
+/// everything else stay off (`platform/environment.zig:371` `.flag`).
+#[must_use]
+pub fn switch_from(value: Option<&str>) -> bool {
+    matches!(value, Some("1"))
+}
+
 /// The switch; default off (`cuda_wide.zig:10  pub fn on`).
 #[must_use]
 pub fn on() -> bool {
-    std::env::var("TF_NEMOTRON_WIDE_ROUNDS")
-        .map(|v| matches!(v.as_str(), "1" | "true" | "yes" | "on"))
-        .unwrap_or(false)
+    switch_from(std::env::var("TF_NEMOTRON_WIDE_ROUNDS").ok().as_deref())
 }
 
 /// Upstream: `cuda_state.zig:33  pub fn windowRows`.
@@ -55,7 +60,7 @@ pub fn allowed(c: &Config, gb10: bool, slide: bool) -> bool {
 }
 
 /// Why the switch leaves rounds at 8 streams here (null: it applies), for
-/// the line the engine logs when it is set (`cuda_wide.zig:18  pub fn refusal`).
+/// the line the engine logs when it is set (`cuda_wide.zig:20  pub fn refusal`).
 #[must_use]
 pub fn refusal(c: &Config, gb10: bool, slide: bool) -> Option<&'static str> {
     if !gb10 {
@@ -78,7 +83,7 @@ pub fn refusal(c: &Config, gb10: bool, slide: bool) -> Option<&'static str> {
 
 /// Lessons attached after init (saved ones, which load without `--slide`):
 /// rounds back to 8 streams, and why; else null
-/// (`cuda_wide.zig:31  pub fn withLessons`).
+/// (`cuda_wide.zig:30  pub fn withLessons`).
 pub fn with_lessons(c: &mut Config) -> Option<&'static str> {
     if !c.wide_rounds {
         return None;
@@ -88,14 +93,14 @@ pub fn with_lessons(c: &mut Config) -> Option<&'static str> {
 }
 
 /// Whether a shared window of `rows` rows fits (its streams' Mamba rows stay
-/// at `window_rows` each, the scan's stride) (`cuda_wide.zig:38  pub fn windowFits`).
+/// at `window_rows` each, the scan's stride) (`cuda_wide.zig:37  pub fn windowFits`).
 #[must_use]
 pub fn window_fits(c: &Config, rows: usize) -> bool {
     rows <= shared_rows(c)
 }
 
 /// The shared check's rows for stream `k`: uneven splits, within the round's
-/// room and the stream's own window (`cuda_wide.zig:43  pub fn checkRows`).
+/// room and the stream's own window (`cuda_wide.zig:42  pub fn checkRows`).
 #[must_use]
 pub fn check_rows(
     round: usize,
@@ -105,22 +110,19 @@ pub fn check_rows(
     window: usize,
     left: usize,
 ) -> usize {
-    let cap = room.saturating_sub(waiting).min(window);
-    if cap == 0 {
-        return 0;
-    }
+    let cap = (room - waiting).min(window);
     (1 + (round * 7 + k * 5 + round / 3) % cap).min(left)
 }
 
 /// Whether `Head.chains` batches one more stream of `more` rows: the
 /// switch's streams (main's 8 off) and shared rows
-/// (`cuda_wide.zig:51  pub fn batches`).
+/// (`cuda_wide.zig:48  pub fn batches`).
 #[must_use]
 pub fn batches(c: &Config, batched: usize, rows: usize, more: usize) -> bool {
     batched < streams(c) && rows + more <= shared_rows(c)
 }
 
-/// A shared round's streams at most (`cuda_wide.zig:56  pub fn streams`).
+/// A shared round's streams at most (`cuda_wide.zig:53  pub fn streams`).
 #[must_use]
 pub fn streams(c: &Config) -> usize {
     if c.wide_rounds {
@@ -131,7 +133,7 @@ pub fn streams(c: &Config) -> usize {
 }
 
 /// The shared expert's 16-row items at `rows` (1-32), halves at members 0
-/// and `half`; then (items, experts) (`cuda_wide.zig:62  pub fn sharedItems`).
+/// and `half`; then (items, experts) (`cuda_wide.zig:58  pub fn sharedItems`).
 #[must_use]
 pub fn shared_items(experts: u32, half: u32, rows: usize) -> [u32; 14] {
     let mut w = [0u32; 14];
@@ -186,7 +188,7 @@ mod tests {
         c
     }
 
-    /// Mirrors `cuda_wide.zig:78` test "wide rounds: shared plan items keep
+    /// Mirrors `cuda_wide.zig:72` test "wide rounds: shared plan items keep
     /// 16-row tiles, today's two items at 16 rows or fewer".
     #[test]
     fn shared_items_keep_16_row_tiles() {
@@ -206,7 +208,7 @@ mod tests {
         }
     }
 
-    /// Mirrors `cuda_wide.zig:91` test "wide rounds: 16 streams only with the
+    /// Mirrors `cuda_wide.zig:88` test "wide rounds: 16 streams only with the
     /// switch, and only where each row's kernels are proved".
     #[test]
     fn streams_and_allowed_follow_switch_and_proofs() {
@@ -235,7 +237,7 @@ mod tests {
         assert!(!allowed(&base, true, true)); // lessons reach 8 streams' rows a pass (REV60 2)
     }
 
-    /// Mirrors `cuda_wide.zig:112` test "wide rounds: the shared-widths
+    /// Mirrors `cuda_wide.zig:110` test "wide rounds: the shared-widths
     /// check's rounds reach 17 to 32 rows with the switch, a stream's within
     /// 16 (REV60 5)".
     #[test]
@@ -273,7 +275,7 @@ mod tests {
         }
     }
 
-    /// Mirrors `cuda_wide.zig:133` test "wide rounds: the switch set where it
+    /// Mirrors `cuda_wide.zig:136` test "wide rounds: the switch set where it
     /// cannot apply says why, so it is never silently ignored (REV60 7)".
     /// The upstream source-text check for the engine call site is omitted
     /// (the CUDA engine loop is not ported).
@@ -294,7 +296,7 @@ mod tests {
         }
     }
 
-    /// Mirrors `cuda_wide.zig:147` test "wide rounds: saved lessons loaded
+    /// Mirrors `cuda_wide.zig:148` test "wide rounds: saved lessons loaded
     /// after init put rounds back at 8 streams and say why (REV74 1)". The
     /// upstream source-text check for the slide call site is omitted.
     #[test]
@@ -307,7 +309,7 @@ mod tests {
         assert_eq!(8, streams(&c));
     }
 
-    /// Mirrors `cuda_wide.zig:156` test "wide rounds: a draft call batches the
+    /// Mirrors `cuda_wide.zig:158` test "wide rounds: a draft call batches the
     /// switch's streams, main's 8 with it off (REV83 1)". The upstream
     /// source-text check for the lanes call site is omitted.
     #[test]
@@ -338,5 +340,10 @@ mod tests {
         assert_eq!(16, window_rows(&lat));
         assert!(window_fits(&c, 32));
         assert!(!window_fits(&c, 33));
+        // the switch follows the .flag rule: only exact "1" is on
+        assert!(switch_from(Some("1")));
+        for v in [None, Some("0"), Some("true"), Some("yes"), Some("on"), Some(" 1")] {
+            assert!(!switch_from(v), "{v:?}");
+        }
     }
 }

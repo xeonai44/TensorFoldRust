@@ -3149,3 +3149,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the switch policy and shared-round row/item math over the existing Nemotron `Config` with explicit reasons and direct behavioral tests.
 
 **Consequences:** Nemotron wide-round eligibility, stream caps, shared row checks, 16-row shared expert plan words and lesson fallback are gated in Rust.
+
+## ADR-335: Nemotron wide-rounds audit hardening (flag rule, check_rows contract, anchors)
+
+**Context:** T1613 applied the read-only audit of `cuda_wide`: `on()` now uses `switch_from`, accepting only exact `"1"` per upstream's `.flag` environment rule (the earlier `true`/`yes`/`on` acceptance contradicted upstream and the crate's flag table), with a port-added check for all non-`"1"` forms; `check_rows` computes `(room - waiting).min(window)` and `% cap` unguarded like upstream (out-of-contract waits/caps trap rather than silently returning 0); all function and test line anchors were corrected per the audit. The audit found constants, row helpers, refusal order/wording, `with_lessons`, batches/streams/shared_items and the six mirrored tests faithful. nemotron cuda_wide 7 passed, strict clippy clean.
+
+**Decision:** Align environment parsing and out-of-contract arithmetic with upstream instead of permissive/saturating Rust variants, and fix documentation anchors.
+
+**Consequences:** The wide-rounds switch cannot be enabled by unintended environment spellings, shared-check row division follows upstream's trap contract, and docs point at exact lines.

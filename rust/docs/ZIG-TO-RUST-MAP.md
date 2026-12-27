@@ -10734,3 +10734,7 @@ Corrected hip_native/native/backend and adjacent hip_text/hip_tower anchors, cla
 ## Ported (Phase 3, three-thousand-two-hundred-and-eighty-fourth tranche of the synced census -- Nemotron TF_NEMOTRON_WIDE_ROUNDS host policy and shared items)
 
 Nemotron `cuda_wide` + cuda_state window_rows/shared_rows (switch, refusal/allowed, with_lessons, window_fits, check_rows, batches, streams, shared_items) with 6 mirrored upstream tests (source-text call-site checks omitted/documented) + 1 port-added row-limit test; nemotron 191 passed / 0 (ADR-334). Gaps: engine/slide/lanes integration and CUDA wide-row kernels.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-eighty-fifth tranche of the synced census -- Nemotron cuda_wide audit hardening)
+
+Aligned TF_NEMOTRON_WIDE_ROUNDS env flag rule (exact "1" only) with test, restored upstream unguarded check_rows division contract, corrected function/test anchors (ADR-335). nemotron cuda_wide 7 passed.
