@@ -309,6 +309,28 @@ impl std::fmt::Display for TierRestoreError {
 
 impl std::error::Error for TierRestoreError {}
 
+/// Why a store entry could not be forgotten.
+///
+/// Upstream: `store.zig:402  pub fn forget` error set.
+#[derive(Debug)]
+pub enum ForgetError {
+    /// A tier job holds the entry.
+    Busy,
+    /// The disk refused the removal.
+    Disk(crate::session_disk::Error),
+}
+
+impl std::fmt::Display for ForgetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ForgetError::Busy => f.write_str("Busy"),
+            ForgetError::Disk(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for ForgetError {}
+
 /// A started NVMe restore: the slot already maps the entry's pages, and
 /// [`Store::settle`] reads the extents into it and returns the bounded blobs.
 ///
@@ -617,6 +639,39 @@ impl<'a> Store<'a> {
             .expect("the entry is indexed");
         if !self.index.entry(id).extra.file {
             self.note(pos, key, Reason::Evicted);
+            self.index.remove(id);
+        }
+        Ok(())
+    }
+
+    /// Forgets an entry whose file failed to restore: the disk file is removed
+    /// (a delta's base stays if a newer file depends on it) and a non-RAM entry
+    /// leaves the index as expired.
+    ///
+    /// Upstream: `store.zig:402  pub fn forget`.
+    ///
+    /// # Errors
+    /// [`ForgetError::Busy`] when a job holds it, or [`ForgetError::Disk`].
+    pub fn forget(&mut self, id: u32) -> Result<(), ForgetError> {
+        let (pos, key, ram, file, busy) = {
+            let e = self.index.entry(id);
+            (e.pos, e.key, e.ram, e.extra.file, e.extra.job.is_some())
+        };
+        if busy {
+            return Err(ForgetError::Busy);
+        }
+        if file && self.disk.is_some() {
+            if let Some(d) = self.disk.as_mut() {
+                d.stats.bad += 1;
+                match d.remove(key) {
+                    Ok(()) | Err(crate::session_disk::Error::HasDependents) => {}
+                    Err(e) => return Err(ForgetError::Disk(e)),
+                }
+            }
+            self.index.entries[id as usize].extra.file = false;
+        }
+        if !ram {
+            self.note(pos, key, Reason::Expired);
             self.index.remove(id);
         }
         Ok(())
