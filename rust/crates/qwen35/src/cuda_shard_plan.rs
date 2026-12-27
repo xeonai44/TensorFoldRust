@@ -26,7 +26,8 @@ pub enum Part {
     LmHead,
 }
 
-/// Every part in upstream enum order (`std.enums.values(Part)`).
+/// Every part in upstream enum order (`std.enums.values(Part)`; port
+/// addition for iteration).
 pub const ALL_PARTS: [Part; 11] = [
     Part::QProj,
     Part::KProj,
@@ -94,16 +95,15 @@ pub fn dims(s: cs::Shape, part: Part) -> Dims {
 }
 
 /// A weight of `d`'s shape with no storage behind it: all that `plan_of` and
-/// the column views read (`cuda_shard_plan.zig:32  fn unplaced`).
-#[must_use]
-pub fn unplaced(d: Dims) -> exl3::Weight {
+/// the column views read (`cuda_shard_plan.zig:31  fn unplaced`).
+fn unplaced(d: Dims) -> exl3::Weight {
     exl3::Weight {
         trellis: 0,
         suh: 0,
         svh: 0,
         bias: 0,
-        k: d.k as u32,
-        n: d.n as u32,
+        k: u32_of(d.k),
+        n: u32_of(d.n),
         halves: 8,
         codebook: exl3::Codebook::Mul1,
         stride_k: 0,
@@ -115,7 +115,7 @@ pub fn unplaced(d: Dims) -> exl3::Weight {
 
 /// One weight as a rank cuts it: its spans of the whole n, and the whole
 /// weight's (sk, wk) for every launch of them
-/// (`cuda_shard_plan.zig:38  pub const Cut`).
+/// (`cuda_shard_plan.zig:36  pub const Cut`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cut {
     pub whole: Dims,
@@ -134,7 +134,7 @@ impl Cut {
 }
 
 /// `part` as the rank of `share` cuts it; the plan is the whole weight's, the
-/// one TP=1 launches (`cuda_shard_plan.zig:55  pub fn cutOf`).
+/// one TP=1 launches (`cuda_shard_plan.zig:49  pub fn cutOf`).
 #[must_use]
 pub fn cut_of(part: Part, s: cs::Shape, share: cs::Share) -> Cut {
     let d = dims(s, part);
@@ -163,21 +163,26 @@ pub fn cut_of(part: Part, s: cs::Shape, share: cs::Share) -> Cut {
 }
 
 /// A rank's view of `whole` (the whole weight on the device) over `span` of
-/// its n, launching the whole's plan (`cuda_shard_plan.zig:80  pub fn view`).
+/// its n, launching the whole's plan (`cuda_shard_plan.zig:70  pub fn view`).
 ///
 /// # Errors
 /// The EXL3 shape refusal from `pinned_columns`.
 pub fn view(whole: exl3::Weight, span: cs::Span) -> Result<exl3::Weight, exl3::Error> {
-    whole.pinned_columns(span.lo as u32, span.len() as u32)
+    whole.pinned_columns(u32_of(span.lo), u32_of(span.len()))
+}
+
+fn u32_of(v: usize) -> u32 {
+    u32::try_from(v).expect("EXL3 dimension or span exceeds u32")
 }
 
 /// What `columns` would launch for `span`: the plan of the span's own shape,
-/// as a weight cut without the pin plans (`cuda_shard_plan.zig:86  fn ownPlan`).
+/// as a weight cut without the pin plans (`cuda_shard_plan.zig:77  fn ownPlan`).
 ///
 /// # Errors
 /// The EXL3 shape refusal from `columns`.
-pub fn own_plan(d: Dims, span: cs::Span) -> Result<exl3::Plan, exl3::Error> {
-    let v = unplaced(d).columns(span.lo as u32, span.len() as u32)?;
+#[cfg(test)]
+fn own_plan(d: Dims, span: cs::Span) -> Result<exl3::Plan, exl3::Error> {
+    let v = unplaced(d).columns(u32_of(span.lo), u32_of(span.len()))?;
     Ok(exl3::plan_of(v))
 }
 
@@ -200,7 +205,7 @@ mod tests {
     }
 
     /// The 27B at TP=2, the plan of each whole weight as `exl3.plan` gives it
-    /// (K splits, warps) (`cuda_shard_plan.zig:98  const tp2`).
+    /// (K splits, warps) (`cuda_shard_plan.zig:90  const tp2`).
     const TP2: [Want; 11] = [
         Want { part: Part::QProj, n: 12288, k: 5120, sk: 1, wk: 8, r0: &[sp(0, 6144)], r1: &[sp(6144, 12288)] },
         Want { part: Part::KProj, n: 1024, k: 5120, sk: 8, wk: 4, r0: &[sp(0, 512)], r1: &[sp(512, 1024)] },
@@ -215,7 +220,7 @@ mod tests {
         Want { part: Part::LmHead, n: 248320, k: 5120, sk: 1, wk: 8, r0: &[sp(0, 124160)], r1: &[sp(124160, 248320)] },
     ];
 
-    /// Mirrors `cuda_shard_plan.zig:122` test "TP=2 on the 27B: each weight's
+    /// Mirrors `cuda_shard_plan.zig:104` test "TP=2 on the 27B: each weight's
     /// spans of n, and the whole weight's (sk, wk) for both halves".
     #[test]
     fn tp2_27b_spans_and_whole_plan() {
@@ -229,7 +234,7 @@ mod tests {
         }
     }
 
-    /// Mirrors `cuda_shard_plan.zig:132` test "at worlds 1, 2 and 4 the spans
+    /// Mirrors `cuda_shard_plan.zig:113` test "at worlds 1, 2 and 4 the spans
     /// tile each weight's n in 128-tiles and every cut keeps the whole
     /// weight's plan".
     #[test]
@@ -276,7 +281,7 @@ mod tests {
         Part::DownProj,
     ];
 
-    /// Mirrors `cuda_shard_plan.zig:155` test "a half cut without the pin
+    /// Mirrors `cuda_shard_plan.zig:140` test "a half cut without the pin
     /// plans its own (sk, wk) for q_proj, in_proj_qkv, in_proj_z and
     /// down_proj; the view keeps the whole's".
     #[test]
