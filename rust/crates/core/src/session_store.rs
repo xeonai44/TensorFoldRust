@@ -43,6 +43,32 @@ impl std::fmt::Display for BoundedError {
 
 impl std::error::Error for BoundedError {}
 
+/// A RAM entry's bounded state shared by the store and a restored handle:
+/// upstream's `Bounded` is a pointer+vtable the entry keeps across
+/// `restoreRam` and `beginPark`; the port shares ownership through an
+/// `Rc<RefCell<..>>` so a restored handle does not strip the entry's state.
+pub type SharedBounded = std::rc::Rc<std::cell::RefCell<Box<dyn Bounded>>>;
+
+/// A restored RAM entry's handle to the shared bounded state.
+pub struct BoundedHandle {
+    inner: SharedBounded,
+}
+
+impl Bounded for BoundedHandle {
+    fn nbytes(&self) -> u64 {
+        self.inner.borrow().nbytes()
+    }
+    fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> {
+        self.inner.borrow_mut().blobs()
+    }
+    fn release(&mut self) {
+        self.inner.borrow_mut().release();
+    }
+    fn logical_bytes(&self) -> Option<u64> {
+        self.inner.borrow().logical_bytes()
+    }
+}
+
 /// One RAM entry's own state beside the prefix index's.
 ///
 /// Upstream: `store.zig:50  pub const Extra` (its `*Job` is the job's id here,
@@ -50,7 +76,7 @@ impl std::error::Error for BoundedError {}
 pub struct Extra {
     /// RAM: the pool pages it holds, logical [0, npages).
     pub pages: Vec<u32>,
-    pub bounded: Option<Box<dyn Bounded>>,
+    pub bounded: Option<SharedBounded>,
     /// A file with this key is registered on the NVMe tier.
     pub file: bool,
     pub used: u64,
@@ -185,6 +211,8 @@ pub enum SaveError {
     SlotTooShort,
     /// The index refused the publication.
     Index(crate::session_prefix::Error),
+    /// The tier trim or chat enforcement refused.
+    Disk(crate::session_disk::Error),
 }
 
 impl std::fmt::Display for SaveError {
@@ -193,6 +221,7 @@ impl std::fmt::Display for SaveError {
             SaveError::EmptyEntry => f.write_str("EmptyEntry"),
             SaveError::SlotTooShort => f.write_str("SlotTooShort"),
             SaveError::Index(e) => write!(f, "{e}"),
+            SaveError::Disk(e) => write!(f, "{e}"),
         }
     }
 }
@@ -241,6 +270,57 @@ impl std::fmt::Display for RestoreError {
 }
 
 impl std::error::Error for RestoreError {}
+
+/// Why a tier restore could not start or settle.
+///
+/// Upstream: `store.zig:217  pub fn beginRestore` and `:316  pub fn settle`
+/// error sets.
+#[derive(Debug)]
+pub enum TierRestoreError {
+    /// No NVMe tier is attached to the store.
+    NoDisk,
+    /// The entry has no file on the tier.
+    NotOnDisk,
+    /// The slot already maps pages.
+    SlotNotEmpty,
+    /// The store has no page bytes.
+    NoPages,
+    /// The pool refused.
+    Pool(crate::session_pool::Error),
+    /// The page store refused.
+    Pages(crate::session_pagestore::Error),
+    /// The tier refused a read or index update.
+    Disk(crate::session_disk::Error),
+}
+
+impl std::fmt::Display for TierRestoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TierRestoreError::NoDisk => f.write_str("NoDisk"),
+            TierRestoreError::NotOnDisk => f.write_str("NotOnDisk"),
+            TierRestoreError::SlotNotEmpty => f.write_str("SlotNotEmpty"),
+            TierRestoreError::NoPages => f.write_str("NoPages"),
+            TierRestoreError::Pool(e) => write!(f, "{e}"),
+            TierRestoreError::Pages(e) => write!(f, "{e}"),
+            TierRestoreError::Disk(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for TierRestoreError {}
+
+/// A started NVMe restore: the slot already maps the entry's pages, and
+/// [`Store::settle`] reads the extents into it and returns the bounded blobs.
+///
+/// Upstream: the restore `Job` of `store.zig:217  pub fn beginRestore` (the
+/// port runs the tier I/O inline at settle).
+#[derive(Clone, Debug)]
+pub struct RestoreJob {
+    pub entry: u32,
+    pub slot: u32,
+    pub extents: Vec<crate::session_disk::Extent>,
+    pub lists: Vec<Vec<u32>>,
+}
 
 impl From<crate::session_pool::Error> for RestoreError {
     fn from(e: crate::session_pool::Error) -> Self {
@@ -525,9 +605,10 @@ impl<'a> Store<'a> {
             self.index.entries[id as usize].extra.pages = pages;
             return Err(e);
         }
-        if let Some(mut b) = self.index.entries[id as usize].extra.bounded.take() {
-            self.bounded_total -= b.nbytes();
-            b.release();
+        if let Some(b) = self.index.entries[id as usize].extra.bounded.take() {
+            let mut g = b.borrow_mut();
+            self.bounded_total -= g.nbytes();
+            g.release();
         }
         self.unlink(id);
         self.ram_count -= 1;
@@ -621,8 +702,13 @@ impl<'a> Store<'a> {
             let x = &self.index.entries[id as usize].extra;
             Prev { file: x.file, used: x.used, origin: x.origin, covered_by: x.covered_by, kind: x.kind, older: x.older, newer: x.newer }
         };
-        match self.publish(id, slot, bounded, ids, kind, need, nbytes) {
-            Ok(()) => Ok(Some(id)),
+        let shared: SharedBounded = std::rc::Rc::new(std::cell::RefCell::new(bounded));
+        match self.publish(id, slot, shared, ids, kind, need, nbytes) {
+            Ok(()) => {
+                self.trim_ram(id).map_err(SaveError::Disk)?;
+                self.enforce().map_err(SaveError::Disk)?;
+                Ok(Some(id))
+            }
             Err(e) => {
                 self.rollback_save(id, ins.new, prev, nbytes);
                 Err(e)
@@ -635,7 +721,7 @@ impl<'a> Store<'a> {
         &mut self,
         id: u32,
         slot: u32,
-        bounded: Box<dyn Bounded>,
+        bounded: SharedBounded,
         ids: &[i32],
         kind: u32,
         need: u32,
@@ -749,11 +835,126 @@ impl<'a> Store<'a> {
         let bounded = self.index.entries[id as usize]
             .extra
             .bounded
-            .take()
+            .as_ref()
+            .cloned()
             .ok_or(RestoreError::MissingBounded)?;
         self.touch(id);
         self.stats.hits_ram += 1;
-        Ok(bounded)
+        Ok(Box::new(BoundedHandle { inner: bounded }))
+    }
+
+    /// Starts an NVMe restore into an empty slot: the slot's pages are mapped
+    /// now and [`Store::settle`] fills them. Settle before the slot runs.
+    ///
+    /// Upstream: `store.zig:217  pub fn beginRestore`.
+    ///
+    /// # Errors
+    /// [`TierRestoreError`] when no disk is attached, the entry has no file,
+    /// the slot is not empty, or the extent list or pool refuses.
+    pub fn begin_restore(&mut self, id: u32, slot: u32) -> Result<RestoreJob, TierRestoreError> {
+        let (pos, key, file) = {
+            let e = self.index.entry(id);
+            (e.pos, e.key, e.extra.file)
+        };
+        let d = self.disk.as_ref().ok_or(TierRestoreError::NoDisk)?;
+        if !file {
+            return Err(TierRestoreError::NotOnDisk);
+        }
+        if self.pool.slots[slot as usize].len != 0 {
+            return Err(TierRestoreError::SlotNotEmpty);
+        }
+        let extents = d.extents(key).map_err(TierRestoreError::Disk)?;
+        self.pool.slots[slot as usize]
+            .ensure(&mut self.pool.book, pos)
+            .map_err(TierRestoreError::Pool)?;
+        let np = crate::session_pool::pages_for(pos, self.pool.book.page);
+        let pages = self.pool.slots[slot as usize].mapped()[..np as usize].to_vec();
+        let lists = self.family_lists(&pages, 0, false);
+        Ok(RestoreJob {
+            entry: id,
+            slot,
+            extents,
+            lists,
+        })
+    }
+
+    /// Settles a restore at the plan's point: reads each extent into the
+    /// slot's pages, returns the last file's blobs, updates origin/LRU/counters;
+    /// on failure truncates the slot to empty and keeps its reservation.
+    ///
+    /// Upstream: `store.zig:316  pub fn settle`.
+    ///
+    /// # Errors
+    /// [`TierRestoreError`] from the disk, page store or missing tier/pages.
+    pub fn settle(
+        &mut self,
+        job: RestoreJob,
+    ) -> Result<Option<crate::session_disk::Restored>, TierRestoreError> {
+        if job.extents.is_empty() {
+            return Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader));
+        }
+        let restored = {
+            let Store {
+                pool, disk, pages, ..
+            } = self;
+            let d = disk.as_mut().ok_or(TierRestoreError::NoDisk)?;
+            let store = pages.as_deref_mut().ok_or(TierRestoreError::NoPages)?;
+            let page = pool.book.page;
+            let world = pool.book.world;
+            let rank = pool.book.rank;
+            let refs: Vec<&[u32]> = job.lists.iter().map(Vec::as_slice).collect();
+            let mut sink = crate::session_disk_pages::ReadSink {
+                store,
+                families: pool.layout.families,
+                page,
+                world,
+                rank,
+                pages: &refs,
+            };
+            let mut out = None;
+            for (i, ext) in job.extents.iter().enumerate() {
+                let last = i + 1 == job.extents.len();
+                match d.read_file(*ext, &mut sink, last) {
+                    Ok(r) => {
+                        if last {
+                            out = r;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = pool.slots[job.slot as usize].truncate(&mut pool.book, 0);
+                        return Err(TierRestoreError::Disk(e));
+                    }
+                }
+            }
+            out
+        };
+        let (key, pos) = {
+            let e = self.index.entry(job.entry);
+            (e.key, e.pos)
+        };
+        if let Some(d) = self.disk.as_mut() {
+            d.touch(key);
+        }
+        self.touch(job.entry);
+        let page = self.pool.book.page;
+        self.pool.slots[job.slot as usize].origin = Some(crate::session_pool::Origin {
+            key,
+            pages: (pos / u64::from(page)) as u32,
+        });
+        self.stats.hits_disk += 1;
+        Ok(restored)
+    }
+
+    /// Settles every pending tier job in submission order. The port's parks
+    /// and restores run inline (ADR-070), so this is a no-op kept for the
+    /// upstream plan's call site.
+    ///
+    /// Upstream: `store.zig:367  pub fn settleAll`.
+    ///
+    /// # Errors
+    /// Never in the inline runner.
+    pub fn settle_all(&mut self) -> Result<(), TierRestoreError> {
+        Ok(())
     }
 
     /// A chat is live while a slot maps its leaf's first page.
@@ -996,14 +1197,18 @@ impl<'a> Store<'a> {
             let pages = self.index.entries[id as usize].extra.pages.clone();
             self.family_lists(&pages, first, true)
         };
-        let blobs = match self.index.entries[id as usize].extra.bounded.as_mut() {
+        let blobs = match self.index.entries[id as usize].extra.bounded.as_ref() {
             Some(b) => b
+                .borrow_mut()
                 .blobs()
                 .map_err(|e| crate::session_disk::Error::Io(std::io::Error::other(e.to_string())))?,
             None => Vec::new(),
         };
         let measure = match self.index.entries[id as usize].extra.bounded.as_ref() {
-            Some(b) => b.logical_bytes().unwrap_or_else(|| b.nbytes()),
+            Some(b) => {
+                let g = b.borrow();
+                g.logical_bytes().unwrap_or_else(|| g.nbytes())
+            }
             None => 0,
         };
         let page_refs: Vec<&[u32]> = lists.iter().map(Vec::as_slice).collect();
@@ -2399,7 +2604,7 @@ mod tests {
         {
             let e = &mut s.index.entries[id as usize];
             e.extra.pages = vec![pg];
-            e.extra.bounded = Some(Box::new(Fake { released: Rc::clone(&released) }));
+            e.extra.bounded = Some(std::rc::Rc::new(std::cell::RefCell::new(Box::new(Fake { released: Rc::clone(&released) }) as Box<dyn Bounded>)));
         }
         s.ram_count = 1;
         s.bounded_total = 12;
@@ -2499,7 +2704,7 @@ mod tests {
             e.pos = 5;
             e.extra.pages = vec![a, b];
             e.extra.origin = Some(crate::session_pool::Origin { key: [7; 16], pages: 4 });
-            e.extra.bounded = Some(Box::new(Fake));
+            e.extra.bounded = Some(std::rc::Rc::new(std::cell::RefCell::new(Box::new(Fake) as Box<dyn Bounded>)));
         }
         s.ram_count = 1;
         s.link(id);
@@ -2510,7 +2715,7 @@ mod tests {
         assert_eq!(sl.len, 2);
         assert_eq!(sl.mapped()[0], a);
         assert_eq!(sl.origin, Some(crate::session_pool::Origin { key: [7; 16], pages: 1 }));
-        assert!(s.index.entries[id as usize].extra.bounded.is_none());
+        assert!(s.index.entries[id as usize].extra.bounded.is_some());
         // a non-RAM entry refuses
         s.index.entries[id as usize].ram = false;
         assert!(matches!(s.restore_ram(id, slot), Err(RestoreError::NotInRam)));

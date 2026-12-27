@@ -10,6 +10,7 @@ pub mod kv_layout;
 pub mod kv_placement;
 pub mod kv_sched;
 pub mod kv_sess;
+pub mod kv_session_slots_host;
 pub mod kv_progress;
 pub mod kv_resume_host;
 pub mod kv_split;
