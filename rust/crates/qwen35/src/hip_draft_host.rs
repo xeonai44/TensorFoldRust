@@ -65,6 +65,18 @@ impl Layout {
     }
 }
 
+/// Refuses a frame's `block` under two rows or past the config's own
+/// (`frame.zig:106`'s guard before any take or launch).
+///
+/// # Errors
+/// [`Error::BadDraftFrame`] when `block < 2` or `block > c.block`.
+pub fn validate_block(c: &Config, block: usize) -> Result<(), Error> {
+    if block < 2 || block > c.block {
+        return Err(Error::BadDraftFrame);
+    }
+    Ok(())
+}
+
 /// A layer's key and value rings in a context's ring buffer
 /// (`frame.zig:52  pub fn rings`).
 #[must_use]
@@ -80,6 +92,7 @@ pub enum Error {
     UnsupportedFeatures,
     FeaturesNotAtStart,
     BadDraftRows,
+    BadDraftFrame,
 }
 
 impl std::fmt::Display for Error {
@@ -88,6 +101,7 @@ impl std::fmt::Display for Error {
             Error::UnsupportedFeatures => "UnsupportedFeatures",
             Error::FeaturesNotAtStart => "FeaturesNotAtStart",
             Error::BadDraftRows => "BadDraftRows",
+            Error::BadDraftFrame => "BadDraftFrame",
         })
     }
 }
@@ -262,6 +276,36 @@ mod tests {
         assert_eq!([1.0, -2.0], out);
         widen(Kind::F16, &[0x3c00, 0xc000], &mut out);
         assert_eq!([1.0, -2.0], out);
+    }
+
+    /// Mirrors `frame.zig:191` test "a frame refuses a block under two rows or past the config's, before it takes or launches anything" (host guard only; the device zero-take check stays a gap).
+    #[test]
+    fn draft_frame_refuses_bad_block() {
+        let c = Config {
+            hidden: 0,
+            intermediate: 0,
+            layers: 0,
+            vocab: 0,
+            heads: 0,
+            kv_heads: 0,
+            head_dim: 0,
+            block: 8,
+            mask: 0,
+            window: 0,
+            group: 1,
+            rank: 0,
+            topk: 0,
+            eps: 0.0,
+            theta: 0.0,
+            taps: [0; MAX_LAYERS],
+            n_taps: 0,
+        };
+        for block in [0usize, 1, 9, 16] {
+            assert_eq!(Err(Error::BadDraftFrame), validate_block(&c, block));
+        }
+        for block in 2..=8 {
+            assert_eq!(Ok(()), validate_block(&c, block));
+        }
     }
 
     /// Port-added: rings place each layer's keys and values apart by one

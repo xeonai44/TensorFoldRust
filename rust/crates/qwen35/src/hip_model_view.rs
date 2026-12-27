@@ -6,6 +6,15 @@
 //! lines) and its two host tests. The device weight projections and model
 //! layers stay device-bound gaps.
 
+use crate::spec::Spec;
+
+/// The conv's channels: q, k and v of the linear attention
+/// (`view.zig:13  pub fn convChannels`).
+#[must_use]
+pub fn conv_channels(s: &Spec) -> usize {
+    2 * s.key_width() + s.value_width()
+}
+
 /// normalize_qk's constant norm weights (key_dim ** -0.5 squared for q, once
 /// for k) and its eps (`view.zig:76  pub const QkNorm`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -149,6 +158,14 @@ mod tests {
         );
         assert_eq!(None, run.clip(0, 100, 1024));
         assert_eq!(None, run.clip(400, 100, 1024));
+    }
+
+    /// Port-added: conv channels are twice the key width plus the value width.
+    #[test]
+    fn model_view_conv_channels() {
+        let s = crate::spec::Spec::sample();
+        assert_eq!(2 * s.key_width() + s.value_width(), conv_channels(&s));
+        assert_eq!(8192, conv_channels(&s));
     }
 
     /// Port-added: tap lookup and ring bytes follow the first `n` layers.
