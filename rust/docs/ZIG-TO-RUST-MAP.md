@@ -10690,3 +10690,7 @@ T1591–T1592 were gated together on `port-t1591-flashnext-hip-load-host` with `
 ## Ported (Phase 3, three-thousand-two-hundred-and-seventy-fifth tranche of the synced census -- FlashNext HIP DeltaNet replay host audit hardening)
 
 Corrected `hip_gdn` upstream anchors, documented unported host-side `fill`, aligned assertion order and extended geometry test with per-layer kept/samples stride checks (ADR-325). No new tests; flashnext hip_gdn 4 passed, lib 420 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-seventy-first through three-thousand-two-hundred-and-seventy-fifth tranches
+
+T1593–T1597 and T1596–T1599 were gated together on `port-t1596-flashnext-gdn-host` with `RUST_TEST_THREADS=8` (the merged tree including T1591–T1592): all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9960 passed / 0 failed / 19 ignored.
