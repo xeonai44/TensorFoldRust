@@ -10785,3 +10785,15 @@ Final workspace gate after T1618–T1619: 211 `test result:` lines, zero `FAILED
 - Codec/backend dependencies: PDFium, JPEG, WebP, PyAV and Pillow image paths; device-side image upload/encode/decode.
 - Real checkpoint files, mapped safetensors shards, mmap/`MADV_NOHUGEPAGE` page warming, external weigh/model directories, and Zig `FailingAllocator`-style allocation-failure walks (Rust host code uses infallible `Vec`/`String`, documented per audit where relevant).
 - Upstream's device-only compile/wiring tests and source-text call-site assertions whose Rust engine loops are not ported.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-ninety-first tranche of the synced census -- FlashNext HIP cache Pool host lease/unlease/reset-failure)
+
+FlashNext `hip_snapshot` cache `Pool` host port (make/lease/unlease/holds, PoolError, allocation identity, reset-failure buffer retention) with mirrored pooled-slot reset-failure test plus holds rejection (ADR-341). flashnext hip_snapshot 6 passed. Gaps: device window/cin buffers, engine graph-choice CachesNotPooled test, device alloc/free paths.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-ninety-second tranche of the synced census -- FlashNext HIP cache Pool audit hardening)
+
+Hardened cache Pool port: fresh-allocation Clone identity, non-Clone Pool, upstream-style unlease indexing, reset/OutOfMemory docs and anchors, stronger failed-slot retention/made/holds assertions (ADR-342). flashnext hip_snapshot 6 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-ninety-first and three-thousand-two-hundred-and-ninety-second tranches
+
+T1621–T1623 were gated on `port-t1621-flashnext-hip-cache-pool` with `RUST_TEST_THREADS=8`: clippy, check and doc exited 0. The first full test run hit the existing core `keepalive` timing test (`keepalive::tests::ticks_stop_once_the_keep_warm_window_has_passed_and_resume_when_a_request_ends`, passing standalone); the full workspace rerun passed: 211 `test result:` lines, zero `FAILED`, summed 9994 passed / 0 failed / 19 ignored.
