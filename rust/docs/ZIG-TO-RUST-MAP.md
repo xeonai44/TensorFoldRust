@@ -10578,3 +10578,15 @@ DeepSeek V4.1 `metal_forward_host` with 2 mirrored tests; deepseekv41 lib 377 pa
 ## Gate follow-up to the three-thousand-two-hundred-and-fifty-fifth and three-thousand-two-hundred-and-fifty-sixth tranches
 
 T1567–T1568 were gated together on `port-t1567-deepseek-round-prof` with `RUST_TEST_THREADS=8`. The first full workspace test run hit the known parallel `completions::tests::kept_probs_refusals_happen_before_submission` flake (passes standalone 1/0), and the full rerun passed 9914 / 0 (19 ignored, 211 test-result lines, zero FAILED). Strict all-target clippy, `cargo check --workspace` and `cargo doc --workspace --no-deps` exited 0.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifty-seventh tranche of the synced census -- DeepSeek V4.1 Metal glue host checks and RoPE spectra)
+
+DeepSeek V4.1 `metal_glue_host` with 4 mirrored tests + 1 port-added; deepseekv41 lib 382 passed / 17 ignored (ADR-307). Gaps: Metal pipelines/encoders/dispatch; glue/mv host kernels execution.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifty-eighth tranche of the synced census -- DeepSeek V4.1 Metal early-pick host race predicate)
+
+DeepSeek V4.1 `metal_early_host` with 1 mirrored test; deepseekv41 lib 383 passed / 17 ignored (ADR-308). Gaps: key-base derivation depends on missing lanes keyBase; Metal pipelines/encoders.
+
+## Gate follow-up to the three-thousand-two-hundred-and-fifty-seventh and three-thousand-two-hundred-and-fifty-eighth tranches
+
+T1570–T1571 were gated together on `port-t1570-deepseek-metal-glue` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9920 passed / 0 failed / 19 ignored.
