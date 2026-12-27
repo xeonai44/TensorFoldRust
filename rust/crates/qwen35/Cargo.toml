@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 memmap2.workspace = true
 tensorfold-engine = { path = "../engine" }
+tensorfold-hip = { path = "../hip" }
 tensorfold-lanes = { path = "../lanes" }
 tensorfold-core = { path = "../core" }
 tensorfold-metal = { path = "../metal" }

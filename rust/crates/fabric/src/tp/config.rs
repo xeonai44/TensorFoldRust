@@ -652,6 +652,18 @@ mod tests {
         assert_eq!(Err(Error::BadSetting), Config::parse(&f).map(|_| ()));
     }
 
+    /// Mirrors the config half of `split_roce_test.zig:330` test "a 10 MiB RoCE slot (TF_TP_MAILBOX_MAX_KB=10240) fails boot; a RoCE slot past the write cap is refused too".
+    #[test]
+    fn roce_mailbox_slot_past_write_cap_is_refused() {
+        let f = pairs(&[
+            ("TF_TP_WORLD", "2"),
+            ("TF_COMM_BACKEND", "roce"),
+            ("TF_TP_MAILBOX_MAX_KB", "10240"),
+            ("TF_TP_ROCE_FAST", "1"),
+        ]);
+        assert_eq!(Err(Error::BadSetting), Config::parse(&f).map(|_| ()));
+    }
+
     /// Upstream: `config.zig:348  test "bad settings are refused and the digest ignores the rank"`.
     #[test]
     fn bad_settings_are_refused_and_digest_ignores_rank() {

@@ -2741,3 +2741,155 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add deepseekv41 host modules with safe owned Rust; internal deps only; no unsafe; clippy clean.
 
 **Consequences:** DeepSeek V4.1 session protocol/snapshot layout/round graph/serve cli+engine+lanes host and batch row-cap knobs are gated.
+
+## ADR-284: Hy4Flash loader/model/weights host tests, Engram rows, IHC, rank weights, MLA weights and fixtures are ported
+
+**Context:** T1544 added hy4flash `loader` (host loader/index/header parsing and tests), `model_weights` (host model weight checks/geometry + tests), expanded `mla_weights` (host layout/section checks) and `rank_weights`, `engram_rows`, `ihc`, and `host_tests` with the upstream fixtures copied byte-identically. hy4flash 156 / 0 after T1545–T1546; clippy clean. Gaps: device loader buffers/projections, GPU kernels and model execution remain on the Hy4Flash device path.
+
+**Decision:** Add hy4flash host modules with safe owned Rust; fixtures cmp-verified; no allocator arguments in production; clippy clean.
+
+**Consequences:** Hy4Flash host loading, model/MLA/rank weight geometry, Engram rows, IHC and host test fixtures are gated.
+
+## ADR-285: Hy4Flash FP8 host group A adds config/partition/memory/batch/cache/disk/engram/hash/pack/head/logprobs/media/pages/sample/snap/tp/vision
+
+**Context:** T1545 added hy4flash `fp8_config`, `fp8_partition`, `fp8_memory`, `fp8_batch`, `fp8_cache`, `fp8_disk`, `fp8_engram`, `fp8_engram_hash`, `fp8_engram_pack`, `fp8_head`, `fp8_index_weights`, `fp8_logprobs`, `fp8_media`, `fp8_pages`, `fp8_sample`, `fp8_snap`, `fp8_tp`, `fp8_vision`, plus `engram` host helpers and fixture `fp8_config.json` (cmp-verified). Tests mirror upstream host walks. Gaps: device buffers, kernel launches and live NVMe/media decoding paths stay device/runtime-bound.
+
+**Decision:** Add FP8 group A host modules with safe owned Rust; fixtures cmp-verified; clippy clean.
+
+**Consequences:** Hy4Flash FP8 config/geometry/planning/sampling/snapshot/TP/vision host logic is gated.
+
+## ADR-286: Hy4Flash FP8 host group B adds backend/dfly/run/follower/forward/index/layer/virtual/mla/mlp/model/native/partition/prof/root/weights/nvfp4/engram reader/NVMe
+
+**Context:** T1546 added hy4flash `fp8_backend`, `fp8_dfly`, `fp8_dfly_run`, `fp8_follower`, `fp8_forward`, `fp8_index`, `fp8_layer`, `fp8_layer_virtual`, `fp8_mla`, `fp8_mla_weights`, `fp8_mlp`, `fp8_model`, `fp8_native`, `fp8_partition`, `fp8_prof`, `fp8_root`, `fp8_weights`, `fp8_weights_nvfp4`, `fp8_engram_reader`, `fp8_engram_nvme` with their host tests and fixture `fp8/config.json` (cmp-verified). Gaps: device backend/forward launches, kernel graphs, async NVMe and GPU weight upload.
+
+**Decision:** Add FP8 group B host modules with safe owned Rust; fixtures cmp-verified; clippy clean.
+
+**Consequences:** Hy4Flash FP8 backend planning, DFlY follow/run host, forward geometry, index/layer/MLA/MLP/model/native host and NVFP4/Engram host readers are gated (hy4flash 156 / 0).
+
+## ADR-287: DeepSeek V4.1 draft host adds DSpark/spec/tree/calibration env+measure/cost table/goldens
+
+**Context:** T1547 added deepseekv41 `draft_calib_env`, `draft_calib_measure`, `draft_cost_table`, `draft_depth`, `draft_dspark`, `draft_golden`, `draft_spec`, `draft_tree` with fixtures `calib-golden.json`, `calib-measure-golden.json`, `golden.json`, `spec-golden.json` (cmp-verified). Gaps: timed device measurements and CUDA draft kernels stay device-bound.
+
+**Decision:** Add draft host modules with safe owned Rust; fixtures cmp-verified; clippy clean.
+
+**Consequences:** DeepSeek V4.1 draft calib/spec/tree/DSpark/cost host planning is gated.
+
+## ADR-288: DeepSeek V4.1 KV host adds budget/device/layout/placement/progress/sched/sess/split
+
+**Context:** T1548 added deepseekv41 `kv_budget`, `kv_device`, `kv_layout`, `kv_placement`, `kv_progress`, `kv_sched`, `kv_sess`, `kv_split` including split ABI records, union planner, host kernels, CUDA placement/layout and scheduler round logic; tests include union plan reference, host dedup/history, admission and scripted store walks. Gaps: `Exchange` device methods/collectives, RoCE/TCP/SHM transport tests, golden `sched_test`/`session_slots_test` tier restore API and full store integration. (T1561/T1562 later add the portable resume walk, chunkRoute and slot-cap refusal.)
+
+**Decision:** Add KV host modules with safe owned Rust; clippy clean.
+
+**Consequences:** DeepSeek V4.1 KV host geometry, placement, budget, scheduling and split planning/kernels are gated.
+
+## ADR-289: DeepSeek V4.1 serve host adds tokenizer/encoder/template/serve_json/sampling/tools/tool_stream/tool_types/goldens
+
+**Context:** T1549 added deepseekv41 `tokenizer`, `encoder`, `template`, `serve_json`, `sampling`, `tools`, `tool_stream`, `tool_types`, `serve_golden`, `tool_scan` host updates, and fixtures `serve/{dsml.jsonl,mini_tokenizer.json,sampling.jsonl,template.jsonl}` (cmp-verified). Host template uses `\u{ff5c}` escapes for the DSML marker. Tests: deepseekv41 349 / 0 (17 ignored); clippy clean. Gaps: live HTTP/WS routes/engine loop and device sampling gather; host parse/render/sampling pieces are ported.
+
+**Decision:** Add serve host modules with safe owned Rust; fixtures cmp-verified; escapes for marker literal; clippy clean.
+
+**Consequences:** DeepSeek V4.1 serve request parsing/rendering/tools/tool streaming/tokenization/sampling host logic is gated.
+
+## ADR-290: FlashNext HIP host adds facts/model dims/cache layout/ngram hasher/byte plan/tensor names/shapes/checkpoint tables
+
+**Context:** T1550 added flashnext `hip_facts`, `hip_model`, `hip_cache`, `hip_ngram`, `hip_plan`, `hip_tensors`, `hip_checkpoint` with mirrored tests. Device `gdn_replay`/`draft_batch`/`lanes`/`mixers`/`engine`/`model`/`load`/`snapshot`/`worker`/cache allocations stay gaps. FlashNext all bins passed; clippy clean.
+
+**Decision:** Add HIP host modules with safe owned Rust; clippy clean.
+
+**Consequences:** FlashNext HIP draft policy, rank dims, cache layout, hasher, byte plans, tensor names/shapes and checkpoint tables are gated.
+
+## ADR-291: Qwen 3.5 HIP host adds drafter config/select, memory geometry and prefix chunks
+
+**Context:** T1551 added qwen35 `hip_draft_config` (TAP_WINDOW/MAX_TOP/MAX_LAYERS/Target/Config/parse/read + 10 tests), `hip_draft_select` (re-exports draft_tree Candidates/chain + 5 tests), `hip_memory` (page/linear/state bytes + Cache + port-added test), `hip_prefix` (MIN_GAP/STEP/CHUNK/POLL_ROWS/polls_layers/chunk_end + 2 tests). qwen35 172 / 0 lib; clippy clean. Gaps: HIP drafter launches and engine memory allocations.
+
+**Decision:** Add Qwen 3.5 HIP host modules with safe owned Rust; clippy clean.
+
+**Consequences:** Qwen 3.5 HIP drafter config/select, memory geometry and prompt prefix chunks are gated.
+
+## ADR-292: Nemotron HIP host adds current config, tensors/widths/plan/admit
+
+**Context:** T1552 upgraded `nemotron/src/config.rs` to upstream `config.zig` (573 lines): per-module widths, Format/Precision, omni/salm wrappers, latent router checks, tensorfold_tp split, bf16_embed Allow, four_only_text, current check_shapes, ports config_test.zig (10) + config_bolt_test.zig (6). Added `hip_tensors`, `hip_widths`, `hip_plan`, `hip_admit` with 18 mirrored tests and fixtures `nemotron/fixtures/{config.json,index.json,mtp_names.txt}` cmp-verified. Nemotron 184 / 0 after T1558; clippy clean. Gaps: `hip/costs.zig` timing rig and engine/forward/load/model/worker kernels.
+
+**Decision:** Upgrade config with safe owned Rust and port HIP host admission/planning; fixtures cmp-verified; clippy clean.
+
+**Consequences:** Nemotron current config parsing, tensor manifest, served widths, byte plans and admission refusals are gated.
+
+## ADR-293: LightOnOCR HIP tower host adds grid/scratch/output-range planning
+
+**Context:** T1553 added lighton_ocr `hip_tower` (MAX_GRID/MAX_PATCHES, Shape, Scratch arena, scratch_bytes, output_range + 3 mirrored tower_test host tests). `hip_text` already covered text_test.zig (4 tests). LightOnOCR 24 / 0; clippy clean. Gaps: Tower runtime/encode/weight arena/kernels.
+
+**Decision:** Add tower host module with safe owned Rust; clippy clean.
+
+**Consequences:** LightOnOCR vision encoder grid, scratch layout and output overlap/overflow checks are gated.
+
+## ADR-294: Qwen 3.5 HIP host adds prompt-row policy and drafter context
+
+**Context:** T1554 added qwen35 `hip_prompt_rows` (asked/opening/fallback/claim/Opened/settle/settled/idle/step + 9 mirrored tests) and `hip_draft_context` (Segment/Ctx/Span/open/close/absorb_positions/frame_block/Shape/stage + 6 mirrored tests); added `tensorfold-hip` dependency for shared Policy/Caps/narrows. Qwen 3.5 187 / 0 lib; clippy clean. Gaps: prompt pass and frame device launches.
+
+**Decision:** Add host policy/context modules with safe owned Rust; clippy clean.
+
+**Consequences:** Qwen 3.5 HIP prompt row policy/cache settlement and drafter context span/staging checks are gated.
+
+## ADR-295: Qwen 3.5 HIP host adds drafter host quantization and weight shape
+
+**Context:** T1555 added qwen35 `hip_draft_weights` (Shape::of, Quantized, QuantError, quantize + 5 mirrored tests including MLX dequant bounds via core `mlx_dequant::reference`). Qwen 3.5 192 / 0; clippy clean. Gaps: checkpoint loader and device upload/views.
+
+**Decision:** Add host quantization module using core bf16 rounding and MLX Host view; unsafe byte views limited to plain-data slice casts with SAFETY comments; clippy clean.
+
+**Consequences:** Qwen 3.5 HIP drafter MLX affine-4 host quantization and weight shape are gated.
+
+## ADR-296: Qwen 3.5 HIP host adds round plan layout and drafter host helpers
+
+**Context:** T1556 added qwen35 `hip_plan` (Layout/device_bytes/Window/fill + 2 mirrored tests) and `hip_draft_host` (frame Layout/rings, draft absorb_start/step_ms/widen + 4 mirrored tests + 1 labelled port-added test). Qwen 3.5 200 / 0; clippy clean. Gaps: HIP plan upload/buffers and drafter frames.
+
+**Decision:** Add host planning modules with safe owned Rust; clippy clean.
+
+**Consequences:** Qwen 3.5 round plan word layout/roping/rotary fill and drafter scalar layout/rings/absorb checks/step cost/logit widening are gated.
+
+## ADR-297: Qwen 3.5 HIP host adds model-view constants, image clipping and taps
+
+**Context:** T1557 added qwen35 `hip_model_view` (conv_channels, QkNorm/QkConstants/qk_constants, ImageRun/Clip/ImageFrame, Taps::of/ring_bytes + 2 mirrored tests + 2 port-added tests). Qwen 3.5 203 / 0; clippy clean. Gaps: device projections/model layers.
+
+**Decision:** Add host model-view module with safe owned Rust; clippy clean.
+
+**Consequences:** Qwen 3.5 normalize_qk constants, image feature splicing and tap bookkeeping are gated.
+
+## ADR-298: Nemotron HIP host adds model dims, round planning, page/state sizing and slots
+
+**Context:** T1558 added nemotron `hip_model` (Act/UnevenSplit/Dims with 1 mirrored test), `hip_round` (window/plan row policy, Layout, spanOf, window checks/fill + 4 mirrored tests), `hip_pages` (page/pool/descriptor/Mamba state bytes + 3 mirrored tests), `hip_forward` (slots + 1 mirrored test). Nemotron 184 / 0; clippy clean. Gaps: device plan upload, pages/pool buffers, forward/round launches.
+
+**Decision:** Add host planning modules with safe owned Rust; clippy clean.
+
+**Consequences:** Nemotron rank dims, round window/plan geometry, vocabulary guard, plan fill, page/state sizing and block slot indexing are gated.
+
+## ADR-299: Qwen 3.5 HIP host adds prompt-tail facts and host follow-ups
+
+**Context:** T1559 added qwen35 `hip_prompt_tail` (Facts/first/of/dense_past_keys over a host model summary + 3 mirrored tests, summary adaptation labelled), plus view `conv_channels` and drafter `validate_block` with port-added/adapted tests. Qwen 3.5 208 / 0; clippy clean. Gaps: device prompt tail launches and device model summary.
+
+**Decision:** Add prompt-tail host module with safe owned host summary; clippy clean.
+
+**Consequences:** Qwen 3.5 HIP prompt tail decisions (readers, taps, images, rocBLAS, dense products, last layer) and block guard are gated.
+
+## ADR-300: Qwen 3.5 HIP native metadata and config-only refusals are ported
+
+**Context:** T1560 added qwen35 `hip_native` (formats_of/Native/joint_present/gibs/decision_only/one_rank/bf16_drafter + 4 mirrored tests adapted to a caller-supplied tower-check flag); copied `lighton-ocr-0.8b.json` and `lighton-ocr-4b.json` fixtures byte-identically (cmp verified). Qwen 3.5 212 / 0; clippy clean. Gaps: device open/load and `engine.chatBf16` tower check implementation.
+
+**Decision:** Add native host metadata/refusal module with safe owned Rust; fixtures cmp-verified; clippy clean.
+
+**Consequences:** Qwen 3.5 HIP registry formats, Native metadata, decision-only/one-rank/BF16 drafter refusals and format name audit are gated.
+
+## ADR-301: DeepSeek V4.1 KV resume_host snapshot RAM resume walk is ported
+
+**Context:** T1561 added deepseekv41 `kv_resume_host` (cfg(test)) mirroring `resume_host_test.zig` (212 lines): seams 1..17 across comp.2/index_k.2/comp.20 full and partial page RAM restore, shared host page store with separate test handle, byte-for-byte comparison to fresh fills. Port adaptation documented: store's restore transfers bounded-state ownership, so the restored handle is released explicitly before drop. DeepSeek V4.1 367 / 0 (+1); clippy clean. Gaps: session_slots/resend goldens need tier restore API; split device Exchange/collectives.
+
+**Decision:** Port resume host walk using safe shared host page store wrapper in tests; clippy clean.
+
+**Consequences:** DeepSeek V4.1 KV RAM resume of full and partial pages with separate ring/carry ownership is gated.
+
+## ADR-302: Hybrid `chunkRoute` host rule and RoCE 10 MiB slot refusal are ported
+
+**Context:** T1562 added fabric `tp::hybrid::chunk_route` mirroring `zig/src/fabric/tp/hybrid.zig:65` with the pure assertions from `deepseek_v41/kv/split_roce_test.zig:312`, and a `tp::config` test mirroring `split_roce_test.zig:330` (`TF_TP_MAILBOX_MAX_KB=10240` refused with BadSetting). Fabric 233 / 0 (+2); clippy clean. Gaps: RoCE/NCCL transport, sockets/SHM, MR cap init/dev transport tests.
+
+**Decision:** Add the host routing rule and config refusal walk with safe owned Rust; clippy clean.
+
+**Consequences:** Hybrid chunk routing decisions and 10 MiB RoCE slot boot refusal are gated.

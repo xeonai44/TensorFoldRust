@@ -33,6 +33,13 @@ pub mod generated_sources;
 pub mod tfq3_check;
 pub mod tfq3_files;
 pub mod tp_settings;
+pub mod hip_cache;
+pub mod hip_checkpoint;
+pub mod hip_facts;
+pub mod hip_model;
+pub mod hip_ngram;
+pub mod hip_plan;
+pub mod hip_tensors;
 // The runner binds the Metal host, macOS alone.
 pub mod config;
 pub mod constraint_state;

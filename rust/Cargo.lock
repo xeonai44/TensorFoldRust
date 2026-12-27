@@ -1905,9 +1905,12 @@ dependencies = [
 name = "tensorfold-deepseekv41"
 version = "0.1.0-phase0"
 dependencies = [
+ "base64 0.22.1",
  "serde_json",
  "sha2",
  "tensorfold-core",
+ "tensorfold-engine",
+ "tensorfold-lanes",
 ]
 
 [[package]]
@@ -2103,6 +2106,7 @@ version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
  "tensorfold-core",
+ "tensorfold-cuda",
  "tensorfold-safetensors",
 ]
 
@@ -2393,6 +2397,7 @@ dependencies = [
  "tensorfold-core",
  "tensorfold-cuda",
  "tensorfold-engine",
+ "tensorfold-hip",
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",

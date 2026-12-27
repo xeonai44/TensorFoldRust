@@ -20,6 +20,14 @@ pub mod xpu_config;
 pub mod config_bolt;
 pub mod limits;
 pub mod config_types;
+pub mod hip_admit;
+pub mod hip_forward;
+pub mod hip_model;
+pub mod hip_pages;
+pub mod hip_plan;
+pub mod hip_round;
+pub mod hip_tensors;
+pub mod hip_widths;
 #[cfg(target_os = "macos")]
 pub mod weights;
 pub mod cuda_glue;

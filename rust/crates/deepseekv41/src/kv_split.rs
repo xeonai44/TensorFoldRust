@@ -1,0 +1,1092 @@
+//! Split KV row exchange: host geometry, ABI records, union planning and the
+//! host reference gathers.
+//!
+//! Port of the host half of `zig/src/families/deepseek_v41/kv/split.zig` (476
+//! lines): `DenseArgs`/`PackArgs`/`DedupArgs`/`HistArgs` layouts, `Dedup`
+//! coverage, `historyRows`/`historyIndex`/`ownerOf`/`denseBytes`, the env
+//! switches, `planUnion`/`planRange` (pure host), and the `HostKernels`
+//! reference gathers rewritten over safe slices. The `Exchange` device
+//! methods (`Kernels` vtable calls, `tp.Collective` all-gathers, NCCL/RoCE
+//! transports) stay device/runtime gaps; see the module's gap list below.
+//!
+//! Gaps: `Exchange.init`/`window`/`densePacked`/`dense`/`history`/`unionBlock`
+//! invoke communicator collectives and device kernels (`tp.Collective`,
+//! `Stream`, `DevicePtr`) and are not ported; `split_roce_test.zig`'s
+//! transport/MR tests and `split_test.zig`'s `tp.host.run` exchanges need the
+//! TP host collective and device buffers.
+
+use tensorfold_core::environment_read;
+
+/// One selection's dense gather: `[R, K]` logical comp rows -> this rank's
+/// owned rows into `send`, and remapped tokens.
+///
+/// Upstream: `split.zig:9  pub const DenseArgs`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DenseArgs {
+    /// `int32 [R, K]` logical rows (`-1`: none)
+    pub sel: u64,
+    pub rows: u32,
+    pub k: u32,
+    /// `int32` split page tables (`Slot.localTableAt`): one `[pages]` table, or
+    /// row mode's stacked `[S, pts]`
+    pub table: u64,
+    pub pts: u32,
+    /// `int32 [R]`: each row's slot in the stacked tables (`0`: every row
+    /// reads table row 0)
+    pub rslot: u64,
+    /// log2 of rows a page
+    pub psh: u32,
+    /// the family's local tensor and its row bytes
+    pub base: u64,
+    pub row_bytes: u32,
+    pub world: u32,
+    /// out: `[R x K, row bytes]` and `int32 [R, K]`
+    pub send: u64,
+    pub tok: u64,
+}
+
+/// One selection's packed gather (`Exchange.densePacked`): [`DenseArgs`]'
+/// fields at the same offsets, plus rank and lens.
+///
+/// Upstream: `split.zig:31  pub const PackArgs`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PackArgs {
+    /// `int32 [R, K]` logical rows (`-1`: none)
+    pub sel: u64,
+    pub rows: u32,
+    pub k: u32,
+    /// `int32` split page tables, as [`DenseArgs`]
+    pub table: u64,
+    pub pts: u32,
+    /// `int32 [R]` or `0`, as [`DenseArgs`]
+    pub rslot: u64,
+    pub psh: u32,
+    /// this rank (sends the entries whose owner it is)
+    pub rank: u32,
+    pub base: u64,
+    pub row_bytes: u32,
+    pub world: u32,
+    /// out: `[R x K, row bytes]` (own rows first `c_rank`, list order),
+    /// `int32 [R, K]` tokens, `int32 [world]` count x rb
+    pub send: u64,
+    pub tok: u64,
+    pub lens: u64,
+}
+
+impl PackArgs {
+    /// Upstream: `split.zig:50  PackArgs.of`.
+    #[must_use]
+    pub fn of(a: DenseArgs, rank: u32, lens: u64) -> PackArgs {
+        PackArgs {
+            sel: a.sel,
+            rows: a.rows,
+            k: a.k,
+            table: a.table,
+            pts: a.pts,
+            rslot: a.rslot,
+            psh: a.psh,
+            rank,
+            base: a.base,
+            row_bytes: a.row_bytes,
+            world: a.world,
+            send: a.send,
+            tok: a.tok,
+            lens,
+        }
+    }
+
+    /// Upstream: `split.zig:54  PackArgs.dense`.
+    #[must_use]
+    pub fn dense(self) -> DenseArgs {
+        DenseArgs {
+            sel: self.sel,
+            rows: self.rows,
+            k: self.k,
+            table: self.table,
+            pts: self.pts,
+            rslot: self.rslot,
+            psh: self.psh,
+            base: self.base,
+            row_bytes: self.row_bytes,
+            world: self.world,
+            send: self.send,
+            tok: self.tok,
+        }
+    }
+}
+
+/// `TF_DSV41_KV_SPLIT_DEDUP`'s pack (`kvsplit.cu dedup_*`): a slot's row sent
+/// once, its entries read one place.
+///
+/// Upstream: `split.zig:62  pub const DedupArgs`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DedupArgs {
+    pub p: PackArgs,
+    /// `int32 [map rows]`: key slot x `(pts << psh) + logical row`
+    pub map: u64,
+    /// `int32 [R x K]` each, and `uint32 [blocks of 256 entries, max_world]`
+    pub first: u64,
+    pub place: u64,
+    pub bcnt: u64,
+}
+
+/// The dedup knob's device scratch (`Kv`'s), and what its map covers.
+///
+/// Upstream: `split.zig:73  pub const Dedup`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Dedup {
+    pub map: u64,
+    pub map_rows: u64,
+    pub first: u64,
+    pub place: u64,
+    pub bcnt: u64,
+    /// entries the scratch takes (`R x K`)
+    pub entries: u64,
+    /// slots the map holds (row mode's rslot values below it)
+    pub slots: u32,
+}
+
+impl Dedup {
+    /// A row-mode window (one stream's exchanges) whose keys fit the map and
+    /// entries the scratch: alike on every rank.
+    ///
+    /// Upstream: `split.zig:85  Dedup.covers`.
+    #[must_use]
+    pub fn covers(&self, a: &PackArgs) -> bool {
+        let n = u64::from(a.rows) * u64::from(a.k);
+        let keys = u64::from(self.slots) * (u64::from(a.pts) << a.psh);
+        a.rslot != 0 && n > 0 && n <= self.entries && keys <= self.map_rows
+    }
+
+    /// Upstream: `split.zig:92  Dedup.args`.
+    #[must_use]
+    pub fn args(&self, a: PackArgs) -> DedupArgs {
+        DedupArgs {
+            p: a,
+            map: self.map,
+            first: self.first,
+            place: self.place,
+            bcnt: self.bcnt,
+        }
+    }
+}
+
+/// The split env knobs' error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvError {
+    InvalidEnvironment,
+}
+
+impl std::fmt::Display for EnvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InvalidEnvironment")
+    }
+}
+
+impl std::error::Error for EnvError {}
+
+/// `TF_DSV41_KV_SPLIT_DEDUP=1`: packed exchanges send each slot's unique rows
+/// (default off).
+///
+/// Upstream: `split.zig:97  pub fn dedupOn`.
+///
+/// # Errors
+/// [`EnvError::InvalidEnvironment`] for a malformed switch.
+pub fn dedup_on(raw: Option<&str>) -> Result<bool, EnvError> {
+    environment_read::value::<bool>("TF_DSV41_KV_SPLIT_DEDUP", raw, false)
+        .map_err(|_| EnvError::InvalidEnvironment)
+}
+
+/// `TF_DSV41_KV_SPLIT_EARLY=1`: an index layer's exchange issued right after
+/// its selection (default off).
+///
+/// Upstream: `split.zig:102  pub fn earlyOn`.
+///
+/// # Errors
+/// [`EnvError::InvalidEnvironment`] for a malformed switch.
+pub fn early_on(raw: Option<&str>) -> Result<bool, EnvError> {
+    environment_read::value::<bool>("TF_DSV41_KV_SPLIT_EARLY", raw, false)
+        .map_err(|_| EnvError::InvalidEnvironment)
+}
+
+/// A prefill union by history (`Exchange.history`): owner o's rows of the
+/// mapped pages at `o x M`, in page order.
+///
+/// Upstream: `split.zig:107  pub const HistArgs`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HistArgs {
+    /// `int32 [R, K]` logical rows (`-1`: none)
+    pub sel: u64,
+    pub rows: u32,
+    pub k: u32,
+    /// `int32 [pages]` split page table (`Slot.localTableAt`)
+    pub table: u64,
+    /// the slot's mapped pages (`Slot.len`): every row a selection names is
+    /// below `pages << psh`
+    pub pages: u32,
+    pub psh: u32,
+    pub rank: u32,
+    pub world: u32,
+    /// rows an owner (`historyRows`): owner o's row list fills recv rows
+    /// `[o M, o M + M)`
+    pub m: u32,
+    pub row_bytes: u32,
+    pub base: u64,
+    /// out: `[M, row bytes]` (this rank's rows in page order, the padding
+    /// unspecified) and `int32 [R, K]` tokens
+    pub send: u64,
+    pub tok: u64,
+}
+
+/// Rows an owner in a history union of `pages` mapped pages: owner 0's pages
+/// (the most), whole.
+///
+/// Upstream: `split.zig:129  pub fn historyRows`.
+#[must_use]
+pub fn history_rows(pages: u32, psh: u32, world: u32) -> u32 {
+    pages.div_ceil(world) << psh
+}
+
+/// A row's place in its owner's history list: its page's turn among the
+/// owner's pages, then its row in it.
+///
+/// Upstream: `split.zig:134  pub fn historyIndex`.
+#[must_use]
+pub fn history_index(t: u32, psh: u32, world: u32) -> u32 {
+    let mask = (1u32 << psh) - 1;
+    (((t >> psh) / world) << psh) | (t & mask)
+}
+
+/// `TF_DSV41_KV_SPLIT_HISTORY=1`: a prefill union under the cap sends the owned
+/// rows; no plan, no host sync.
+///
+/// Upstream: `split.zig:140  pub fn historyOn`.
+///
+/// # Errors
+/// [`EnvError::InvalidEnvironment`] for a malformed switch.
+pub fn history_on(raw: Option<&str>) -> Result<bool, EnvError> {
+    environment_read::value::<bool>("TF_DSV41_KV_SPLIT_HISTORY", raw, false)
+        .map_err(|_| EnvError::InvalidEnvironment)
+}
+
+/// The rank that stores logical row `t` of a split family: its logical page's
+/// residue.
+///
+/// Upstream: `split.zig:314  pub fn ownerOf`.
+#[must_use]
+pub fn owner_of(t: u32, psh: u32, world: u32) -> u32 {
+    (t >> psh) % world
+}
+
+/// Send and receive bytes of a dense exchange of `R x K` entries.
+///
+/// Upstream: `split.zig:319  pub fn denseBytes`.
+#[must_use]
+pub fn dense_bytes(rows: u32, k: u32, row_bytes: u32, world: u32) -> (u64, u64) {
+    let s = u64::from(rows) * u64::from(k) * u64::from(row_bytes);
+    (s, s * u64::from(world))
+}
+
+/// A prefill union block: rows `[a, b)`, `m` rows an owner (padded), this
+/// rank's local rows to send, the block's tokens.
+///
+/// Upstream: `split.zig:325  pub const Block`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub a: u32,
+    pub b: u32,
+    pub m: u32,
+    pub phys: Vec<u32>,
+    pub tokens: Vec<i32>,
+}
+
+/// A segment's union-exchange input.
+///
+/// Upstream: `split.zig:338  pub const UnionIn`.
+#[derive(Clone, Copy, Debug)]
+pub struct UnionIn<'a> {
+    /// `[rows, k]` logical rows (`-1`: none), host
+    pub sel: &'a [i32],
+    pub k: u32,
+    /// the slot's split table (local page by logical page), host
+    pub table: &'a [u32],
+    pub psh: u32,
+    pub world: u32,
+    pub rank: u32,
+    pub row_bytes: u32,
+    /// send + receive bytes a block may take (`TF_DSV41_KV_SPLIT_UNION_MIB`)
+    pub cap: u64,
+}
+
+/// Ranks a split exchange plans for (the session pool's bound:
+/// `sessions.pool.max_world`).
+///
+/// Upstream: `split.zig:353  pub const max_world`.
+pub const MAX_WORLD: usize = 8;
+
+/// Union-plan refusals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    BadWorld,
+    RowOutsideTable,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Error::BadWorld => "BadWorld",
+            Error::RowOutsideTable => "RowOutsideTable",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Plans a segment's union exchange: blocks of rows whose `(W + 1) x M` rows
+/// fit the cap; `O(entries + rows)`, no sort.
+///
+/// Upstream: `split.zig:356  pub fn planUnion`.
+///
+/// # Errors
+/// [`Error::BadWorld`] for a world outside `1..=8` or a rank past `world`,
+/// [`Error::RowOutsideTable`] when a selection names a row past the table.
+pub fn plan_union(input: UnionIn<'_>) -> Result<Vec<Block>, Error> {
+    if input.world < 1 || input.world as usize > MAX_WORLD || input.rank >= input.world {
+        return Err(Error::BadWorld);
+    }
+    if input.k == 0 {
+        return Ok(Vec::new());
+    }
+    let rows = u32::try_from(input.sel.len() / input.k as usize).unwrap_or(u32::MAX);
+    let seen_len = (input.table.len() as u64) << input.psh;
+    let mut seen = vec![0u32; usize::try_from(seen_len).map_err(|_| Error::RowOutsideTable)?];
+    let mut out = Vec::new();
+    plan_range(&input, &mut seen, 0, rows, &mut out)?;
+    Ok(out)
+}
+
+fn plan_range(
+    input: &UnionIn<'_>,
+    seen: &mut [u32],
+    a: u32,
+    b: u32,
+    out: &mut Vec<Block>,
+) -> Result<(), Error> {
+    let start = a as usize * input.k as usize;
+    let end = b as usize * input.k as usize;
+    let part = &input.sel[start..end];
+    seen.fill(0);
+    for &t in part {
+        if t >= 0 {
+            let u = t as usize;
+            if u >= seen.len() {
+                return Err(Error::RowOutsideTable);
+            }
+            seen[u] = 1;
+        }
+    }
+    // each owner's rows in ascending order (the sorted unique union,
+    // partitioned by owner): a row's index is a count
+    let mut sizes = [0u32; MAX_WORLD];
+    for (t, x) in seen.iter_mut().enumerate() {
+        if *x != 0 {
+            let r = owner_of(t as u32, input.psh, input.world) as usize;
+            sizes[r] += 1;
+            *x = sizes[r];
+        }
+    }
+    let mut m = 1u32;
+    for &sz in &sizes[..input.world as usize] {
+        m = m.max(sz);
+    }
+    if (u64::from(input.world) + 1) * u64::from(m) * u64::from(input.row_bytes) > input.cap
+        && b - a > 1
+    {
+        let h = a + (b - a) / 2;
+        plan_range(input, seen, a, h, out)?;
+        return plan_range(input, seen, h, b, out);
+    }
+    let mut phys = vec![0u32; m as usize]; // padding: any stored row
+    let mask = (1u32 << input.psh) - 1;
+    for (t, &x) in seen.iter().enumerate() {
+        if x != 0 && owner_of(t as u32, input.psh, input.world) == input.rank {
+            let u = t as u32;
+            phys[(x - 1) as usize] =
+                (input.table[(u >> input.psh) as usize] << input.psh) | (u & mask);
+        }
+    }
+    let mut tokens = vec![0i32; part.len()];
+    for (&t, o) in part.iter().zip(tokens.iter_mut()) {
+        if t < 0 {
+            *o = -1;
+            continue;
+        }
+        let u = t as u32;
+        *o = (owner_of(u, input.psh, input.world) * m + seen[u as usize] - 1) as i32;
+    }
+    out.push(Block {
+        a,
+        b,
+        m,
+        phys,
+        tokens,
+    });
+    Ok(())
+}
+
+/// `TF_DSV41_KV_SPLIT_COMPACT`: off (0, dense), on (1: packed where all
+/// transports take lengths and it fits), force.
+///
+/// Upstream: `split.zig:406  pub const Compact`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compact {
+    Off,
+    On,
+    Force,
+}
+
+/// Upstream: `split.zig:408  pub const compact_env`.
+pub const COMPACT_ENV: &str = "TF_DSV41_KV_SPLIT_COMPACT";
+
+/// Upstream: `split.zig:410  pub fn parseCompact`.
+///
+/// # Errors
+/// [`EnvError::InvalidEnvironment`] for a value outside the three modes.
+pub fn parse_compact(text: &str) -> Result<Compact, EnvError> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "" | "0" | "off" => Ok(Compact::Off),
+        "1" | "on" => Ok(Compact::On),
+        "force" => Ok(Compact::Force),
+        _ => Err(EnvError::InvalidEnvironment),
+    }
+}
+
+/// The knob from the environment (unset: off).
+///
+/// Upstream: `split.zig:415  pub fn compactMode`.
+///
+/// # Errors
+/// [`EnvError::InvalidEnvironment`] for a value outside the three modes.
+pub fn compact_mode_from(raw: Option<&str>) -> Result<Compact, EnvError> {
+    parse_compact(raw.unwrap_or(""))
+}
+
+/// The host reference gathers (`HostKernels`), written over safe owned slices
+/// instead of raw device pointers.
+///
+/// Upstream: `split.zig:168  pub const HostKernels`.
+#[derive(Clone, Debug, Default)]
+pub struct HostMemory {
+    pub base: Vec<u8>,
+    pub table: Vec<i32>,
+    pub sel: Vec<i32>,
+    pub rslot: Vec<i32>,
+    pub send: Vec<u8>,
+    pub tok: Vec<i32>,
+    pub lens: Vec<i32>,
+    pub map: Vec<i32>,
+    pub first: Vec<i32>,
+    pub place: Vec<i32>,
+}
+
+impl HostMemory {
+    fn copy_row(&mut self, dst_slot: usize, phys: u32, row_bytes: u32) {
+        let rb = row_bytes as usize;
+        let p = phys as usize * rb;
+        let d = dst_slot * rb;
+        self.send[d..d + rb].copy_from_slice(&self.base[p..p + rb]);
+    }
+
+    /// Upstream: `split.zig:246  HostKernels.dense`.
+    ///
+    /// # Errors
+    /// [`Error::RowOutsideTable`] when a logical row's page is outside the table.
+    pub fn dense(&mut self, a: DenseArgs) -> Result<(), Error> {
+        if a.world == 0 || a.world > MAX_WORLD as u32 {
+            return Err(Error::BadWorld);
+        }
+        let n = a.rows as usize * a.k as usize;
+        self.tok.resize(n, 0);
+        let mask = (1u32 << a.psh) - 1;
+        for i in 0..n {
+            let sel = self.sel[i];
+            let t = sel.max(0) as u32;
+            let row = i / a.k as usize;
+            let s = if !self.rslot.is_empty() { self.rslot[row] as usize } else { 0 };
+            let page = (t >> a.psh) as usize;
+            if s * a.pts as usize + page >= self.table.len() {
+                return Err(Error::RowOutsideTable);
+            }
+            let local = self.table[s * a.pts as usize + page] as u32;
+            let phys = (local << a.psh) | (t & mask);
+            self.copy_row(i, phys, a.row_bytes);
+            self.tok[i] = if sel < 0 {
+                -1
+            } else {
+                (owner_of(t, a.psh, a.world) * n as u32 + i as u32) as i32
+            };
+        }
+        Ok(())
+    }
+
+    /// Upstream: `split.zig:349  HostKernels.gather`.
+    pub fn gather(&mut self, phys: &[u32], row_bytes: u32, n: u32) {
+        let rb = row_bytes as usize;
+        for (i, &row) in phys.iter().take(n as usize).enumerate() {
+            let p = row as usize * rb;
+            let d = i * rb;
+            self.send[d..d + rb].copy_from_slice(&self.base[p..p + rb]);
+        }
+    }
+
+    /// Upstream: `split.zig:300  HostKernels.pack`.
+    ///
+    /// # Errors
+    /// [`Error::BadWorld`] for an invalid world/rank, [`Error::RowOutsideTable`]
+    /// for a row past the split table.
+    pub fn pack(&mut self, a: PackArgs) -> Result<(), Error> {
+        if a.world < 1 || a.world as usize > MAX_WORLD || a.rank >= a.world {
+            return Err(Error::BadWorld);
+        }
+        let n = a.rows as usize * a.k as usize;
+        self.tok.resize(n, 0);
+        self.lens.resize(a.world as usize, 0);
+        let mask = (1u32 << a.psh) - 1;
+        let mut count = [0u32; MAX_WORLD];
+        for i in 0..n {
+            let sel = self.sel[i];
+            if sel < 0 {
+                self.tok[i] = -1;
+                continue;
+            }
+            let t = sel as u32;
+            let o = owner_of(t, a.psh, a.world) as usize;
+            let at = count[o];
+            count[o] += 1;
+            self.tok[i] = (o as u32 * n as u32 + at) as i32;
+            if o != a.rank as usize {
+                continue;
+            }
+            let row = i / a.k as usize;
+            let s = if !self.rslot.is_empty() { self.rslot[row] as usize } else { 0 };
+            let page = (t >> a.psh) as usize;
+            if s * a.pts as usize + page >= self.table.len() {
+                return Err(Error::RowOutsideTable);
+            }
+            let local = self.table[s * a.pts as usize + page] as u32;
+            let phys = (local << a.psh) | (t & mask);
+            self.copy_row(at as usize, phys, a.row_bytes);
+        }
+        for o in 0..a.world as usize {
+            self.lens[o] = (count[o] * a.row_bytes) as i32;
+        }
+        Ok(())
+    }
+
+    /// Upstream: `split.zig:205  HostKernels.dedup` (`dedup_*`'s steps in
+    /// order on host memory: the first entry of each key, places among each
+    /// owner's first entries).
+    ///
+    /// # Errors
+    /// [`Error::BadWorld`] or [`Error::RowOutsideTable`].
+    pub fn dedup(&mut self, d: DedupArgs) -> Result<(), Error> {
+        let a = d.p;
+        if a.world < 1 || a.world as usize > MAX_WORLD || a.rank >= a.world {
+            return Err(Error::BadWorld);
+        }
+        let n = a.rows as usize * a.k as usize;
+        self.tok.resize(n, 0);
+        self.first.resize(n, -1);
+        self.place.resize(n, 0);
+        self.lens.resize(a.world as usize, 0);
+        let mask = (1u32 << a.psh) - 1;
+        let span = (a.pts as usize) << a.psh;
+        let key = |rslot: &[i32], k: u32, i: usize, t: i32| -> usize {
+            let s = if rslot.is_empty() { 0 } else { rslot[i / k as usize] as usize };
+            s * span + t as usize
+        };
+        for i in 0..n {
+            if self.sel[i] >= 0 {
+                let at = key(&self.rslot, a.k, i, self.sel[i]);
+                if at >= self.map.len() {
+                    return Err(Error::RowOutsideTable);
+                }
+                self.map[at] = self.map[at].min(i as i32);
+            }
+        }
+        let mut count = [0u32; MAX_WORLD];
+        for i in 0..n {
+            self.first[i] = if self.sel[i] < 0 {
+                -1
+            } else {
+                let at = key(&self.rslot, a.k, i, self.sel[i]);
+                if at >= self.map.len() {
+                    return Err(Error::RowOutsideTable);
+                }
+                self.map[at]
+            };
+            if self.first[i] != i as i32 {
+                continue;
+            }
+            let t = self.sel[i] as u32;
+            let o = owner_of(t, a.psh, a.world) as usize;
+            self.place[i] = count[o] as i32;
+            if o == a.rank as usize {
+                let s = if !self.rslot.is_empty() {
+                    self.rslot[i / a.k as usize] as usize
+                } else {
+                    0
+                };
+                let page = (t >> a.psh) as usize;
+                if s * a.pts as usize + page >= self.table.len() {
+                    return Err(Error::RowOutsideTable);
+                }
+                let local = self.table[s * a.pts as usize + page] as u32;
+                let phys = (local << a.psh) | (t & mask);
+                self.copy_row(count[o] as usize, phys, a.row_bytes);
+            }
+            count[o] += 1;
+        }
+        for i in 0..n {
+            if self.first[i] < 0 {
+                self.tok[i] = -1;
+                continue;
+            }
+            let t = self.sel[i] as u32;
+            let owner = owner_of(t, a.psh, a.world);
+            let first = self.first[i] as usize;
+            self.tok[i] = (owner * n as u32 + self.place[first] as u32) as i32;
+        }
+        for i in 0..n {
+            if self.first[i] == i as i32 {
+                let t = self.sel[i];
+                if t >= 0 {
+                    let at = key(&self.rslot, a.k, i, t);
+                    if at >= self.map.len() {
+                        return Err(Error::RowOutsideTable);
+                    }
+                    self.map[at] = i32::MAX;
+                }
+            }
+        }
+        for o in 0..a.world as usize {
+            self.lens[o] = (count[o] * a.row_bytes) as i32;
+        }
+        Ok(())
+    }
+
+    /// Upstream: `split.zig:181  HostKernels.history`.
+    ///
+    /// # Errors
+    /// [`Error::RowOutsideTable`] when a selected row's page is outside the
+    /// slot's mapped pages.
+    pub fn history(&mut self, a: HistArgs) -> Result<(), Error> {
+        let n = a.rows as usize * a.k as usize;
+        self.tok.resize(n, 0);
+        let mask = (1u32 << a.psh) - 1;
+        let rb = a.row_bytes as usize;
+        for i in 0..a.m as usize {
+            let lp = a.rank + a.world * ((i as u32) >> a.psh);
+            if lp >= a.pages {
+                continue;
+            }
+            let phys = ((self.table[lp as usize] as usize) << a.psh) | (i as u32 & mask) as usize;
+            let d = i * rb;
+            let p = phys * rb;
+            self.send[d..d + rb].copy_from_slice(&self.base[p..p + rb]);
+        }
+        for i in 0..n {
+            let t = self.sel[i];
+            if t < 0 {
+                self.tok[i] = -1;
+                continue;
+            }
+            let u = t as u32;
+            if (u >> a.psh) >= a.pages {
+                return Err(Error::RowOutsideTable);
+            }
+            self.tok[i] = (owner_of(u, a.psh, a.world) * a.m
+                + history_index(u, a.psh, a.world)) as i32;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abi_layout_matches_upstream_offsets() {
+        assert_eq!(size_of::<DenseArgs>(), 80);
+        assert_eq!(size_of::<PackArgs>(), 88);
+        assert_eq!(size_of::<DedupArgs>(), 120);
+        assert_eq!(size_of::<HistArgs>(), 72);
+        assert_eq!(std::mem::offset_of!(PackArgs, rank), 44);
+        assert_eq!(
+            std::mem::offset_of!(PackArgs, base),
+            std::mem::offset_of!(DenseArgs, base)
+        );
+        assert_eq!(std::mem::offset_of!(PackArgs, lens), 80);
+    }
+
+    #[test]
+    fn compact_values_match_upstream() {
+        assert_eq!(parse_compact(""), Ok(Compact::Off));
+        assert_eq!(parse_compact("0"), Ok(Compact::Off));
+        assert_eq!(parse_compact(" ON "), Ok(Compact::On));
+        assert_eq!(parse_compact("1"), Ok(Compact::On));
+        assert_eq!(parse_compact("force"), Ok(Compact::Force));
+        assert_eq!(parse_compact("2"), Err(EnvError::InvalidEnvironment));
+    }
+
+    #[test]
+    fn geometry_helpers_agree() {
+        assert_eq!(history_rows(5, 6, 2), 3 << 6);
+        assert_eq!(history_rows(6, 6, 2), 3 << 6);
+        assert_eq!(history_index((1 << 6) + 7, 6, 2), 7);
+        assert_eq!(history_index((2 << 6) + 9, 6, 2), (1 << 6) + 9);
+        assert_eq!(owner_of(0, 6, 2), 0);
+        assert_eq!(owner_of(64, 6, 2), 1);
+        assert_eq!(dense_bytes(4, 8, 584, 2), (4 * 8 * 584, 4 * 8 * 584 * 2));
+        let pa = PackArgs::of(
+            DenseArgs {
+                rows: 3,
+                k: 2,
+                psh: 6,
+                ..DenseArgs::default()
+            },
+            1,
+            99,
+        );
+        assert_eq!(pa.rank, 1);
+        assert_eq!(pa.dense().rows, 3);
+    }
+
+    /// Mirrors `union_plan_test.zig`: the union plan against the
+    /// sort-and-search oracle (reference kept in-test), including the tight cap
+    /// that splits down to single rows.
+    #[test]
+    fn union_plan_matches_sort_and_search_reference() {
+        fn ref_range(
+            input: &UnionIn<'_>,
+            a: u32,
+            b: u32,
+            out: &mut Vec<Block>,
+        ) -> Vec<Block> {
+            let start = a as usize * input.k as usize;
+            let end = b as usize * input.k as usize;
+            let part = &input.sel[start..end];
+            let mut uniq: Vec<u32> = part.iter().filter(|&&t| t >= 0).map(|&t| t as u32).collect();
+            uniq.sort_unstable();
+            uniq.dedup();
+            let mut sizes = [0u32; MAX_WORLD];
+            for &t in &uniq {
+                sizes[owner_of(t, input.psh, input.world) as usize] += 1;
+            }
+            let mut m = 1u32;
+            for &sz in &sizes[..input.world as usize] {
+                m = m.max(sz);
+            }
+            if (u64::from(input.world) + 1) * u64::from(m) * u64::from(input.row_bytes) > input.cap
+                && b - a > 1
+            {
+                let h = a + (b - a) / 2;
+                ref_range(input, a, h, out);
+                ref_range(input, h, b, out);
+                return Vec::new();
+            }
+            let mut starts = [0u32; MAX_WORLD];
+            let mut acc = 0u32;
+            for r in 0..input.world as usize {
+                starts[r] = acc;
+                acc += sizes[r];
+            }
+            let mut at = starts;
+            let mut lists = vec![0u32; uniq.len()];
+            for &t in &uniq {
+                let r = owner_of(t, input.psh, input.world) as usize;
+                lists[at[r] as usize] = t;
+                at[r] += 1;
+            }
+            let mask = (1u32 << input.psh) - 1;
+            let mine_start = starts[input.rank as usize] as usize;
+            let mine_len = sizes[input.rank as usize] as usize;
+            let mine = &lists[mine_start..mine_start + mine_len];
+            let mut phys = vec![0u32; m as usize];
+            for (i, p) in phys.iter_mut().enumerate() {
+                if i < mine.len() {
+                    let t = mine[i];
+                    *p = (input.table[(t >> input.psh) as usize] << input.psh) | (t & mask);
+                }
+            }
+            let mut tokens = vec![0i32; part.len()];
+            for (&t, o) in part.iter().zip(tokens.iter_mut()) {
+                if t < 0 {
+                    *o = -1;
+                    continue;
+                }
+                let u = t as u32;
+                let r = owner_of(u, input.psh, input.world) as usize;
+                let list = &lists[starts[r] as usize..starts[r] as usize + sizes[r] as usize];
+                let idx = list.binary_search(&u).expect("selected row in list");
+                *o = (r as u32 * m + idx as u32) as i32;
+            }
+            out.push(Block { a, b, m, phys, tokens });
+            Vec::new()
+        }
+
+        // splitmix64 keeps the port deterministic without extra deps
+        struct Rng(u64);
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = self.0;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                z ^ (z >> 31)
+            }
+            fn below(&mut self, n: u32) -> u32 {
+                (self.next() % u64::from(n)) as u32
+            }
+            fn shuffle(&mut self, v: &mut [u32]) {
+                for i in (1..v.len()).rev() {
+                    let j = self.below(i as u32 + 1) as usize;
+                    v.swap(i, j);
+                }
+            }
+        }
+        fn selections(rng: &mut Rng, rows: u32, k: u32, kv_rows: u32) -> Vec<i32> {
+            let mut sel = vec![0i32; rows as usize * k as usize];
+            for i in 0..rows as usize {
+                let row = &mut sel[i * k as usize..(i + 1) * k as usize];
+                let have = (k as usize).min(kv_rows as usize);
+                for x in &mut row[..have] {
+                    *x = rng.below(kv_rows) as i32;
+                }
+                if kv_rows <= k {
+                    for (j, x) in row[..have].iter_mut().enumerate() {
+                        *x = j as i32;
+                    }
+                }
+                for x in &mut row[have..] {
+                    *x = -1;
+                }
+                if i % 7 == 3 {
+                    row[k as usize - 1] = -1;
+                }
+            }
+            sel
+        }
+
+        let mut rng = Rng(0x5eed);
+        let psh = 6u32;
+        let cases: [(u32, u32, Option<usize>); 4] = [
+            (7000, 2, Some(1)),
+            (184_000, 2, Some(1)),
+            (1_000_000, 2, Some(8)),
+            (184_000, 3, None),
+        ];
+        for (ctx, world, blocks) in cases {
+            let kv_rows = ctx / 4;
+            let sel = selections(&mut rng, 2048, 512, kv_rows);
+            let mut table: Vec<u32> = (0..ctx / 256 + 1).map(|i| i / world).collect();
+            rng.shuffle(&mut table);
+            for rank in 0..world {
+                let input = UnionIn {
+                    sel: &sel,
+                    k: 512,
+                    table: &table,
+                    psh,
+                    world,
+                    rank,
+                    row_bytes: 584,
+                    cap: 128 << 20,
+                };
+                let got = plan_union(input).expect("plan");
+                let mut want = Vec::new();
+                ref_range(&input, 0, 2048, &mut want);
+                if let Some(n) = blocks {
+                    assert_eq!(want.len(), n);
+                }
+                assert_eq!(got.len(), want.len());
+                for (g, r) in got.iter().zip(want.iter()) {
+                    assert_eq!(g.a, r.a);
+                    assert_eq!(g.b, r.b);
+                    assert_eq!(g.m, r.m);
+                    assert_eq!(g.phys, r.phys);
+                    assert_eq!(g.tokens, r.tokens);
+                }
+            }
+        }
+        let sel = selections(&mut rng, 64, 512, 30_000);
+        let table: Vec<u32> = (0..30_000 / 64 + 1).map(|i| i as u32).collect();
+        let input = UnionIn {
+            sel: &sel,
+            k: 512,
+            table: &table,
+            psh,
+            world: 2,
+            rank: 1,
+            row_bytes: 584,
+            cap: 3 * 300 * 584,
+        };
+        let got = plan_union(input).expect("plan");
+        let mut want = Vec::new();
+        ref_range(&input, 0, 64, &mut want);
+        assert_eq!(got.len(), want.len());
+        assert!(got.len() > 1);
+        for (g, r) in got.iter().zip(want.iter()) {
+            assert_eq!(g.phys, r.phys);
+            assert_eq!(g.tokens, r.tokens);
+        }
+    }
+
+    /// Port-added: the dedup host kernel sends each slot's unique row once and
+    /// remaps every entry to its first, matching the dense gather by token.
+    #[test]
+    fn host_dedup_matches_dense_by_token() {
+        let row_bytes = 4u32;
+        let rows = 4u32;
+        let k = 3u32;
+        let psh = 1u32;
+        let world = 2u32;
+        let rank = 0u32;
+        // 8 pages of 2 rows; owner 0 holds even logical pages
+        let table = [0i32, 1, 2, 3, 4, 5, 6, 7];
+        let base: Vec<u8> = (0..(8 * 2 * row_bytes) as usize)
+            .map(|i| (i * 37 + 5) as u8)
+            .collect();
+        // rank 0 owns even logical pages (rows 0,1,4,5,8,9,12,13)
+        let sel = [0, 4, 4, 5, -1, 0, 8, 9, 12, 13, 5, 8];
+        let rslot = [0i32; 4];
+        let n = sel.len();
+        let mut dense = HostMemory {
+            base: base.clone(),
+            table: table.to_vec(),
+            sel: sel.to_vec(),
+            rslot: rslot.to_vec(),
+            send: vec![0; n * row_bytes as usize],
+            ..HostMemory::default()
+        };
+        let mut pack = HostMemory {
+            base: base.clone(),
+            table: table.to_vec(),
+            sel: sel.to_vec(),
+            rslot: rslot.to_vec(),
+            send: vec![0; n * row_bytes as usize],
+            ..HostMemory::default()
+        };
+        let mut ded = HostMemory {
+            base,
+            table: table.to_vec(),
+            sel: sel.to_vec(),
+            rslot: rslot.to_vec(),
+            send: vec![0; n * row_bytes as usize],
+            map: vec![i32::MAX; 64],
+            ..HostMemory::default()
+        };
+        let dargs = DenseArgs {
+            rows,
+            k,
+            pts: 8,
+            psh,
+            row_bytes,
+            world,
+            rslot: 1,
+            ..DenseArgs::default()
+        };
+        dense.dense(dargs).expect("dense");
+        let pargs = PackArgs::of(dargs, rank, 0);
+        pack.pack(pargs).expect("pack");
+        let dedup = Dedup {
+            map: 0,
+            map_rows: 64,
+            first: 0,
+            place: 0,
+            bcnt: 0,
+            entries: n as u64,
+            slots: 3,
+        };
+        assert!(dedup.covers(&pargs));
+        ded.dedup(dedup.args(pargs)).expect("dedup");
+        // token o in packed/dedup indexes recv[o], where dense's token was
+        // row*W + rank; map each by token value
+        for i in 0..n {
+            if sel[i] < 0 {
+                assert_eq!(dense.tok[i], -1);
+                assert_eq!(pack.tok[i], -1);
+                assert_eq!(ded.tok[i], -1);
+                continue;
+            }
+            let dense_bytes = &dense.send[i * row_bytes as usize..][..row_bytes as usize];
+            // all selected rows are owned by rank 0, so tokens are list places
+            let p_off = (pack.tok[i] as usize) * row_bytes as usize;
+            assert_eq!(&pack.send[p_off..][..row_bytes as usize], dense_bytes);
+            let d_off = (ded.tok[i] as usize) * row_bytes as usize;
+            assert_eq!(&ded.send[d_off..][..row_bytes as usize], dense_bytes);
+        }
+        // same-key entries share one token in dedup but not in dense
+        assert_eq!(ded.tok[0], ded.tok[5]);
+        assert_ne!(pack.tok[0], pack.tok[5]);
+        // lens count unique owned rows x row_bytes (4 unique values), others 0
+        assert_eq!(ded.lens[0], 7 * row_bytes as i32);
+        assert_eq!(ded.lens[1], 0);
+        // map reset after dedup
+        assert!(ded.map.iter().all(|&m| m == i32::MAX));
+    }
+
+    /// Port-added: a history union addresses each row within its owner's M
+    /// rows and copies this rank's rows in page order.
+    #[test]
+    fn host_history_tokens_and_rows() {
+        let row_bytes = 2u32;
+        let psh = 1u32;
+        let world = 2u32;
+        let pages = 5u32;
+        let m = history_rows(pages, psh, world);
+        assert_eq!(m, 3 << psh);
+        let table = [0i32, 1, 2, 3, 4];
+        let base: Vec<u8> = (0..(5 * 2 * row_bytes) as usize).map(|i| i as u8).collect();
+        let sel = [0i32, 8, 9, -1];
+        let mut h = HostMemory {
+            base,
+            table: table.to_vec(),
+            sel: sel.to_vec(),
+            send: vec![0; m as usize * row_bytes as usize],
+            ..HostMemory::default()
+        };
+        let args = HistArgs {
+            rows: 1,
+            k: 4,
+            pages,
+            psh,
+            rank: 0,
+            world,
+            m,
+            row_bytes,
+            ..HistArgs::default()
+        };
+        h.history(args).expect("history");
+        for (i, &t) in sel.iter().enumerate() {
+            if t < 0 {
+                assert_eq!(h.tok[i], -1);
+                continue;
+            }
+            let u = t as u32;
+            let own = owner_of(u, psh, world);
+            assert!(h.tok[i] >= (own * m) as i32);
+            assert!(h.tok[i] < ((own + 1) * m) as i32);
+        }
+        // owner 0's mapped pages: lp 0, 2, 4 hold table values 0, 2, 4, so
+        // the m = 6 rows copy physical rows 0,1,4,5,8,9 in order
+        let rb = row_bytes as usize;
+        for (i, phys) in [0usize, 1, 4, 5, 8, 9].into_iter().enumerate() {
+            assert_eq!(&h.send[i * rb..(i + 1) * rb], &h.base[phys * rb..(phys + 1) * rb]);
+        }
+    }
+}
