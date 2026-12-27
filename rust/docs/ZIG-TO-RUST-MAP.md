@@ -10634,3 +10634,15 @@ Qwen 3.5 `hip_vision` (config_from_dir, patch_capacity, bytes, lane_bytes, plan)
 ## Gate follow-up to the three-thousand-two-hundred-and-sixty-fourth tranche
 
 T1582 was gated on `port-t1582-qwen35-hip-vision` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9932 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixty-fifth tranche of the synced census -- Qwen-VL geometry host + Qwen 3.5 HIP vision prepare)
+
+Added `qwen27::qwen_vl::geometry` (`bounds`/`prepare`/`prepare_rgb`/`patchify` + 2 mirrored tests) and `Config::patches`; qwen35 `hip_vision` `prepare`/`prepare_cap` with geometry error mapping and port-added PNG clamp test; qwen27 272 passed / 1 ignored, qwen35 217 passed / 0 (ADR-315). Gaps: tower/device buffers/cancel and Engine.load vision gate.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixty-sixth tranche of the synced census -- Qwen-VL geometry/vision prepare audit hardening)
+
+Hardened `hip_vision::prepare` (limits clamp + explicit `prepare_cap`), bounded 16 MiB config reads, re-exported `problem`, added patches() torch/fused assertions, valid-PNG clamp/error tests and corrected doc line refs (ADR-316). No new test count beyond T1584.
+
+## Gate follow-up to the three-thousand-two-hundred-and-sixty-fifth and three-thousand-two-hundred-and-sixty-sixth tranches
+
+T1584–T1585 were gated together on `port-t1584-qwen-vl-geometry` with `RUST_TEST_THREADS=8`. The first full workspace test run hit a parallel collision in an existing CLI `info` test (`tf-info-config-<pid>-<nanos>` scratch directory shared by concurrent `run_config` tests; passes standalone). The full rerun passed: 211 `test result:` lines, zero `FAILED`, summed 9935 passed / 0 failed / 19 ignored. Strict all-target clippy, `cargo check --workspace` and `cargo doc --workspace --no-deps` exited 0.
