@@ -3005,3 +3005,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Tighten the host vision API to mirror upstream clamp/read semantics and strengthen tests/doc references per the audit.
 
 **Consequences:** Vision prepare callers cannot bypass the configured image-token/tower patch bounds, oversized config files are bounded at read time, and the geometry host port has audit-driven coverage and documentation accuracy.
+
+## ADR-317: FlashNext HIP n-gram tables host gather, shard split and pool path are ported
+
+**Context:** T1587 added `flashnext::hip_tables`, the host subset of `zig/src/families/flashnext/hip/tables.zig` (569 lines): `Shard`, `Rows` (`word_bytes`/`table_bytes`, `split`, fast/search `locate`, `spans`, `gather` over the page warmer and host pool) and `Workers` (`cold`/row warming), plus `Pool::calls` in `host_pool` (upstream `pool.calls`) and all six mirrored upstream host tests (remainder split, fast path vs searched gather, pooled/sequential bad row and short staging, pool parts equality and spawned workers, cold vs warm pool calls, spans order). `host_pool::Pool` requires a `'static` `Task`, so the pooled gather stages owned row buffers and copies per-part outputs, documented as an adaptation. flashnext lib 401 passed / 0; strict clippy clean. Gaps: mapped-checkpoint `Tables.init/deinit`, quant/spec validation, device upload, OOM allocator tests.
+
+**Decision:** Port the pure-host shard/rows/gather logic and its tests over the existing page warmer and host pool, adding the upstream `calls` counter to `host_pool`.
+
+**Consequences:** FlashNext n-gram row location, staging validation, warmer cold/warm decisions and pooled gather byte equality are gated in Rust.
+
+## ADR-318: FlashNext tables host gather and host_pool panic hardening
+
+**Context:** T1588 applied the audit findings to `hip_tables`/`host_pool`: pooled gather now stages each part's rows and writes per-part owned output buffers joined in order (no single shared output mutex), the caller path warms then copies one part at a time like `Parts.part`, the staging adaptation is documented honestly, and port-added tests cover the pooled cold-path out-of-range row and the non-wide split pool gather. `host_pool::drain` wraps `Task::run` in `catch_unwind` so a panicking part becomes `Error::Part`, the failure is recorded, `done` is still incremented and the caller wait completes; locks recover from poisoning and `Drop` joins workers without panicking. Upstream line anchors were corrected. flashnext hip_tables 8 passed, host_pool 6 passed; strict clippy clean.
+
+**Decision:** Harden the ported host pool boundary for Rust panics and remove the shared gather lock while keeping the upstream-visible errors and counters.
+
+**Consequences:** Rust callers cannot hang the pool or double-panic in `Drop` if a part panics, and pooled gathers do not serialize on one global output lock; the zero-copy worker page-fault spread remains a `'static` task adaptation gap.
