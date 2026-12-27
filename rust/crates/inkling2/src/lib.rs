@@ -65,6 +65,7 @@ pub mod native_inkling2_exl3;
 pub mod image;
 pub mod experts;
 pub mod proj_group;
+pub mod dspark_fold;
 pub mod dspark_head;
 pub mod loop_graphs;
 pub mod loop_engine;
