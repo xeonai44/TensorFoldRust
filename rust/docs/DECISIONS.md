@@ -2981,3 +2981,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add the explicit `forget` error API and port the scheduler golden replay with safe Rust over the existing planner/store/pool/tier ports.
 
 **Consequences:** DeepSeek V4.1 scheduler golden decisions, damaged-entry recovery and session-tier state across 107 rounds/11 jobs are gated.
+
+## ADR-314: Qwen 3.5 HIP vision host admission, limits and layout planning are ported
+
+**Context:** T1582 added qwen35 `hip_vision` porting the host subset of `engine/vision.zig`: `config_from_dir` (declared `vision_config` gate, optional preprocessor/processor files, shared `qwen_vl::Config::parse`), `patch_capacity` (image-token/max-images bounds), `bytes` (fixed weights + scratch via shared `qwen_hip_vision` tables), `lane_bytes` and `plan` (M-RoPE `Layout::init`, placeholder/orphan checks, `rows_of` grid/patch validation, aggregate image-token limit), with all three upstream host tests plus a host config-reading adaptation of the no-vision_config refusal. To reuse existing host tables without duplicating them, qwen35 takes a workspace path dependency on `tensorfold-qwen27` where `qwen_vl`/`qwen_hip_vision` were ported earlier. qwen35 lib 216 passed / 0; strict clippy clean. Gaps: vision `prepare` (needs shared geometry prepare), Tower init/encode, device request buffers/cancel paths, and the `Engine.load` device gate.
+
+**Decision:** Reuse existing `qwen_vl`/`qwen_hip_vision` host modules via a qwen27 dependency and port the qwen35 vision admission host logic with explicit error mapping and its upstream fixture tests.
+
+**Consequences:** Qwen 3.5 HIP image limits, memory extents, M-RoPE layout/placeholder planning and config-file reading are gated on both fixtures.
