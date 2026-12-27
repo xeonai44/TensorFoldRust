@@ -3189,3 +3189,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Keep the faithful host port and align documentation with upstream lines and the accepted Rust adaptations.
 
 **Consequences:** Planner-verdict docs point at exact upstream declarations and the floor-cast/OOM differences are explicit.
+
+## ADR-340: Host-portable completion status and device/runtime blocker census
+
+**Context:** T1620 records the completion state after the T1618–T1619 sched_verdict tranche and the final integrated workspace gate (211 result lines, 9993 passed / 0 failed / 19 ignored; strict all-target clippy, check and doc exit 0). All host-portable modules identified in the synced census are ported except the explicitly bounded remaining items listed below. Remaining gaps are either (a) host-harness work that requires a runtime/threading/ledger design or a separate large host simulator, or (b) device/runtime/network/codec work that cannot run in the host test environment.
+
+**Decision:** Record the remaining host-portable gaps and the device/runtime blocker census in `ZIG-TO-RUST-MAP.md` so future tranches can pick them up without re-auditing the whole tree.
+
+**Consequences:** The Rust port's host-complete boundary is explicit: every remaining gap is named with its upstream location, test count or device domain, and the final gate result is recorded.

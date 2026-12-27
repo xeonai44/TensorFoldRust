@@ -10758,3 +10758,30 @@ DeepSeek V4.1 `sched_verdict` host (held verdict/waits/refusal words mapping, sh
 ## Ported (Phase 3, three-thousand-two-hundred-and-eighty-ninth tranche of the synced census -- DeepSeek sched_verdict audit anchors and adaptation notes)
 
 Corrected `sched_verdict` function/test anchors and documented saturating floor cast/infallible allocation difference per audit (ADR-339). No behavioural changes; deepseekv41 sched_verdict 3 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-eighty-eighth and three-thousand-two-hundred-and-eighty-ninth tranches
+
+T1618–T1619 were gated on `port-t1618-deepseek-sched-verdict` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9993 passed / 0 failed / 19 ignored.
+
+## Final host-portable completion status and device/runtime blocker census (T1620)
+
+Final workspace gate after T1618–T1619: 211 `test result:` lines, zero `FAILED`, 9993 passed / 0 failed / 19 ignored; strict all-target clippy, `cargo check --workspace` and `cargo doc --workspace --no-deps` exited 0. Known parallel flake observed in earlier runs (not in the final run): CLI `info` tests sharing a nanosecond scratch directory (`info::tests::info_keeps_mlx_format_precedence_over_modelopt` / `info_keeps_the_super_vl_title`), passing standalone.
+
+### Remaining host-portable gaps (bounded, not device kernels)
+
+- **DeepSeek V4.1 draft-lanes scheduler suite** (`zig/src/families/deepseek_v41/draft/`: lanes 590, twin 523, iface 233, policy 197, drive 92, lane_* 239 lines, 32 tests across lanes/grammar/plain_streams/first/catchup/release/ownership/drive tests): needs a host fake `Target`/`Pass` twin mapped onto the Rust lanes backend traits (`lanes`/`lane_rounds` host pieces exist). Largest remaining host-portable item.
+- **Qwen27 DFlash full config and admission** (`zig/src/families/dflash/config.zig` 482 lines: `parseWith`, v1 variant, Flint/Ornith/Qwen stock shapes, `omitTargetLayers`, 8-tap layout, v1 fixtures; `qwen27/dflash/admit.zig` 94 lines, 3 tests): current Rust `dflash::config` is the earlier simplified DFlash2-only port (`[u32; 5]` taps); completing it ripples into existing dflash readers.
+- **Async DeepSeek session tier runner threads** (`jobs.zig` 149 lines: thread/queue/condvars; `store.zig` `beginPark`/`settle`/`settleAll` coordination): Rust `session_jobs::Runner` runs inline and `settle_all` is a no-op; needs a Disk ownership/threading design because jobs borrow store/disk state.
+- **FlashNext HIP snapshot remaining host-harness behavior** (`state_test.zig` 2 tests: pooled slot reset failure keeps buffers, graph selected only for pool caches): needs the cache `Pool`/`Caches.reset` internals and engine graph-choice host seam; also failing-allocator walk, real HIP runtime/stream handles, bounce seam and mmap/NOHUGEPAGE host pages.
+- **DeepSeek V4.1 `sched_verdict` lane-host/load-ledger Rig tests** (2 upstream integration tests): mapping, wording and real-Planner refusal are ported; the mock lane-host submit/step over the server load ledger remains runtime wiring.
+- **FlashNext HIP mapped/device seams**: tables `Tables.init/deinit`, quant/spec validation, device upload and worker page-fault spread (pooled gather uses owned per-part staging); native `check`/`open`/`prepare`/`cardRoom`/`lanesOf`; load `Weights`/`aroundOne`/mapped shards; worker `follow`; gdn `fill` host control writes, device allocation/launches/`linear`/`Slots`; Lightning/engine call-site source checks already covered by `hip::policy::narrows`.
+- **Family device-adjacent host stubs**: LightOnOCR `open`/`load`/`follow`/device pool/weight upload/compile-only graph entry; Qwen35 vision tower/device request buffers/cancel paths/`Engine.load` vision gate; Nemotron wide-rounds engine/slide/lanes call-site integration; Qwen3.5 ByteHinge device allocation/arena upload/pack-restore-equal kernels/`Storage.gather`; Qwen3.5 shard-plan device upload; Inkling2 DSpark fold Metal upload/launch; FlashNext HIP snapshot `HostCaches` real runtime.
+- **Live serve/server runtime loops**: DeepSeek serve HTTP/WS/engine loop/device sampling gather; server serve loop/drain/`EngineStop`; live tool stream loop.
+
+### Device/runtime blockers (cannot be host-tested here)
+
+- GPU kernels, launches, device buffers/streams/drivers and graph capture/replay across Metal, CUDA, HIP, XPU, Vulkan and Windows AFD; RCCL/RoCE/NCCL collectives and transports; shared-page/unified-memory probing; GPU memory admission budgets measured from a live device.
+- Live network/TLS/socket loops and loopback multi-process devices; prompt-cache/engine threads and device-side sampling/gather.
+- Codec/backend dependencies: PDFium, JPEG, WebP, PyAV and Pillow image paths; device-side image upload/encode/decode.
+- Real checkpoint files, mapped safetensors shards, mmap/`MADV_NOHUGEPAGE` page warming, external weigh/model directories, and Zig `FailingAllocator`-style allocation-failure walks (Rust host code uses infallible `Vec`/`String`, documented per audit where relevant).
+- Upstream's device-only compile/wiring tests and source-text call-site assertions whose Rust engine loops are not ported.
