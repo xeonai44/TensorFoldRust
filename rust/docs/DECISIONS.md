@@ -2893,3 +2893,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add the host routing rule and config refusal walk with safe owned Rust; clippy clean.
 
 **Consequences:** Hybrid chunk routing decisions and 10 MiB RoCE slot boot refusal are gated.
+
+## ADR-303: DeepSeek V4.1 Metal pool host allocator and buffer spans are ported
+
+**Context:** T1564 added deepseekv41 `metal_pool` porting `zig/src/families/deepseek_v41/metal/pool.zig` host allocation/give/compact/dirty tracking, `Setting`/`seat_words`/`too_large`, and `pool_bufs.zig` block/span/move/zero geometry, with all 12 `pool_test.zig` host walks and 4 `pool_moves_test.zig` walks (17 tests including a port-added helper). Random walks use deterministic xorshift replicas of the upstream distribution; the FailingAllocator walk is documented as a gap because Rust allocations are infallible; `Bufs.init/shared/applyMoves/applyZero` Metal buffer paths stay device-bound. deepseekv41 lib 367 passed / 17 ignored; clippy clean.
+
+**Decision:** Add the Metal pool host module with safe owned Rust; document random-walk RNG and allocator-failure adaptations; clippy clean.
+
+**Consequences:** DeepSeek V4.1 Metal shared position-pool seats, compaction/move plans, dirty-block zeroing, setting refusals and buffer alignment/spans are gated.
+
+## ADR-304: Inkling2 Metal attention_plan host geometry and dispatch planner are ported
+
+**Context:** T1565 added inkling2 `attention_plan` porting `zig/src/families/inkling2/metal_exl3/attention_plan.zig` host geometry constants, kernel argument ABI records, ring/window/tau helpers, chunk sizing and active grid bounds, prompt/decode dispatch planning and reference prompt merge arithmetic, with 7 mirrored tests from `attention_test.zig` and 1 labelled port-added planner test. Corrected missing return arrows and clippy arithmetic/precision issues found in the recovered file; GPU shader compilation and Metal dispatch stay device-bound gaps. inkling2 lib 436 / 0; clippy clean.
+
+**Decision:** Add the attention plan host module with safe owned Rust; clippy clean.
+
+**Consequences:** Inkling2 Metal attention ABI, Mini ring/window/tau boundaries, decode chunk sizing, prompt/decode dispatch geometry and bit-for-bit prompt reference parity are gated.
