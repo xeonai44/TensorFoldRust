@@ -3205,3 +3205,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pool's host lease/unlease/reset-failure ownership semantics over the existing `HostCaches`/`MemCopy` seam, using allocation identity for `holds`.
 
 **Consequences:** FlashNext HIP pooled-slot reuse, reset-failure buffer retention, maker-once behavior and holds checks are gated without a device; only graph-selection integration remains in the cache harness.
+
+## ADR-342: FlashNext HIP cache Pool audit hardening (allocation identity, unlease bounds, assertions)
+
+**Context:** T1623 applied the audit of the cache-Pool port: module docs now list graph choice/device window+cin buffers as the remaining cache gaps; `HostCaches::clone` copies bytes into a fresh allocation identity and `Pool` is no longer `Clone`, so cloned caches cannot satisfy `holds`; `unlease` indexes slots directly like upstream (panicking past the pool and overwriting an existing slot) instead of growing the table; `reset` is documented as fill-only with the `cache.zig:150` anchor, `OutOfMemory` notes the host's infallible slot-table growth, and the pooled-slot test now asserts the failed-reset slot retains the same pointer/allocation/bytes/len and `holds`/`made` identity, with the port-added foreign-`holds` assertion documented. The audit found make/lease/reset-failure/holds/OutOfMemory semantics aligned. flashnext hip_snapshot 6 passed; strict clippy clean.
+
+**Decision:** Make host buffer identity unforgeable across clones and align `unlease`/docs/test assertions with upstream behavior.
+
+**Consequences:** Pool membership checks cannot be fooled by copied caches, failed-reset retention is asserted directly, and the remaining engine graph-choice integration is clearly scoped.

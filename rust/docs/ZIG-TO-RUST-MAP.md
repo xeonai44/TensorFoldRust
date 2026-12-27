@@ -10789,3 +10789,7 @@ Final workspace gate after T1618–T1619: 211 `test result:` lines, zero `FAILED
 ## Ported (Phase 3, three-thousand-two-hundred-and-ninety-first tranche of the synced census -- FlashNext HIP cache Pool host lease/unlease/reset-failure)
 
 FlashNext `hip_snapshot` cache `Pool` host port (make/lease/unlease/holds, PoolError, allocation identity, reset-failure buffer retention) with mirrored pooled-slot reset-failure test plus holds rejection (ADR-341). flashnext hip_snapshot 6 passed. Gaps: device window/cin buffers, engine graph-choice CachesNotPooled test, device alloc/free paths.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-ninety-second tranche of the synced census -- FlashNext HIP cache Pool audit hardening)
+
+Hardened cache Pool port: fresh-allocation Clone identity, non-Clone Pool, upstream-style unlease indexing, reset/OutOfMemory docs and anchors, stronger failed-slot retention/made/holds assertions (ADR-342). flashnext hip_snapshot 6 passed.

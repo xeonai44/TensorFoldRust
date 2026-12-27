@@ -4,8 +4,10 @@
 //! Host subset of `zig/src/families/flashnext/hip/snapshot.zig` (224 lines)
 //! and the host-memory tests of `state_test.zig` (362 lines). Device copies
 //! are abstracted as [`MemCopy`] over [`HostCaches`] memory; agreement uses
-//! the ported `hip::collective` link. Cache pools, engine graph choice,
-//! failing-allocator walks and device stream/runtime handles stay gaps.
+//! the ported `hip::collective` link. The cache `Pool` lease/unlease/holds
+//! host behavior is ported here; engine graph choice (`CachesNotPooled`),
+//! failing-allocator walks, device `window`/`cin` buffers and device
+//! stream/runtime handles stay gaps.
 
 use crate::hip_cache::Layout;
 use tensorfold_hip::collective::{every_rank, Link};
@@ -119,7 +121,7 @@ pub fn regions(l: &Layout, at: usize, ratio: usize) -> Vec<Region> {
 
 /// A stream's caches in host memory (`cache.zig`'s `Caches` fields the
 /// snapshot code reads; the device handle is omitted).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct HostCaches {
     pub layout: Layout,
     pub mem: Vec<u8>,
@@ -130,6 +132,20 @@ pub struct HostCaches {
     /// This host allocation's identity: the port's stand-in for the
     /// device-buffer base addresses the upstream pool compares in `holds`.
     pub allocation: u64,
+}
+
+impl Clone for HostCaches {
+    /// Copies the cache bytes into a new host allocation with its own
+    /// identity, so a cloned cache does not satisfy `Pool::holds`.
+    fn clone(&self) -> HostCaches {
+        let mut copy = HostCaches::new(self.layout, 0);
+        copy.mem.copy_from_slice(&self.mem);
+        copy.len = self.len;
+        copy.pooled = self.pooled;
+        copy.history = self.history;
+        copy.id = self.id;
+        copy
+    }
 }
 
 impl HostCaches {
@@ -159,11 +175,12 @@ impl HostCaches {
         &mut self.mem
     }
 
-    /// Makes the caches a new stream's (`cache.zig  Caches.reset`):
-    /// zeros, no positions, eos before any row.
+    /// Makes the caches a new stream's (`cache.zig:150  Caches.reset`):
+    /// zeros, no positions, eos before any row. Stream sync happens in
+    /// `Pool::lease`/`restore_fresh`, not here.
     ///
     /// # Errors
-    /// [`SnapshotError::HipFailed`] when the fill or stream sync fails.
+    /// [`SnapshotError::HipFailed`] when the fill fails.
     pub fn reset(&mut self, copy: &mut dyn MemCopy, eos: i64) -> Result<(), SnapshotError> {
         copy.memset(&mut self.mem, 0)?;
         self.len = 0;
@@ -415,7 +432,9 @@ fn restore_fresh(
 pub enum PoolError {
     /// Stream sync or cache reset failed (`cache.zig:150  Caches.reset` / stream sync).
     HipFailed,
-    /// The maker could not allocate the slot's first caches.
+    /// The maker could not allocate the slot's first caches. (The host
+    /// `Vec` slot-table growth is infallible; upstream also maps allocator
+    /// failure there to OutOfMemory.)
     OutOfMemory,
 }
 
@@ -433,7 +452,7 @@ impl std::error::Error for PoolError {}
 /// Streams' caches by slot, made once and kept: a slot's buffers never
 /// change, so the graphs naming them stay valid
 /// (`cache.zig:212  pub const Pool`, host-memory port).
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Pool {
     pub slots: Vec<Option<HostCaches>>,
     /// Each slot's allocation identity as made (0: none yet), leased or not:
@@ -499,11 +518,11 @@ impl Pool {
 
     /// A finished stream's caches back to their slot
     /// (`cache.zig:248  pub fn unlease`).
+    /// # Panics
+    /// When `c.id` is past the pool's slots (upstream indexes `slots.items`
+    /// directly); an existing slot entry is overwritten like upstream.
     pub fn unlease(&mut self, c: HostCaches) {
         let at = c.id as usize;
-        while self.slots.len() <= at {
-            self.slots.push(None);
-        }
         self.slots[at] = Some(c);
     }
 
@@ -1040,7 +1059,10 @@ mod tests {
         );
     }
     /// Mirrors `state_test.zig:288` test "a pooled slot whose reset fails
-    /// keeps its buffers: the graphs that name them never see them freed".
+    /// keeps its buffers: the graphs that name them never see them freed"
+    /// (allocation identity/retention in place of the host malloc free count;
+    /// the foreign-caches `holds` assertion is port-added from the unported
+    /// engine graph-choice test).
     #[test]
     fn pooled_slot_reset_failure_keeps_its_buffers() {
         let mut pool = Pool::new();
@@ -1086,11 +1108,15 @@ mod tests {
             Err(PoolError::HipFailed),
             pool.lease(&mut bad_fill, 0, EOS, CAP, &mut maker)
         );
-        // the failed reset kept the slot's buffers: same allocation, not remade
-        assert_eq!(
-            Some(first_allocation),
-            pool.slots[0].as_ref().map(|c| c.allocation)
-        );
+        // the failed reset kept the slot's buffers: same allocation, bytes and
+        // metadata intact, and holds still names the slot's buffers
+        let held = pool.slots[0].as_ref().expect("failed reset kept the slot");
+        assert_eq!(first, held.mem.as_ptr());
+        assert_eq!(first_allocation, held.allocation);
+        assert_eq!(1, held.bytes()[3]);
+        assert_eq!(9, held.len);
+        assert!(pool.holds(held));
+        assert_eq!(first_allocation, pool.made[0]);
         assert_eq!(1, made.get());
         let c = pool.lease(&mut host, 0, EOS, CAP, &mut maker).unwrap();
         assert_eq!(first, c.mem.as_ptr());
