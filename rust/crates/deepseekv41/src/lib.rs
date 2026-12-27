@@ -4,6 +4,14 @@
 //! docs/ZIG-TO-RUST-MAP.md for status.
 
 pub mod checkpoint_metadata;
+pub mod kv_budget;
+pub mod kv_device;
+pub mod kv_layout;
+pub mod kv_placement;
+pub mod kv_sched;
+pub mod kv_sess;
+pub mod kv_progress;
+pub mod kv_split;
 pub mod kv_state;
 pub mod graphs;
 pub mod knob_types;
