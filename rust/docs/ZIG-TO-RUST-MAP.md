@@ -10566,3 +10566,15 @@ Inkling2 `attention_plan` host geometry, ABI, chunk sizing and prompt/decode dis
 ## Gate follow-up to the three-thousand-two-hundred-and-fifty-third and three-thousand-two-hundred-and-fifty-fourth tranches
 
 T1564–T1565 were gated together on `port-t1564-metal-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9904 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifty-fifth tranche of the synced census -- DeepSeek V4.1 Metal round profiler host phases, summaries and seconds conversion)
+
+DeepSeek V4.1 `metal_round_prof` with all 7 mirrored fake-clock tests + 1 port-added; deepseekv41 lib 375 passed / 17 ignored (ADR-305). Gaps: Metal command-buffer timing callers; allocation-failure walk uses port-added seam in place of FailingAllocator.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-fifty-sixth tranche of the synced census -- DeepSeek V4.1 Metal forward host command-buffer cuts and Engram call)
+
+DeepSeek V4.1 `metal_forward_host` with 2 mirrored tests; deepseekv41 lib 377 passed / 17 ignored (ADR-306). Gaps: Metal command buffers/encoders/launches.
+
+## Gate follow-up to the three-thousand-two-hundred-and-fifty-fifth and three-thousand-two-hundred-and-fifty-sixth tranches
+
+T1567–T1568 were gated together on `port-t1567-deepseek-round-prof` with `RUST_TEST_THREADS=8`. The first full workspace test run hit the known parallel `completions::tests::kept_probs_refusals_happen_before_submission` flake (passes standalone 1/0), and the full rerun passed 9914 / 0 (19 ignored, 211 test-result lines, zero FAILED). Strict all-target clippy, `cargo check --workspace` and `cargo doc --workspace --no-deps` exited 0.

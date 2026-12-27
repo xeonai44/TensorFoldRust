@@ -2909,3 +2909,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Add the attention plan host module with safe owned Rust; clippy clean.
 
 **Consequences:** Inkling2 Metal attention ABI, Mini ring/window/tau boundaries, decode chunk sizing, prompt/decode dispatch geometry and bit-for-bit prompt reference parity are gated.
+
+## ADR-305: DeepSeek V4.1 Metal round profiler host phases and summaries are ported
+
+**Context:** T1567 added deepseekv41 `metal_round_prof` porting `zig/src/families/deepseek_v41/metal/round_prof.zig`: Phase/Event series, round lap/book/buffer/end accounting, row buckets, periodic summary reset/write/log and secondsNs, with all 7 mirrored fake-clock tests and 1 labelled port-added secondsNs test. The new-shape allocation-failure walk uses a documented port-added test seam in place of Zig's FailingAllocator; Metal command-buffer timing callers stay device-bound. deepseekv41 lib 375 passed / 0 (17 ignored); clippy clean.
+
+**Decision:** Add the round profiler host module with safe owned Rust and a test-only failure seam; clippy clean.
+
+**Consequences:** DeepSeek V4.1 Metal round phase sums, percentiles, periodic summary windows, drafter pass summaries and log lines are gated.
+
+## ADR-306: DeepSeek V4.1 Metal forward host buffer cuts and Engram call shape are ported
+
+**Context:** T1568 added deepseekv41 `metal_forward_host` porting the host subset of `zig/src/families/deepseek_v41/metal/forward.zig`: BUFFERS/FIRST_LAYERS, chunkEnd, ENGRAM_HEAD/ENGRAM_HC, Call and engramCall, with 2 mirrored host tests. Metal command buffers and launches stay device-bound. deepseekv41 lib 377 passed / 0 (17 ignored); clippy clean.
+
+**Decision:** Add the forward host module with safe owned Rust; clippy clean.
+
+**Consequences:** DeepSeek V4.1 Metal round command-buffer cuts and Engram call geometry are gated.
