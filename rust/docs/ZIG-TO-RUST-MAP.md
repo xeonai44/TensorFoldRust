@@ -10718,3 +10718,7 @@ Inkling2 `dspark_fold` (constants, FoldError, value, binary64 dot through bf16_r
 ## Ported (Phase 3, three-thousand-two-hundred-and-eighty-first tranche of the synced census -- Inkling2 DSpark fold audit anchors)
 
 Corrected six `dspark_fold` upstream line anchors and documented the infallible-allocation difference per audit (ADR-331). No behavioural changes; inkling2 438 passed.
+
+## Gate follow-up to the three-thousand-two-hundred-and-seventy-sixth through three-thousand-two-hundred-and-eighty-first tranches
+
+T1601–T1607 were gated together on the integrated `port-t1600-flashnext-hip-snapshot` tree with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9970 passed / 0 failed / 19 ignored.
