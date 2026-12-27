@@ -10626,3 +10626,11 @@ Core `session_store::forget` with `ForgetError`; deepseekv41 `kv_sched_host` gol
 ## Gate follow-up to the three-thousand-two-hundred-and-sixty-third tranche
 
 T1580 was gated on `port-t1580-sched-golden` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9928 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-sixty-fourth tranche of the synced census -- Qwen 3.5 HIP vision host admission, limits and layout planning)
+
+Qwen 3.5 `hip_vision` (config_from_dir, patch_capacity, bytes, lane_bytes, plan) with 3 mirrored host tests + config refusal adaptation, reusing `tensorfold-qwen27` qwen_vl/qwen_hip_vision; qwen35 216 passed / 0 (ADR-314). Gaps: vision prepare/geometry, tower/device request buffers/cancel, Engine.load vision gate.
+
+## Gate follow-up to the three-thousand-two-hundred-and-sixty-fourth tranche
+
+T1582 was gated on `port-t1582-qwen35-hip-vision` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9932 passed / 0 failed / 19 ignored.

@@ -69,6 +69,7 @@ pub mod hip_model_view;
 pub mod hip_native;
 pub mod hip_plan;
 pub mod hip_prefix;
+pub mod hip_vision;
 pub mod hip_prompt_rows;
 pub mod hip_prompt_tail;
 pub mod round_shape;
