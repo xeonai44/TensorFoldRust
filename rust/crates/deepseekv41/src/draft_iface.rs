@@ -115,7 +115,7 @@ pub fn miss_why(m: Miss) -> Why {
 /// `iface.zig:23  pub const Target` (verify-window model contract).
 pub trait Target {
     /// Prompt plus its first raw logprob row; `finish` runs only the last row
-    /// after pieces (`iface.zig:35` optional `scored_prompt` slot).
+    /// after pieces (`iface.zig:29` optional `scored_prompt` slot).
     ///
     /// # Errors
     /// The target's own failure; absent slot is `LogprobsUnsupported`.
@@ -135,7 +135,7 @@ pub trait Target {
     }
 
     /// Run the prompt into the slot's state; the keyed choice after its last
-    /// row (drawn at `draw`) (`iface.zig:37`).
+    /// row (drawn at `draw`) (`iface.zig:31`).
     ///
     /// # Errors
     /// The target's own failure.
@@ -148,7 +148,7 @@ pub trait Target {
     ) -> Result<u32, Error>;
 
     /// One forward over every segment into `choices[i][r]`; rows stay until
-    /// `keep` (`iface.zig:39`).
+    /// `keep` (`iface.zig:33`).
     ///
     /// # Errors
     /// The target's own failure.
@@ -158,20 +158,20 @@ pub trait Target {
         choices: &mut [Vec<u32>],
     ) -> Result<(), Error>;
 
-    /// Keep the listed rows of the slot's last window (`iface.zig:41`).
+    /// Keep the listed rows of the slot's last window (`iface.zig:35`).
     ///
     /// # Errors
     /// The target's own failure.
     fn keep(&mut self, slot: u32, path: &[u32]) -> Result<(), Error>;
 
     /// The taps of the slot's last window (or its prompt, after prefill)
-    /// (`iface.zig:43`).
+    /// (`iface.zig:37`).
     fn taps(&self, slot: u32) -> Taps<'_>;
 
-    /// Release the slot's state (`iface.zig:44`).
+    /// Release the slot's state (`iface.zig:38`).
     fn release(&mut self, slot: u32);
 
-    /// `iface.zig:45` optional `release_checked` slot.
+    /// `iface.zig:39` optional `release_checked` slot.
     fn has_release_checked(&self) -> bool {
         false
     }
@@ -185,7 +185,7 @@ pub trait Target {
         Ok(())
     }
 
-    /// `iface.zig:46` optional `available` slot.
+    /// `iface.zig:40` optional `available` slot.
     fn has_available(&self) -> bool {
         false
     }
@@ -196,7 +196,7 @@ pub trait Target {
         true
     }
 
-    /// `iface.zig:48` optional `admit` slot (max new tokens for page pool
+    /// `iface.zig:42` optional `admit` slot (max new tokens for page pool
     /// admission).
     fn has_admit(&self) -> bool {
         false
@@ -206,7 +206,7 @@ pub trait Target {
         let _ = (slot, max_new);
     }
 
-    /// `iface.zig:51` optional pieces `begin`.
+    /// `iface.zig:44` optional pieces `begin`.
     fn has_begin(&self) -> bool {
         false
     }
@@ -220,12 +220,12 @@ pub trait Target {
         Err(named_error("NoPieces"))
     }
 
-    /// `iface.zig:52` optional pieces `piece`.
+    /// `iface.zig:45` optional pieces `piece`.
     fn has_piece(&self) -> bool {
         false
     }
 
-    /// `iface.zig:138` `piece`; absent slot is `NoPieces`.
+    /// `iface.zig:139` `piece`; absent slot is `NoPieces`.
     ///
     /// # Errors
     /// The target's own failure or `NoPieces`.
@@ -241,12 +241,12 @@ pub trait Target {
         Err(named_error("NoPieces"))
     }
 
-    /// `iface.zig:53` optional pieces `finish`.
+    /// `iface.zig:46` optional pieces `finish`.
     fn has_finish(&self) -> bool {
         false
     }
 
-    /// `iface.zig:140` `finish`; absent slot is `NoPieces`.
+    /// `iface.zig:142` `finish`; absent slot is `NoPieces`.
     ///
     /// # Errors
     /// The target's own failure or `NoPieces`.
@@ -261,7 +261,7 @@ pub trait Target {
         Err(named_error("NoPieces"))
     }
 
-    /// `iface.zig:55` optional `tail` slot (TF_DSV41_TAIL_JOIN).
+    /// `iface.zig:48` optional `tail` slot (TF_DSV41_TAIL_JOIN).
     fn has_tail(&self) -> bool {
         false
     }
@@ -278,14 +278,12 @@ pub trait Target {
         sampling: Option<Sampling>,
         draw: u64,
     ) -> Result<Option<u32>, Error> {
-        if self.has_tail() {
-            let _ = (slot, ids, sampling, draw);
-            return Err(named_error("NoPieces"));
-        }
+        // default body is the null-slot fallback; implementers with a tail
+        // override this method and report has_tail() == true.
         Ok(Some(self.finish(slot, ids, sampling, draw)?))
     }
 
-    /// `iface.zig:57` optional batched `pieces` run.
+    /// `iface.zig:50` optional batched `pieces` run.
     fn has_pieces_run(&self) -> bool {
         false
     }
@@ -299,7 +297,7 @@ pub trait Target {
         Err(named_error("NoPieces"))
     }
 
-    /// Batched pieces when available, else `piece` each (`iface.zig:147`).
+    /// Batched pieces when available, else `piece` each (`iface.zig:148`).
     ///
     /// # Errors
     /// The target's own failure.
@@ -313,7 +311,7 @@ pub trait Target {
         Ok(())
     }
 
-    /// `iface.zig:59` optional `replays` slot.
+    /// `iface.zig:52` optional `replays` slot.
     fn has_replays(&self) -> bool {
         false
     }
@@ -339,7 +337,7 @@ pub trait Target {
         }
     }
 
-    /// `iface.zig:61` optional `warm` slot.
+    /// `iface.zig:54` optional `warm` slot.
     fn has_warm(&self) -> bool {
         false
     }
@@ -349,7 +347,7 @@ pub trait Target {
         let _ = asks;
     }
 
-    /// `iface.zig:63` optional `images` slot.
+    /// `iface.zig:56` optional `images` slot.
     fn has_images(&self) -> bool {
         false
     }
@@ -372,7 +370,7 @@ pub trait Target {
         self.images(slot, images)
     }
 
-    /// `iface.zig:65` optional `first_mask` slot.
+    /// `iface.zig:58` optional `first_mask` slot.
     fn has_first_mask(&self) -> bool {
         false
     }
@@ -396,7 +394,7 @@ pub trait Target {
         self.has_first_mask()
     }
 
-    /// `iface.zig:67` optional `resumed` slot.
+    /// `iface.zig:60` optional `resumed` slot.
     fn has_resumed(&self) -> bool {
         false
     }
@@ -416,7 +414,7 @@ pub trait Target {
         }
     }
 
-    /// `iface.zig:69` optional `missed` slot.
+    /// `iface.zig:62` optional `missed` slot.
     fn has_missed(&self) -> bool {
         false
     }
@@ -436,7 +434,7 @@ pub trait Target {
         }
     }
 
-    /// `iface.zig:71` optional `history` slot.
+    /// `iface.zig:64` optional `history` slot.
     fn has_history(&self) -> bool {
         false
     }
@@ -467,7 +465,7 @@ pub type Proposal<'a> = crate::draft_spec::Proposal<'a>;
 /// `iface.zig:191  pub const Pass` (DSpark drafter contract).
 pub trait Pass {
     /// Committed rows into the slot's context rings: `taps` rows `rows[i]`
-    /// land at positions start + i (`iface.zig:194`).
+    /// land at positions start + i (`iface.zig:197`).
     ///
     /// # Errors
     /// The pass's own failure.
@@ -480,21 +478,21 @@ pub trait Pass {
     ) -> Result<(), Error>;
 
     /// One pass over every ask; results into `out` in ask order
-    /// (`iface.zig:196`).
+    /// (`iface.zig:199`).
     ///
     /// # Errors
     /// The pass's own failure.
     fn propose(&mut self, asks: &[Ask], out: &mut [Proposal<'_>]) -> Result<(), Error>;
 
     /// A new request on the slot: its context restarts at position 0
-    /// (`iface.zig:198`).
+    /// (`iface.zig:201`).
     fn reset(&mut self, slot: u32);
 
     /// The Markov / confidence heads on the host, for trees
-    /// (`iface.zig:200`).
+    /// (`iface.zig:209`).
     fn markov(&self) -> Option<Markov<'_>>;
 
-    /// `iface.zig:203` optional `begin` slot (TF_DSV41_SPEC_DRAFT).
+    /// `iface.zig:209` optional `begin` slot (TF_DSV41_SPEC_DRAFT).
     fn has_begin(&self) -> bool {
         false
     }
@@ -508,7 +506,7 @@ pub trait Pass {
         Err(named_error("NoPieces"))
     }
 
-    /// `iface.zig:205` optional `collect` slot.
+    /// `iface.zig:209` optional `collect` slot.
     fn has_collect(&self) -> bool {
         false
     }
@@ -522,7 +520,7 @@ pub trait Pass {
         Err(named_error("NoPieces"))
     }
 
-    /// `iface.zig:207` optional `arm` slot (before a speculated verify window).
+    /// `iface.zig:209` optional `arm` slot (before a speculated verify window).
     fn has_arm(&self) -> bool {
         false
     }
