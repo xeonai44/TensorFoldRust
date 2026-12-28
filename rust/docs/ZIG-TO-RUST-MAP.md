@@ -11009,3 +11009,7 @@ T1702–T1703 were gated on `port-t1702-myelin-json` with `RUST_TEST_THREADS=8`:
 ## Ported (Phase 3, three-thousand-three-hundred-and-twenty-fourth tranche of the synced census -- Myelin scheduler)
 
 Core `myelin::scheduler` host port (NextJob, idle constants, pickNextCandidate cache/stage1/transfer/stage2/breed/forage/sweep and gates, recordOutcome exactness/elites/promotion/gain composition/generation/lineage/Hall ripple/sibling resets/receipts/events/cache/rejection) with port-added stage/forage and promote/reject/ripple tests; core scheduler 2 passed (ADR-370). Gaps: device benchmarking/install producing EvalOutcome and device residency.
+
+## Gate follow-up to the three-thousand-three-hundred-and-twenty-fourth tranche
+
+T1705–T1706 were gated on `port-t1705-myelin-scheduler` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10085 passed / 0 failed / 19 ignored.
