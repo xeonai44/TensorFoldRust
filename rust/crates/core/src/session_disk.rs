@@ -210,6 +210,12 @@ pub enum Error {
     Truncated,
     /// A file has dependents and cannot be removed.
     HasDependents,
+    /// A split world's park had no logical charge for its bounded state.
+    MissingLogicalCharge,
+    /// The entry is not a parkable RAM entry (not RAM or already busy).
+    NotParkable,
+    /// A delta's base has no anchor node at its first page.
+    BadChain,
     /// A lane job refused.
     Lane(crate::session_lanes::OpError),
     /// The file belongs to another model, rank, world or compatibility set.
@@ -238,6 +244,9 @@ impl std::fmt::Display for Error {
             Error::HeaderTooLarge => f.write_str("HeaderTooLarge"),
             Error::Truncated => f.write_str("Truncated"),
             Error::HasDependents => f.write_str("HasDependents"),
+            Error::MissingLogicalCharge => f.write_str("MissingLogicalCharge"),
+            Error::NotParkable => f.write_str("NotParkable"),
+            Error::BadChain => f.write_str("BadChain"),
             Error::Lane(e) => write!(f, "{e}"),
             Error::Foreign => f.write_str("Foreign"),
             Error::UnsupportedSessionVersion => f.write_str("UnsupportedSessionVersion"),
