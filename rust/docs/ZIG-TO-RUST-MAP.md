@@ -11093,3 +11093,7 @@ DeepSeek V4.1 `draft_twin` full CPU port (Dims/Slot/Model/Twin, rows_of tree/cha
 ## Gate follow-up to the three-thousand-three-hundred-and-thirty-fourth tranche
 
 T1737–T1738 were gated on `port-t1735-draft-twin` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10101 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-thirty-fifth tranche of the synced census -- Draft twin/iface audit hardening)
+
+Draft `draft_twin`/`draft_iface` audit fixes (auto check_ring mirror, empty-segment/lenient slice handling, keep prevalidation, collect oversized rejection, async-pass guards, fresh Clone mirror, ingest slot guard before count, tail fallback, corrected anchors; test updates); draft_iface 1 / draft_twin 3 passed (ADR-381). Gaps: lanes/policy/drive and 32 upstream tests.
