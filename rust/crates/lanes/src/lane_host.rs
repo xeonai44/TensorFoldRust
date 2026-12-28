@@ -848,6 +848,12 @@ impl LaneHost {
             request_gen: 0,
             frame: 0,
             key: Vec::new(),
+            memory_snap: None,
+            memory_prompt: Vec::new(),
+            memory_refused: false,
+            memory_version: None,
+            scoped: None,
+            handover_refused: false,
         }
     }
 
