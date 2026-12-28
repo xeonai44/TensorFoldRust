@@ -10841,3 +10841,15 @@ HIP `stream_pick` (row_tile, pick, Tile, Variant/variant, affine stream constant
 ## Gate follow-up to the three-thousand-three-hundred-and-first tranche
 
 T1641–T1642 were gated on `port-t1641-hip-stream-pick` with `RUST_TEST_THREADS=8`: clippy, check and doc exited 0. The first full test run hit the existing `tensorfold-fabric` parallel test `words::tests::a_fake_library_walks_the_words_vtable` (passing standalone); the full workspace rerun passed: 211 `test result:` lines, zero `FAILED`, summed 10025 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-second tranche of the synced census -- HIP tensor-parallel step protocol)
+
+HIP `serve_protocol` host port (Op/step, pagesFit/pageFits/slotFits, Sender message assembly, generic Follower/FollowerFamily framing) with all 4 upstream tests + port-added follower dispatch test; hip serve_protocol 5 passed (ADR-349). Gaps: family prefill/verify/keep/pages/snap/copy workers and device lanes.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-third tranche of the synced census -- HIP serve_protocol audit hardening)
+
+Corrected serve_protocol anchors, stopped-before-cast precedence, OOM/conversion adaptation docs and follower teardown close assertions (ADR-350). hip serve_protocol 5 passed.
+
+## Gate follow-up to the three-thousand-three-hundred-and-second and three-thousand-three-hundred-and-third tranches
+
+T1644–T1646 were gated on `port-t1644-hip-serve-protocol` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10030 passed / 0 failed / 19 ignored.

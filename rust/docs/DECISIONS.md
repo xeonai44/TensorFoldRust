@@ -3261,3 +3261,19 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pure stream tile decision table and variant predicate over the existing HIP generation/affine constants with all upstream tests.
 
 **Consequences:** HIP affine stream column-tile choices, RDNA3.5 narrowest rules and item-rows variant eligibility are gated in Rust; only device stream kernel dispatch remains.
+
+## ADR-349: HIP tensor-parallel step protocol (`Sender`, message validation, generic follower framing) is ported
+
+**Context:** T1644 added `tensorfold_hip::serve_protocol` (port of `zig/src/hip_serve/protocol.zig`, 309 lines): `Op` (`stop`..`copy`), `ProtocolError`, `step` (empty/unknown/short fixed words and pages count beyond remaining words), `pages_fit`/`page_fits`/`slot_fits` bounds, `NO_SNAPSHOT`, `Sender` over `&dyn Link` (lone no-op, atomic `GroupStopped` guard, `begin`/`add`/`finish`/`send`/`stop`/`fill`/`release`/`pages`/`snap`/`copy` with exact word layout), and the generic follower framing (`FollowState` helping/lane/prompt maps, `FollowerFamily` trait, `Follower` lane/begin/close/fill/follow dispatch, `deinit`/Drop closing lanes). The raw pointer vtable and comptime family become a safe trait with separated family/state; family `prefill`/`verify`/`keep`/`pages`/`snap`/`copy` workers and device lanes stay family/runtime gaps. Mirrored all four upstream host tests (sender join/lone, group stopped, step security, page/slot indices) plus a port-added fake-family/fake-link follower dispatch and teardown test. hip serve_protocol 5 passed; strict clippy clean.
+
+**Decision:** Port the shared TP protocol framing over `hip::collective::Link` with explicit errors and a safe generic family trait, keeping family workers and device lanes in family crates.
+
+**Consequences:** Rank-0 TP step word assembly, link/slot/page validation and follower step dispatch/teardown are gated in Rust across HIP families.
+
+## ADR-350: HIP serve_protocol audit hardening (anchors, stopped precedence, teardown assertion)
+
+**Context:** T1646 applied the serve_protocol audit: corrected all upstream `protocol.zig` function/test/const anchors; `Sender::fill`/`pages` check lone/stopped before converting row/page counts so `GroupStopped` keeps its precedence and documented the `Family(...)` conversion error adaptation plus infallible Rust collections replacing OOM returns; the port-added follower teardown test now calls `deinit` and asserts both remaining lanes (3 and 4) were closed and the lane map is empty. The audit confirmed Op/step validation, page/slot boundaries, Sender wire layout/lone/stopped behavior and Follower framing/dispatch semantics aligned. hip serve_protocol 5 passed; strict clippy clean.
+
+**Decision:** Align documentation anchors with upstream and tighten stopped-error ordering and teardown assertions per audit.
+
+**Consequences:** serve_protocol docs point at exact upstream lines, stopped groups refuse oversized sends with the right error, and follower teardown lane closing is asserted.
