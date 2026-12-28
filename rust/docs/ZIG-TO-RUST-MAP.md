@@ -10917,3 +10917,11 @@ Core `myelin::receipts` (Action/TargetKind/Receipt/EntryInput, sha256_hex, compu
 ## Gate follow-up to the three-thousand-three-hundred-and-twelfth tranche
 
 T1669–T1670 were gated on `port-t1669-myelin-receipts` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10057 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-thirteenth tranche of the synced census -- Myelin sandbox host logic)
+
+Core `myelin::sandbox` host subset (journal stack, CustomSpec, result shapes/setters, fail-closed matmul/open validation, custom kernel persistence, install/uninstall/check JSON renderers) with upstream validation/journal test + port-added open/JSON/persist test; core sandbox 2 passed (ADR-359). Gaps: compileCustomMatmul, Metal projection/residency, pipeline installation and benchmark evaluation.
+
+## Gate follow-up to the three-thousand-three-hundred-and-thirteenth tranche
+
+T1672–T1673 were gated on `port-t1672-myelin-sandbox` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10059 passed / 0 failed / 19 ignored.

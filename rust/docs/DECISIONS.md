@@ -3341,3 +3341,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the receipt ledger, exact chain hashing/JSON rendering and optional JSONL append over sha2 and std::fs, keeping the upstream ring and tamper semantics.
 
 **Consequences:** Myelin kernel mutation receipts, SHA-256 chain verification, JSON exports and JSONL persistence are gated in Rust on the shared core crate.
+
+## ADR-359: Myelin sandbox validation, journal stack and JSON renderers are ported
+
+**Context:** T1672 added `myelin::sandbox`, the host subset of `zig/src/core/myelin/sandbox.zig` (365 lines): journal limits (`MAX_JOURNAL_DEPTH`/`MAX_CUSTOM_SOURCE_BYTES`/`COMPILER_LOG_CAP`), `JournalEntry` (source, hash, tx id, timings, dna truncation; Metal projection/residency omitted) and `JournalStack` (LIFO push with oldest eviction at 8, pop resetting the slot, clear), `CustomSpec` defaults, `InstallOutcome` names, `InstallResult`/`UninstallResult`/`CheckResult` shapes with truncating `set_target`/`set_label`/`set_log`, fail-closed `validate_matmul_source` and `validate_open_source`, `persist_custom_kernel` writing `custom/<sha16>.metal` beside the cache, and `render_install_json`/`render_uninstall_json`/`render_check_json` with upstream field wording, escaping and witness-status derivation (`baseline`/`proven`/`zero_witness`). Mirrored the upstream validation/journal test plus a port-added open-source/JSON/persist test. core myelin::sandbox 2 passed; strict clippy clean. Gaps: GPU `compileCustomMatmul`, Metal projection/residency teardown, pipeline installation, benchmark evaluation and device journal rollback.
+
+**Decision:** Port the host-side sandbox validation, zero-recompile journal stack, result shapes and JSON audit renderers over the receipts JSON helper and std::fs.
+
+**Consequences:** Custom kernel source admission, journal stack ordering/eviction, result serialization and custom `.metal` persistence are gated in Rust; Metal compilation and pipeline mutation remain device work.
