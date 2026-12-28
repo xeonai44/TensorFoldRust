@@ -3469,3 +3469,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the complete PCKG bundle assembly over the host State/TxBridge/bench/codegen modules and make the shared JSON string writer UTF-8-byte-preserving.
 
 **Consequences:** Locally proven matmul and open kernels can be exported as cryptographically bound PCKG v1 bundles with stable genome ids, receipt linkage and bundle digests in Rust, and all Myelin JSON surfaces preserve non-ASCII DNA strings exactly.
+
+## ADR-375: Myelin Hive graphJson and inspectGraphDirJson host endpoints are ported
+
+**Context:** T1721 added the host graph endpoints of `zig/src/core/myelin/hive.zig`: `graph_json` renders the state's Day-0 block graph and live model profile through `block_graph::render_graph_json`; `inspect_graph_dir_json` returns upstream's fixed `graph/inspect reads the served model only` refusal for any non-empty dir, otherwise rebuilds the graph from `state.block_graph.source_dir` via `build_from_checkpoint`, renders it with an empty `ModelProfile` on success, or returns `{"valid":false,"error":...}` mapping `GraphError` variants to Zig-style error names (`EmptyModelDir`, `InvalidConfig`, `FileNotFound`, `AccessDenied`, `FileReadFailed`, `SyntaxError` for JSON parse failures). Added a port-added test covering default and populated graph JSON, fixed refusal, empty source dir, temp-checkpoint rebuild, and SyntaxError/FileNotFound mappings. core myelin::hive 4 passed; strict clippy clean. Gaps: `runFusionJson` Metal proof execution and live GPU profile capture.
+
+**Decision:** Port both graph inspection endpoints over the host State/block graph/checkpoint loader, keeping the exact refusal wording and rendering path.
+
+**Consequences:** The served model's Day-0 block graph JSON and checkpoint re-inspection (with refusal/error mappings) are gated in Rust; only live fusion proof execution remains device work.

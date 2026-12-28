@@ -7,9 +7,11 @@
 //! state/device handles stay runtime/device gaps.
 
 use super::bench;
+use super::block_graph::{build_from_checkpoint, render_graph_json, GraphError};
 use super::codegen;
 use super::genome::{Phase, ShapeKey};
 use super::policy::write_json_string;
+use super::open_kernels::ModelProfile;
 use super::receipts::{self, Ledger};
 use super::state::{now_ms, State};
 use super::tx::TxBridge;
@@ -156,6 +158,49 @@ pub fn open_signature(
 pub fn genome_id_from_signature(sig: &str) -> String {
     let full = receipts::sha256_hex(sig.as_bytes());
     String::from_utf8_lossy(&full[..24]).into_owned()
+}
+
+fn graph_error_name(e: &GraphError) -> &'static str {
+    match e {
+        GraphError::EmptyModelDir => "EmptyModelDir",
+        GraphError::InvalidConfig => "InvalidConfig",
+        GraphError::Io(io) => match io.kind() {
+            std::io::ErrorKind::NotFound => "FileNotFound",
+            std::io::ErrorKind::PermissionDenied => "AccessDenied",
+            _ => "FileReadFailed",
+        },
+        GraphError::Json(_) => "SyntaxError",
+    }
+}
+
+/// Renders the auto-constructed Day-0 Declarative Block Graph + live GPU
+/// profile + fusion plans (`hive.zig:14  pub fn graphJson` over the host State).
+#[must_use]
+pub fn graph_json(state: &State) -> String {
+    render_graph_json(&state.block_graph, &state.model_profile)
+}
+
+/// Auto-constructs a Day-0 Declarative Block Graph for a local Hugging Face
+/// checkpoint directory on disk (`hive.zig:21  pub fn inspectGraphDirJson`;
+/// non-empty `dir` outputs upstream's fixed refusal, empty `dir` rebuilds from
+/// the served block graph's source directory; Json parse failures report
+/// `SyntaxError` in place of upstream's granular std.json error names).
+#[must_use]
+pub fn inspect_graph_dir_json(state: &State, dir: &str) -> String {
+    if !dir.is_empty() {
+        return "{\"valid\":false,\"error\":\"graph/inspect reads the served model only\"}".to_owned();
+    }
+    let source_dir = String::from_utf8_lossy(state.block_graph.source_dir()).into_owned();
+    match build_from_checkpoint(&source_dir) {
+        Ok(graph) => {
+            let empty_prof = ModelProfile::default();
+            render_graph_json(&graph, &empty_prof)
+        }
+        Err(err) => format!(
+            "{{\"valid\":false,\"error\":\"{}\"}}",
+            graph_error_name(&err)
+        ),
+    }
 }
 
 /// Exports a locally proven evolved matmul or open kernel as a
@@ -676,5 +721,82 @@ mod tests {
         let plain = State::new("chip", "m", false, None);
         let pjs = export_pckg_json(&plain, &txb, 1, 0);
         assert_eq!(None, pjs);
+    }
+
+    /// Port-added: graphJson and inspectGraphDirJson host endpoints over the
+    /// state block graph, source directory and error mappings.
+    #[test]
+    fn hive_graph_and_inspect_endpoints() {
+        use crate::myelin::block_graph::parse_config_to_graph;
+        use crate::myelin::state::State;
+        use serde_json::Value;
+
+        let mut st = State::new("chip", "m", false, None);
+        let js = graph_json(&st);
+        let v: Value = serde_json::from_str(&js).unwrap();
+        assert_eq!(false, v["valid"]);
+        assert_eq!(false, v["model_profile"]["sampled"]);
+        assert_eq!(0, v["templates"].as_array().unwrap().len());
+
+        let cfg = r#"{"architectures":["LlamaForCausalLM"],"model_type":"llama","hidden_size":4096,"intermediate_size":14336,"num_hidden_layers":32,"num_attention_heads":32,"num_key_value_heads":8}"#;
+        let mut g = parse_config_to_graph(cfg, false, false, false, false).unwrap();
+        g.has_safetensors_index = true;
+        g.safetensors_keys = 7;
+        st.block_graph = g;
+        let js2 = graph_json(&st);
+        let v2: Value = serde_json::from_str(&js2).unwrap();
+        assert_eq!(true, v2["valid"]);
+        assert_eq!("LlamaForCausalLM", v2["arch"]);
+        assert_eq!("llama", v2["model_type"]);
+        assert_eq!(32, v2["layers"]);
+        assert_eq!(1, v2["templates"].as_array().unwrap().len());
+        assert_eq!(true, v2["safetensors_indexed"]);
+        assert_eq!(7, v2["safetensors_keys"]);
+
+        let refused = inspect_graph_dir_json(&st, "/some/model");
+        let rv: Value = serde_json::from_str(&refused).unwrap();
+        assert_eq!(false, rv["valid"]);
+        assert_eq!("graph/inspect reads the served model only", rv["error"]);
+
+        // source_dir empty -> EmptyModelDir
+        let empty = inspect_graph_dir_json(&st, "");
+        let ev: Value = serde_json::from_str(&empty).unwrap();
+        assert_eq!(false, ev["valid"]);
+        assert_eq!("EmptyModelDir", ev["error"]);
+
+        let root = std::env::temp_dir().join(format!("tf-hive-graph-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("config.json"), cfg).unwrap();
+        let dir_text = root.to_string_lossy().into_owned();
+        let cp = build_from_checkpoint(&dir_text).unwrap();
+        st.block_graph = cp;
+        let inspected = inspect_graph_dir_json(&st, "");
+        let iv: Value = serde_json::from_str(&inspected).unwrap();
+        assert_eq!(true, iv["valid"]);
+        assert_eq!("LlamaForCausalLM", iv["arch"]);
+        assert_eq!("llama", iv["model_type"]);
+        assert_eq!(32, iv["layers"]);
+        assert_eq!(1, iv["templates"].as_array().unwrap().len());
+        assert_eq!(false, iv["model_profile"]["sampled"]);
+
+        // invalid JSON config maps to SyntaxError
+        let bad_root = std::env::temp_dir().join(format!("tf-hive-graph-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bad_root);
+        std::fs::create_dir_all(&bad_root).unwrap();
+        std::fs::write(bad_root.join("config.json"), "{").unwrap();
+        let bad_text = bad_root.to_string_lossy().into_owned();
+        let bad = build_from_checkpoint(&bad_text).unwrap_err();
+        assert_eq!("SyntaxError", graph_error_name(&bad));
+        // missing config maps to FileNotFound
+        let missing_root = std::env::temp_dir().join(format!("tf-hive-graph-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&missing_root);
+        std::fs::create_dir_all(&missing_root).unwrap();
+        let missing_text = missing_root.to_string_lossy().into_owned();
+        let missing = build_from_checkpoint(&missing_text).unwrap_err();
+        assert_eq!("FileNotFound", graph_error_name(&missing));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&bad_root);
+        let _ = std::fs::remove_dir_all(&missing_root);
     }
 }
