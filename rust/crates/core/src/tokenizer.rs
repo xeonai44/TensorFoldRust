@@ -10,6 +10,7 @@
 //! appears, the hand-rolled port becomes the fallback and the crate goes.
 
 pub mod eos;
+pub mod fast_split;
 pub mod regex;
 pub mod trie;
 pub mod unicode;
