@@ -10977,3 +10977,7 @@ T1690–T1691 were gated on `port-t1690-gpu-profile` with `RUST_TEST_THREADS=8`:
 ## Ported (Phase 3, three-thousand-three-hundred-and-twentieth tranche of the synced census -- Myelin open_kernels host logic)
 
 Core `myelin::open_kernels` host subset (LaunchSpec parse/resolve/validate, OpenKind/OpenKey, OpenTarget journal/JSON, ModelProfile capture/JSON, eval/compile result shapes) with 2 upstream tests + port-added edges test; core open_kernels 3 passed (ADR-366). Gaps: compileOpenKernel Metal pipelines, open_verify verifyAndBenchOpen and device dispatch.
+
+## Gate follow-up to the three-thousand-three-hundred-and-twentieth tranche
+
+T1693–T1694 were gated on `port-t1693-open-kernels` with `RUST_TEST_THREADS=8`: the four gate commands exited 0 for clippy, check and doc; the first test run hit the known parallel flake `fabric::words::tests::a_fake_library_walks_the_words_vtable` (`now_ns() - began >= 30_000_000`), which passed standalone (`1 passed; 0 failed`), and the full `cargo test --workspace --no-fail-fast` rerun exited 0. Final test log: 211 `test result:` lines, zero `FAILED`, summed 10077 passed / 0 failed / 19 ignored.
