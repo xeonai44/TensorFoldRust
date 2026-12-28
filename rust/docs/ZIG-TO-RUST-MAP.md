@@ -10881,3 +10881,7 @@ T1654–T1655 were gated on `port-t1654-lanes-serve-sample` with `RUST_TEST_THRE
 ## Ported (Phase 3, three-thousand-three-hundred-and-seventh tranche of the synced census -- HIP serve cancel checkpoints)
 
 Lanes `serve_cancel` host port (poll/drain null/error ordering, Layers event/drain edge alternation and cancel drain) with all 5 mirrored upstream host tests; lanes serve_cancel 5 passed (ADR-354). Gaps: tower/stream device synchronization and family cancellation plumbing.
+
+## Gate follow-up to the three-thousand-three-hundred-and-seventh tranche
+
+T1657–T1658 were gated on `port-t1657-lanes-serve-cancel` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10047 passed / 0 failed / 19 ignored.
