@@ -216,6 +216,43 @@ mod tests {
         }
     }
 
+    /// Mirrors `observe_rows_test.zig:37` test "a witness call counts only a
+    /// dispatch the variant serves" (host slot view stands in for the myelin
+    /// rig's slot table and dispatch helper).
+    #[test]
+    fn a_witness_call_counts_only_a_dispatch_the_variant_serves() {
+        let base = HostProjection {
+            pipe_id: 0,
+            max_rows: exact::WIDE_ROWS,
+        };
+        let mut sl = EngineSlotHost {
+            key: ShapeKey {
+                n: 64,
+                k: 64,
+                phase: super::super::genome::Phase::Prefill,
+                ..ShapeKey::default()
+            },
+            baseline: base,
+            has_baseline: true,
+            ..EngineSlotHost::default()
+        };
+        assert_eq!(base, serve(&mut sl, 16, &base, false));
+        assert_eq!(16, sl.widen.peak_rows);
+        assert_eq!(0, sl.witness_calls);
+
+        let ev = HostProjection {
+            pipe_id: 2,
+            max_rows: 64,
+        };
+        install(&mut sl, ev, 64, exact::block_bit(16));
+        // row 16 is served by the checked variant and counted
+        assert_eq!(ev, serve(&mut sl, 16, &base, false));
+        assert_eq!(1, sl.witness_calls);
+        // past the checked rows main's kernel serves and nothing counts
+        assert_eq!(base, serve(&mut sl, 128, &base, false));
+        assert_eq!(1, sl.witness_calls);
+    }
+
     /// Port-added: row-rule serve/witness gate, install/restore, target block
     /// progression, error settle, status quo, publish and idle due scan.
     #[test]
