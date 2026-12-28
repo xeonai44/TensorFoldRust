@@ -15,4 +15,5 @@ pub mod hive;
 pub mod policy;
 pub mod receipts;
 pub mod sandbox;
+pub mod scheduler;
 pub mod state;
