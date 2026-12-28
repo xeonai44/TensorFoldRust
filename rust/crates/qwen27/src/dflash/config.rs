@@ -4,6 +4,13 @@
 //!
 //! Port of `zig/src/families/dflash/config.zig` (482 lines), its host tests
 //! and `qwen4_config_test.zig`.
+//!
+//! Port adaptations: serde JSON syntax/overflow failures map to
+//! `BadDraftConfig` (upstream propagates the JSON parser's error names), and
+//! `omit_target_layers` returns `BadDraftConfig` when the field or its comma
+//! is missing instead of unwrapping. The v1/Ornith/Qwen4 device execution
+//! runtime and dynamic tap-runner widths remain device gaps; legacy device
+//! taps pass through `taps_usize_5`.
 
 use serde_json::{Map, Value};
 
@@ -249,7 +256,9 @@ impl Config {
         if self.tap_count == 0 || self.tap_count as usize > MAX_TAPS {
             return Err(Error::BadDraftConfig);
         }
-        if self.target_layers == 64 && self.taps[..5] != TAP_IDS[..5] {
+        if self.target_layers == 64
+            && !(self.tap_count == 5 && self.taps[..5] == TAP_IDS[..5])
+        {
             return Err(Error::UnsupportedDraftTaps);
         }
         for (i, &tap) in self.taps[..self.tap_count as usize].iter().enumerate() {
@@ -297,7 +306,7 @@ impl Config {
         Ok(())
     }
 
-    /// v1 has no conv kernels and no selector (`config.zig:106  fn checkV1`).
+    /// v1 has no conv kernels and no selector (`config.zig:103  fn checkV1`).
     fn check_v1(&self) -> Result<(), Error> {
         for n in [
             self.hidden,
@@ -700,7 +709,7 @@ fn check_qwen4(
     Ok(())
 }
 
-/// z-lab's DFlash v1 layout (`config.zig:273  fn parseV1`).
+/// z-lab's DFlash v1 layout (`config.zig:257  fn parseV1`).
 fn parse_v1(o: &Map<String, Value>, d: &Map<String, Value>, target: Option<Target>) -> Result<Config, Error> {
     text(o, "model_type", "qwen3")?;
     text(o, "dtype", "bfloat16")?;
@@ -901,6 +910,13 @@ mod tests {
     fn taps_cannot_shift() {
         let mut c = Config::default();
         c.taps[0] = 4;
+        assert_eq!(Err(Error::UnsupportedDraftTaps), c.check());
+        // a target-64 config must carry exactly the five pinned taps
+        let c = Config {
+            tap_count: 4,
+            taps: [5, 19, 33, 47, 61, 0, 0, 0],
+            ..Config::default()
+        };
         assert_eq!(Err(Error::UnsupportedDraftTaps), c.check());
     }
 

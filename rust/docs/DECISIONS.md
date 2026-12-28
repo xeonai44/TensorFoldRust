@@ -3229,3 +3229,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the complete host config/profile/admission surface over the existing qwen27 target config and DFlash host types, keeping device runtime support scoped to the stock legacy path.
 
 **Consequences:** DFlash2/v1/Qwen4/Flint/Ornith config parsing, target binding, omitted target-layer resolution, folder-level admission refusals and Qwen4 profile checks are gated in Rust with upstream fixtures.
+
+## ADR-345: Qwen27 DFlash config/admit audit hardening (tap count, session v1 ring/span, anchors)
+
+**Context:** T1633 applied the audit findings to the hand-portable config/admit surface: `check()` now requires exactly the five pinned taps when `target_layers == 64` (a `tap_count` other than 5 refuses with `UnsupportedDraftTaps`, matching upstream's slice equality), with a port-added assertion in the taps test; `session.rs` now validates `ring_width()` (v1 fused hidden rows) and crops context by `span()` (v1 history), matching current upstream `session.zig`, with corrected session anchors and header path; JSON parse/omit-helper adaptations are documented and the `checkV1`/`parseV1`/admit test anchors corrected. The audit also identified pre-existing drift in the older device-runtime `draft.rs`/`generation.rs` ports versus the current upstream Metal revision (unsafe Model duplication/leak, missing v1 fuser/asynchronous keep/round tail/pending reset, stale error/anchors); those macOS device-runtime modules remain documented gaps and were not rewritten in this host tranche. qwen27 dflash::config 20 passed, dflash::admit 3 passed, qwen27 lib 290 passed / 1 ignored; strict clippy clean.
+
+**Decision:** Fix the config and session host semantics/anchor issues found by audit and record the remaining device-runtime drift explicitly rather than claiming full v1/Ornith runtime parity.
+
+**Consequences:** Target-64 tap counts, v1 session ring/span widths and Qwen27 host config/admission refusals match upstream; remaining Qwen27 device runtime work is visible as a device gap.

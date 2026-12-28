@@ -111,7 +111,7 @@ mod tests {
     }
 
     /// Two checkpoint folders holding only their config.json: `admit` reads no
-    /// weights, since none exist (`admit.zig:44  fn admitFolders`).
+    /// weights, since none exist (`admit.zig:33  fn admitFolders`).
     fn admit_folders(target: &str, draft: &str) -> Result<draft_config::Config, AdmitError> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let root = std::env::temp_dir().join(format!(

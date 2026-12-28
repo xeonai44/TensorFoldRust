@@ -10770,7 +10770,7 @@ Final workspace gate after T1618–T1619: 211 `test result:` lines, zero `FAILED
 ### Remaining host-portable gaps (bounded, not device kernels)
 
 - **DeepSeek V4.1 draft-lanes scheduler suite** (`zig/src/families/deepseek_v41/draft/`: lanes 590, twin 523, iface 233, policy 197, drive 92, lane_* 239 lines, 32 tests across lanes/grammar/plain_streams/first/catchup/release/ownership/drive tests): needs a host fake `Target`/`Pass` twin mapped onto the Rust lanes backend traits (`lanes`/`lane_rounds` host pieces exist). Largest remaining host-portable item.
-- **Qwen27 DFlash full config and admission** (`zig/src/families/dflash/config.zig` 482 lines: `parseWith`, v1 variant, Flint/Ornith/Qwen stock shapes, `omitTargetLayers`, 8-tap layout, v1 fixtures; `qwen27/dflash/admit.zig` 94 lines, 3 tests): current Rust `dflash::config` is the earlier simplified DFlash2-only port (`[u32; 5]` taps); completing it ripples into existing dflash readers.
+- **Qwen27 DFlash device runtime drift**: full `config.zig` (parseWith/v1/Qwen4/Flint/Ornith/taps/omitTargetLayers) and `qwen27/dflash/admit.zig` are now ported (T1631–T1633); remaining is the older macOS Metal `draft.rs`/`generation.rs` runtime versus the current upstream revision (v1 fuser, asynchronous keep/settle, round tail/pending reuse, unsafe model duplication/leak) and dynamic 8-tap runner widths.
 - **Async DeepSeek session tier runner threads** (`jobs.zig` 149 lines: thread/queue/condvars; `store.zig` `beginPark`/`settle`/`settleAll` coordination): Rust `session_jobs::Runner` runs inline and `settle_all` is a no-op; needs a Disk ownership/threading design because jobs borrow store/disk state.
 - **FlashNext HIP snapshot/cache remaining device seams**: the host cache `Pool` lease/unlease/reset-failure test and graph-choice `CachesNotPooled` test are now ported (T1621–T1627); remaining are device `window`/`cin` buffers and `Caches` slot/linear views, real HIP runtime/stream handles, graph capture/replay execution, the failing-allocator walk, bounce seam and mmap/NOHUGEPAGE host pages.
 - **DeepSeek V4.1 `sched_verdict` lane-host/load-ledger Rig tests** (2 upstream integration tests): mapping, wording and real-Planner refusal are ported; the mock lane-host submit/step over the server load ledger remains runtime wiring.
@@ -10809,3 +10809,7 @@ T1625–T1626 were gated on `port-t1625-flashnext-engine-choice` with `RUST_TEST
 ## Ported (Phase 3, three-thousand-two-hundred-and-ninety-fifth tranche of the synced census -- Qwen27 DFlash full config/admit)
 
 Qwen27 DFlash full config (`parse`/`parse_with`/`parse_qwen4`, v1 fixture/layer kinds/history, Flint/Ornith/Qwen stock shapes, target layer resolution/omission, bind) + `admit` folder admission with bounded reads and 3 mirrored tests; 20 config tests incl. Qwen4; qwen27 lib 290 passed / 1 ignored (ADR-344). Gaps: v1/Ornith/Qwen4 device runtime and dynamic tap-runner widths.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-ninety-sixth tranche of the synced census -- Qwen27 DFlash config/admit audit hardening)
+
+Aligned target-64 tap-count check, v1 session ring_width/span, session/config/admit anchors and parse/omit adaptation docs; recorded remaining stale device-runtime draft/generation drift (ADR-345). qwen27 dflash::config 20 passed, dflash::admit 3 passed, lib 290 passed / 1 ignored.
