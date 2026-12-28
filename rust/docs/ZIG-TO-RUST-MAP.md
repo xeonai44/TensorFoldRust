@@ -10969,3 +10969,7 @@ T1687–T1688 were gated on `port-t1687-myelin-bench` with `RUST_TEST_THREADS=8`
 ## Ported (Phase 3, three-thousand-three-hundred-and-nineteenth tranche of the synced census -- gpu_profile host trace)
 
 Core `gpu_profile` host subset (Class/Shape/Trace state, record/round/report lines, record_span shape table, Hold, Pause, every TF_Q27_PROFILE) with 5 upstream host tests + port-added span/report test; core gpu_profile 6 passed (ADR-365). Gaps: Metal Queue/CommandBuffer/ComputeEncoder Scope begin/end device timing.
+
+## Gate follow-up to the three-thousand-three-hundred-and-nineteenth tranche
+
+T1690–T1691 were gated on `port-t1690-gpu-profile` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10074 passed / 0 failed / 19 ignored.
