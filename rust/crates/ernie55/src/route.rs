@@ -124,9 +124,176 @@ pub fn weights(l: &[f32], scale: &[f32], ids: &[u32], w: &mut [f64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tensorfold_core::contract::zig_random::Random;
 
-    /// Upstream has no walk for this file; this one pins the shape checks, the
-    /// tie order, the weights and a NaN bias never leading.
+    /// vLLM-ERNIE's `_ernie5_5_routing_torch`: experts by score + bias (then
+    /// id), the first k, weighed without the bias.
+    ///
+    /// Upstream: `route_test.zig:7  fn vendor`.
+    fn vendor(l: &[f32], bias: &[f32], scale: &[f32], ids: &mut [u32], w: &mut [f64]) {
+        let mut order: Vec<u32> = (0..EXPERTS as u32).collect();
+        order.sort_by(|&a, &b| {
+            let x = rank(l, bias, a as usize);
+            let y = rank(l, bias, b as usize);
+            if x > y {
+                std::cmp::Ordering::Less
+            } else if x < y {
+                std::cmp::Ordering::Greater
+            } else {
+                a.cmp(&b)
+            }
+        });
+        ids.copy_from_slice(&order[..ids.len()]);
+        ids.sort_unstable();
+        let mut sum = 0.0f64;
+        for &id in ids.iter() {
+            let i = id as usize;
+            sum += sigmoid(f64::from(l[i])) + sigmoid(f64::from(l[EXPERTS + i]));
+        }
+        for (x, &id) in w.iter_mut().zip(ids.iter()) {
+            let i = id as usize;
+            *x = (sigmoid(f64::from(l[i])) + sigmoid(f64::from(l[EXPERTS + i]))) / sum.max(1e-20)
+                * f64::from(scale[i]);
+        }
+    }
+
+    /// Upstream: `route_test.zig:25  fn fill`.
+    ///
+    /// Adaptation: Zig's `Random.floatNorm(f32)` is ziggurat; the core
+    /// restatement exposes only `float() -> f64`, so the normal draw is
+    /// Box-Muller over two of those draws and the f32 draws are cast. The
+    /// vendor comparison is a property of the routing math, not the stream.
+    fn fill(
+        seed: u64,
+        l: &mut [f32; 2 * EXPERTS],
+        bias: &mut [f32; EXPERTS],
+        scale: &mut [f32; EXPERTS],
+    ) {
+        let mut prng = Random::new(seed);
+        for x in l.iter_mut() {
+            let u1 = prng.float().max(f64::MIN_POSITIVE);
+            let u2 = prng.float();
+            let normal = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+            *x = (normal * 2.0) as f32;
+        }
+        for (i, b) in bias.iter_mut().enumerate() {
+            *b = if i % 3 == 0 {
+                (0.3 * prng.float()) as f32
+            } else {
+                0.0
+            };
+        }
+        for s in scale.iter_mut() {
+            *s = (0.5 + prng.float() * 2.0) as f32;
+        }
+    }
+
+    /// Upstream: `route_test.zig:33  test "the router is vLLM-ERNIE's: two
+    /// sigmoids summed, picked by score + bias, weighed without it, scaled per
+    /// expert"`.
+    #[test]
+    fn the_router_is_vllm_ernies_two_sigmoids_summed_picked_by_score_plus_bias_weighed_without_it_scaled_per_expert()
+     {
+        let mut l = [0f32; 2 * EXPERTS];
+        let mut bias = [0f32; EXPERTS];
+        let mut scale = [0f32; EXPERTS];
+        for seed in 0..4 {
+            fill(seed, &mut l, &mut bias, &mut scale);
+            let mut ids = [0u32; TOPK];
+            let mut w = [0f64; TOPK];
+            let mut vi = [0u32; TOPK];
+            let mut vw = [0f64; TOPK];
+            route(&l, &bias, &scale, &mut ids, &mut w);
+            vendor(&l, &bias, &scale, &mut vi, &mut vw);
+            assert_eq!(vi, ids);
+            for (&v, &g) in vw.iter().zip(w.iter()) {
+                assert!(
+                    (v - g).abs() <= 1e-14 * v.abs().max(g.abs()),
+                    "got {g} want {v}"
+                );
+            }
+        }
+        // the bias picks an expert its score alone would not, and its weight
+        // leaves the bias out
+        l.fill(-4.0);
+        for v in l[..TOPK].iter_mut() {
+            *v = 3.0;
+        }
+        bias.fill(0.0);
+        bias[100] = 5.0;
+        scale.fill(1.0);
+        let mut ids = [0u32; TOPK];
+        let mut w = [0f64; TOPK];
+        route(&l, &bias, &scale, &mut ids, &mut w);
+        assert_eq!(ids[TOPK - 1], 100);
+        assert!(w[TOPK - 1] < 0.01);
+    }
+
+    /// Upstream: `route_test.zig:61  test "ties go to the lower id, a NaN is
+    /// never picked ahead of a number, and tiny scores divide by 1e-20"`.
+    #[test]
+    fn ties_go_to_the_lower_id_a_nan_is_never_picked_ahead_of_a_number_and_tiny_scores_divide_by_1e_20()
+     {
+        let mut l = [-30.0f32; 2 * EXPERTS];
+        let mut bias = [0f32; EXPERTS];
+        let scale = [2f32; EXPERTS];
+        l[1..TOPK].fill(4.0);
+        l[20] = 1.0;
+        l[22] = 1.0; // 20 and 22 tie for the last pick
+        l[0] = f32::NAN;
+        bias[0] = 9.0;
+        let mut ids = [0u32; TOPK];
+        let mut w = [0f64; TOPK];
+        route(&l, &bias, &scale, &mut ids, &mut w);
+        assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8, 9, 20]);
+        l.fill(-100.0);
+        route(&l, &bias, &scale, &mut ids, &mut w);
+        let want = 2.0 * sigmoid(-100.0) / 1e-20 * 2.0;
+        assert!(
+            (want - w[0]).abs() <= 1e-12 * want.abs().max(w[0].abs()),
+            "got {} want {want}",
+            w[0]
+        );
+    }
+
+    /// Upstream: `route_test.zig:79  test "check refuses no picks, more than
+    /// the kernel holds, and logit rows narrower than both routers"`.
+    #[test]
+    fn check_refuses_no_picks_more_than_the_kernel_holds_and_logit_rows_narrower_than_both_routers()
+    {
+        check(Shape {
+            rows: 300,
+            ..Shape::default()
+        })
+        .expect("300 rows");
+        assert_eq!(
+            check(Shape {
+                rows: 1,
+                k: 0,
+                ..Shape::default()
+            }),
+            Err(RouteShape)
+        );
+        assert_eq!(
+            check(Shape {
+                rows: 1,
+                k: MOST_TOPK + 1,
+                ..Shape::default()
+            }),
+            Err(RouteShape)
+        );
+        assert_eq!(
+            check(Shape {
+                rows: 1,
+                ls: 2 * EXPERTS - 1,
+                ..Shape::default()
+            }),
+            Err(RouteShape)
+        );
+    }
+
+    /// Port-added: the earlier shape/pick/weight/NaN-bias spot checks.
+    /// Upstream's three walks in `route_test.zig` are mirrored above.
     #[test]
     fn the_router_picks_and_weights() {
         check(Shape::default()).expect("the default shape");
