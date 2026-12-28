@@ -11065,3 +11065,7 @@ T1724–T1725 were gated on `port-t1724-myelin-runtime` with `RUST_TEST_THREADS=
 ## Ported (Phase 3, three-thousand-three-hundred-and-thirty-first tranche of the synced census -- DeepSeek draft-lanes interface contract)
 
 DeepSeek V4.1 `draft_iface` host contract (Segment/Taps/Begun/Final/Piece/Warm, ingest_span, miss_why, Target/Pass capability traits with safe fallbacks, draft_spec Ask/Proposal re-exports) with port-added minimal/full target+pass test; deepseekv41 draft_iface 1 passed (ADR-377). Gaps: twin CPU model, lanes/policy/drive and 32 upstream host tests.
+
+## Gate follow-up to the three-thousand-three-hundred-and-thirty-first tranche
+
+T1727–T1728 were gated on `port-t1727-draft-iface` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10096 passed / 0 failed / 19 ignored.
