@@ -358,6 +358,11 @@ impl<'a> Lanes<'a> {
         prices: Costs,
         mut opts: Options,
     ) -> Result<Lanes<'a>, Error> {
+        if opts.spec.on {
+            // The speculative pass is not launched in this slice; refuse
+            // rather than silently running an unspeculated engine.
+            return Err(named_error("SpecDraftUnsupported"));
+        }
         let b = opts.shape.block;
         let c = opts.shape.candidates;
         if b == 0
@@ -487,6 +492,7 @@ impl<'a> Lanes<'a> {
             piece_runs: env_on("TF_DSV41_PIECE_RUNS")?,
             join_drafts: env_on("TF_DSV41_JOIN_DRAFTS")?,
             replay_runs: env_on("TF_DSV41_REPLAY_RUNS")?,
+            copy_match: 8,
             ..Model::default()
         };
         Ok(ModelFacts {
@@ -611,6 +617,17 @@ impl<'a> Lanes<'a> {
             let st = self.shared.borrow_mut().retired_states[slot].take();
             if let Some(st) = st {
                 let _ = self.retire_owned(slot as u32, st);
+            } else {
+                // Defensive: a retired slot without a stashed state must not
+                // wedge forever; clear the slot mark and release the slot.
+                let mut sh = self.shared.borrow_mut();
+                sh.by_slot[slot] = None;
+                if !sh.free.contains(&(slot as u32)) {
+                    sh.free.push(slot as u32);
+                }
+                drop(sh);
+                self.retired[slot] = false;
+                self.release_requested[slot] = false;
             }
         }
     }
@@ -622,8 +639,12 @@ impl<'a> Lanes<'a> {
         }
         let sh = self.shared.borrow();
         let mut n = 0usize;
-        for key in sh.by_slot.iter().flatten() {
-            if let Some(st) = sh.streams.get(key) {
+        for (slot, key) in sh.by_slot.iter().enumerate() {
+            // A quarantined slot keeps its retired state until retire succeeds
+            // (lane_retire.zig:20); count it like upstream's by_slot *St.
+            if let Some(st) = sh.retired_states[slot].as_ref() {
+                n += usize::from(st.len > 0);
+            } else if let Some(st) = key.as_ref().and_then(|k| sh.streams.get(k)) {
                 n += usize::from(st.len > 0);
             }
         }
@@ -1016,6 +1037,9 @@ impl Backend for Lanes<'_> {
     fn draft(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
         self.settle()?;
         if requests.is_empty() {
+            if self.target.has_warm() {
+                self.target.warm(&[]);
+            }
             return Ok(());
         }
         let keys: Vec<usize> = requests.iter().map(|r| r.stream as usize).collect();
@@ -1130,16 +1154,7 @@ impl Backend for Lanes<'_> {
 
     fn release(&mut self, s: *mut Stream<'_>) {
         let key = s as usize;
-        let removed = {
-            let mut sh = self.shared.borrow_mut();
-            match sh.streams.remove(&key) {
-                Some(st) => {
-                    sh.by_slot[st.slot as usize] = None;
-                    Some(st)
-                }
-                None => None,
-            }
-        };
+        let removed = self.shared.borrow_mut().streams.remove(&key);
         if let Some(st) = removed {
             let slot = st.slot;
             self.retired[slot as usize] = true;
@@ -1157,10 +1172,10 @@ impl Backend for Lanes<'_> {
     }
 
     fn pieces(&mut self, list: &[BePiece<'_>]) -> Result<(), Error> {
+        self.settle()?;
         if list.len() > MAX_SLOTS {
             return Err(named_error("TooManySlots"));
         }
-        self.settle()?;
         let mut slots = Vec::with_capacity(list.len());
         let mut ids_store: Vec<Vec<u32>> = Vec::with_capacity(list.len());
         for p in list {
@@ -1184,10 +1199,10 @@ impl Backend for Lanes<'_> {
     }
 
     fn finals(&mut self, streams: &[*mut Stream<'_>]) -> Result<(), Error> {
+        self.settle()?;
         if streams.len() > MAX_SLOTS {
             return Err(named_error("TooManySlots"));
         }
-        self.settle()?;
         let mut slots = Vec::with_capacity(streams.len());
         let mut ids_store: Vec<Vec<u32>> = Vec::with_capacity(streams.len());
         for &s in streams {
@@ -1432,7 +1447,7 @@ impl Lanes<'_> {
             depths.push(r.depth);
             n += 1;
         }
-        if self.target.has_warm() && !warm_reqs.is_empty() {
+        if self.target.has_warm() {
             let warm: Vec<Warm<'_>> = warm_reqs
                 .iter()
                 .map(|(slot, start, ids)| Warm {
@@ -1448,7 +1463,7 @@ impl Lanes<'_> {
         }
         let b = self.opts.shape.block as usize;
         let c = self.opts.shape.candidates as usize;
-        let has_markov = self.opts.siblings > 0 && self.pass.markov().is_some();
+        let want_trees = self.opts.siblings > 0;
         let asks: Vec<Ask> = asks_meta
             .iter()
             .take(n)
@@ -1476,8 +1491,8 @@ impl Lanes<'_> {
             props.push(Proposal {
                 drafts: d,
                 conf: cf,
-                cand: if has_markov { Some(cd) } else { None },
-                base: if has_markov { Some(bs) } else { None },
+                cand: if want_trees { Some(cd) } else { None },
+                base: if want_trees { Some(bs) } else { None },
             });
         }
         self.pass.propose(&asks, &mut props)?;
@@ -1499,6 +1514,7 @@ impl Lanes<'_> {
                 .collect();
             self.target.warm(&warm);
         }
+        let markov = if want_trees { self.pass.markov() } else { None };
         for i in 0..n {
             let d = depths[i];
             let count = (d as usize).min(b);
@@ -1508,22 +1524,20 @@ impl Lanes<'_> {
             for (j, &f) in props[i].conf[..count].iter().enumerate() {
                 st.conf[j] = f64::from(f);
             }
-            if has_markov {
-                if let Some(m) = self.pass.markov() {
-                    let p = &props[i];
-                    let cand = p.cand.as_deref().ok_or_else(|| named_error("Candidates"))?;
-                    let base = p.base.as_deref().ok_or_else(|| named_error("Candidates"))?;
-                    siblings(
-                        &self.opts,
-                        st,
-                        &m,
-                        cand,
-                        base,
-                        asks[i].anchor,
-                        asks[i].start,
-                        asks[i].params,
-                    )?;
-                }
+            if let Some(m) = markov.as_ref() {
+                let p = &props[i];
+                let cand = p.cand.as_deref().ok_or_else(|| named_error("Candidates"))?;
+                let base = p.base.as_deref().ok_or_else(|| named_error("Candidates"))?;
+                siblings(
+                    &self.opts,
+                    st,
+                    m,
+                    cand,
+                    base,
+                    asks[i].anchor,
+                    asks[i].start,
+                    asks[i].params,
+                )?;
             }
         }
         Ok(())
@@ -3275,7 +3289,9 @@ mod tests {
             slots: 4,
             depth: o.set,
             spec: draft_spec::Settings {
-                on: true,
+                // the speculative pass is not launched; upstream's helper
+                // sets this on, Rust rejects on=true in Lanes::init.
+                on: false,
                 nucleus: false,
             },
             ..Options::default()
@@ -4011,5 +4027,36 @@ mod tests {
             assert_eq!(&serial(*cs, dims), got);
         }
         assert!(r.widest > 32 && r.widest <= 64);
+    }
+
+    /// Port-added audit walk: spec-on refusal and Model copy_match default 8.
+    #[test]
+    fn audit_spec_refusal_and_copy_match_default() {
+        let dims = Dims::default();
+        let mut t = Twin::new(dims, 1);
+        let mut d = Drafter::new(&t, 1);
+        let shape = d.shape;
+        let costs = served_costs();
+        let opts_spec = Options {
+            shape,
+            slots: 1,
+            spec: draft_spec::Settings {
+                on: true,
+                nucleus: false,
+            },
+            ..Options::default()
+        };
+        let err = Lanes::init(&mut t, &mut d, costs.clone(), opts_spec)
+            .err()
+            .expect("spec on refused");
+        assert!(err.to_string().contains("SpecDraftUnsupported"));
+        let opts = Options {
+            shape,
+            slots: 1,
+            ..Options::default()
+        };
+        let mut lanes = Lanes::init(&mut t, &mut d, costs, opts).expect("lanes init");
+        let facts = lanes.model(64).expect("model facts");
+        assert_eq!(8, facts.as_model().copy_match);
     }
 }

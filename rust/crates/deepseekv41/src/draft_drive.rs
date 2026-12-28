@@ -163,7 +163,6 @@ pub fn generate<'a>(
     let cfg = Config::new(&facts.as_model(), 16, 15)?;
     let mut clock = FixedClock::default();
     let trim = lanes.attach();
-    lanes.report_spec();
     let mut spec_stream = Spec::new("gate", prompt, max_new);
     spec_stream.drafts = drafts;
     let mut stream = Box::new(Stream::init(spec_stream));
@@ -179,8 +178,11 @@ pub fn generate<'a>(
         }
         (engine.drafted, engine.accepted)
     };
+    let tokens = stream.emitted().to_vec();
+    drop(stream);
+    lanes.report_spec();
     Ok(Generated {
-        tokens: stream.emitted().to_vec(),
+        tokens,
         drafted,
         accepted,
         off_anchor: 0,
