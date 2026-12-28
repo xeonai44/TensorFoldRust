@@ -134,6 +134,7 @@ pub mod page_disk_files;
 pub mod page_disk_worker;
 pub mod prompt_page_disk;
 pub mod prompt_cache;
+pub mod prompt_cache_repeat;
 pub mod prompt_cache_others;
 pub mod prompt_cache_policy;
 pub mod prompt_cache_reserve;
@@ -187,6 +188,10 @@ mod lane_host_fill_test;
 
 #[cfg(test)]
 mod lane_host_frame_test;
+#[cfg(test)]
+mod lane_memory_test;
+#[cfg(test)]
+mod lane_host_scope_test;
 #[cfg(test)]
 mod lane_host_rows_test;
 #[cfg(test)]
@@ -386,6 +391,9 @@ pub enum Error {
     /// The backend has no memory for another lane yet (upstream
     /// `error.LaneMemory`); the host requeues the job until a lane frees.
     LaneMemory,
+    /// A folded-memory prefix a backend could not restore
+    /// (`memory_restore.zig:5  refuseFallback`).
+    MemoryRestoreFailed,
     /// A background prompt pass saw real work waiting and kept its prefix
     /// (upstream `error.Yielded`).
     Yielded,
@@ -450,6 +458,7 @@ impl std::fmt::Display for Error {
             Error::TreesNotBuilt => f.write_str("TreesNotBuilt"),
             Error::NotDrafting => f.write_str("NotDrafting"),
             Error::LaneMemory => f.write_str("LaneMemory"),
+            Error::MemoryRestoreFailed => f.write_str("MemoryRestoreFailed"),
             Error::Yielded => f.write_str("Yielded"),
             Error::NoFirstToken => f.write_str("NoFirstToken"),
             Error::OwedRowsNotContiguous => f.write_str("OwedRowsNotContiguous"),

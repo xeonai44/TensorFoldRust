@@ -42,6 +42,18 @@ pub(crate) struct Facts {
     pub cache_key: &'static [u32],
     pub cache_salt: Option<u64>,
     pub scope: u64,
+    pub memory_query: &'static [u32],
+    pub memory_strip: u32,
+    pub untaught: bool,
+    pub prompt_only: bool,
+    pub prompt_logprobs: bool,
+    pub message_starts: &'static [u32],
+    pub history_len: u32,
+    pub shared_prefixes: &'static [u32],
+    pub decode_spans: &'static [tensorfold_engine::Span],
+    pub born: u32,
+    pub rewind_len: u32,
+    pub user_end: u32,
 }
 
 impl Facts {
@@ -68,6 +80,18 @@ impl Facts {
             cache_key: r.cache_key(),
             cache_salt: r.cache_salt(),
             scope: r.scope,
+            memory_query: r.memory_query,
+            memory_strip: r.memory_strip,
+            untaught: r.untaught,
+            prompt_only: r.prompt_only(),
+            prompt_logprobs: r.prompt_logprobs.is_some(),
+            message_starts: r.message_starts,
+            history_len: r.history_len,
+            shared_prefixes: r.shared_prefixes,
+            decode_spans: r.decode_spans,
+            born: r.born_len(),
+            rewind_len: r.rewind_len,
+            user_end: r.user_end,
         }
     }
 }
@@ -126,14 +150,162 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     {
         return !crate::lane_host_end::cancel(h, job);
     }
-    // #2349's scoped lookup is not wired in the Rust host: a scoped request
-    // never falls back to the shared store (upstream lane_job.zig promptStore).
+    // #2349: a scoped request's own store or nothing, held before any lookup,
+    // keep or warm pass (`lane_stream.zig:21-30`).
+    if facts.scope != 0 {
+        let cache = h.cache_handle().cloned();
+        let existing = job.lock().unwrap_or_else(|e| e.into_inner()).scoped;
+        let idx = if let Some(idx) = existing {
+            let dropped = cache
+                .as_ref()
+                .is_none_or(|c| c.lock().unwrap_or_else(|e| e.into_inner()).scoped_dropped(idx));
+            if dropped {
+                job.lock().unwrap_or_else(|e| e.into_inner()).handover_refused = true;
+                return !crate::lane_host_end::drop_job(
+                    h,
+                    job,
+                    "handover_not_loaded: this handover was dropped while the request waited",
+                );
+            }
+            idx
+        } else {
+            let found = cache.as_ref().and_then(|c| {
+                c.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .scoped_slot(facts.scope)
+            });
+            let Some(idx) = found else {
+                job.lock().unwrap_or_else(|e| e.into_inner()).handover_refused = true;
+                return !crate::lane_host_end::drop_job(
+                    h,
+                    job,
+                    "handover_not_loaded: no state of this handover is loaded here",
+                );
+            };
+            if let Some(c) = &cache {
+                c.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .scoped_acquire(idx);
+            }
+            job.lock().unwrap_or_else(|e| e.into_inner()).scoped = Some(idx);
+            idx
+        };
+        let gone = cache
+            .as_ref()
+            .is_none_or(|c| c.lock().unwrap_or_else(|e| e.into_inner()).scoped_gone(idx));
+        if gone {
+            job.lock().unwrap_or_else(|e| e.into_inner()).handover_refused = true;
+            return !crate::lane_host_end::drop_job(
+                h,
+                job,
+                "handover_not_loaded: this handover's state failed to restore or is gone; nothing prefills in its place",
+            );
+        }
+    }
+    // Folded Memory Weights v3 (upstream lane_stream.zig:32-76): one version
+    // for the whole request, then the latest user turn's memory gate where the
+    // engine serves learning (`Info.folded_memory`, --slide).
+    let memory_refused = job
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .memory_refused;
+    if h.info.folded_memory
+        && let Some(v) = h
+            .folded_memory()
+            .as_ref()
+            .and_then(|c| c.version())
+    {
+        job.lock().unwrap_or_else(|e| e.into_inner()).memory_version = Some(v);
+    }
+    let mut reuse = Reuse::default();
+    let mut effective_prompt_len = facts.prompt.len();
+    let mut effective_max_new = facts.max_tokens;
+    let mut memory_active = false;
+    let mut memory_prompt: Option<Vec<u32>> = None;
+    let mut memory_snap: Option<(usize, u32)> = None;
+    if h.info.folded_memory
+        && !memory_refused
+        && facts.scope == 0
+        && !facts.untaught
+        && !facts.memory_query.is_empty()
+        && facts.images.is_empty()
+        && !facts.prompt_only
+        && !facts.prompt_logprobs
+    {
+        let routed = {
+            let mut fm = h.folded_memory();
+            match fm.as_mut() {
+                Some(c) if c.has_units() => c
+                    .route_and_compose(facts.memory_query)
+                    .map_err(|e| eprintln!("folded memory: route/compose failed ({e}); serving unmodified prompt"))
+                    .unwrap_or(None),
+                _ => None,
+            }
+        };
+        if let Some(handle) = routed {
+            let strip = if facts.memory_strip < facts.prompt.len() as u32 {
+                facts.memory_strip as usize
+            } else {
+                0
+            };
+            let tail = &facts.prompt[strip..];
+            let total_len = handle.at as usize + tail.len();
+            let ctx_win = if h.info.context_window > 0 {
+                h.info.context_window as usize
+            } else {
+                usize::MAX
+            };
+            if total_len + 1 < ctx_win {
+                // the prefix is priced as any prompt is: a job its promise
+                // cannot cover is refused by name
+                let fits = {
+                    let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+                    crate::lane_host_ledger::grow(h, &mut j, total_len)
+                };
+                if !fits {
+                    h.drop_snap(handle);
+                    return !crate::lane_host_end::drop_job(
+                        h,
+                        job,
+                        crate::lane_host_ledger::MEMORY_UNFIT,
+                    );
+                }
+                let mut buf = vec![0u32; total_len];
+                buf[handle.at as usize..].copy_from_slice(tail);
+                effective_prompt_len = total_len;
+                memory_snap = Some((handle.saved as usize, handle.at));
+                if ctx_win != usize::MAX {
+                    let room = (ctx_win - total_len) as u32;
+                    effective_max_new = effective_max_new.min(room);
+                }
+                reuse = Reuse {
+                    saved: handle.saved,
+                    at: handle.at,
+                    marks: &[],
+                    hook: None,
+                    generation: 0,
+                };
+                memory_active = true;
+                memory_prompt = Some(buf);
+            } else {
+                h.drop_snap(handle);
+            }
+        }
+    }
+    // #2349: a scoped request uses its own scope store, never the shared one
+    // (upstream lane_job.zig promptStore).
+    let scoped_slot = job.lock().unwrap_or_else(|e| e.into_inner()).scoped;
     let shared_store = facts.scope == 0 && h.cache_handle().is_some();
+    let prompt_store = if facts.scope == 0 {
+        shared_store
+    } else {
+        scoped_slot.is_some()
+    };
     // A family's image frame and effective cache key, before the lookup
     // (upstream lane_stream.zig:77): exact frame, compact key word hash.
     let stream_images = crate::cache_images::from_request(facts.images);
     let frame = h.frame_of(&stream_images);
-    if shared_store && frame != 0 && !facts.cache_key.is_empty() {
+    if !memory_active && prompt_store && frame != 0 && !facts.cache_key.is_empty() {
         let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
         j.frame = frame;
         let mut key = facts.cache_key.to_vec();
@@ -147,22 +319,76 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     // The prompt cache's lookup (lane_host.zig:339-345), through the queued
     // snapshot guard: the kept state the backend restores, the marks its pass
     // keeps at. The entry stays alive until its pass reports.
-    let lookup = if shared_store {
+    let lookup = if !memory_active && facts.scope == 0 && shared_store {
         Some(crate::lane_cache_queue::lookup(h, job))
+    } else if !memory_active && facts.scope != 0 {
+        if let (Some(idx), Some(cache)) = (scoped_slot, h.cache_handle().cloned()) {
+            let key = job
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .cache_key()
+                .to_vec();
+            let spans: Vec<crate::cache_modes::Span> = if h.decoded_rows() {
+                facts
+                    .decode_spans
+                    .iter()
+                    .map(|s| [s.start, s.end])
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let images = crate::cache_images::from_request(facts.images);
+            let frame = job.lock().unwrap_or_else(|e| e.into_inner()).frame;
+            let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
+            // A failed scoped lookup runs cold (upstream prompt_cache_lookup_log);
+            // the port's store returns no error here.
+            Some(store.scoped_lookup(
+                idx,
+                &key,
+                facts.born,
+                facts.history_len,
+                facts.rewind_len,
+                facts.user_end,
+                facts.message_starts,
+                facts.shared_prefixes,
+                facts.chunks,
+                &spans,
+                &images,
+                frame,
+            ))
+        } else {
+            None
+        }
     } else {
         None
     };
-    let mut reuse = Reuse::default();
+    let _ = effective_prompt_len;
     {
         let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
         if let (Some(store), Some(l)) = (h.cache_handle().cloned(), lookup) {
-            let saved = l.entry.map(|id| store.lock().unwrap().saved_ptr(id));
-            let at = l
-                .entry
-                .map(|id| store.lock().unwrap().entry_at(id))
-                .unwrap_or(0);
+            let scoped = j.request.scope != 0;
+            let (saved, at, kept0) = if scoped {
+                let idx = j.scoped.expect("a scoped job holds its slot");
+                let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+                (
+                    l.entry.map(|id| st.scoped_saved_ptr(idx, id)),
+                    l.entry
+                        .map(|id| st.scoped_entry_at(idx, id))
+                        .unwrap_or(0),
+                    st.scoped_counts_kept(idx),
+                )
+            } else {
+                let mut st = store.lock().unwrap_or_else(|e| e.into_inner());
+                (
+                    l.entry.map(|id| st.saved_ptr(id)),
+                    l.entry
+                        .map(|id| st.entry_at(id))
+                        .unwrap_or(0),
+                    st.counts_kept(),
+                )
+            };
             j.entry = l.entry;
-            j.kept0 = store.lock().unwrap().counts_kept();
+            j.kept0 = kept0;
             j.marks = l.marks.clone();
             if !l.marks.is_empty() || l.entry.is_some() {
                 let marks: &'static [u32] = Box::leak(l.marks.into_boxed_slice());
@@ -173,6 +399,7 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                     hook: Some(MarkHook::new({
                         let host = Arc::clone(h);
                         let job = Arc::clone(job);
+                        let scope = facts.scope;
                         move |stream: *mut Stream, at: u32| {
                             // The backend's prompt pass stands at a mark:
                             // the cache keeps the stream's state there
@@ -183,7 +410,11 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                                 j.reached = j.reached.max(at);
                                 crate::lane_host::reported(&host, &mut j, stream);
                             }
-                            crate::lane_cache_queue::keep(&host, &job, stream, at);
+                            if scope != 0 {
+                                crate::lane_host::scoped_keep(&host, &job, stream, at);
+                            } else {
+                                crate::lane_cache_queue::keep(&host, &job, stream, at);
+                            }
                         }
                     })),
                     generation: 0,
@@ -226,7 +457,7 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         id: ID,
         prompt: facts.prompt,
         recall: recall_ptr,
-        max_new: facts.max_tokens,
+        max_new: effective_max_new,
         eos: facts.eos,
         sampling: facts.sampling,
         drafts: facts.drafts,
@@ -259,17 +490,37 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         think_close: facts.think_close,
         think_end: facts.think_end.map(|t| t as i64).unwrap_or(-1),
         loop_guard: facts.loop_guard,
-        chunks: facts.chunks,
+        chunks: if memory_active { &[] } else { facts.chunks },
+        message_starts: if memory_active { &[] } else { facts.message_starts },
+        history_len: if memory_active { 0 } else { facts.history_len },
+        shared_prefixes: if memory_active { &[] } else { facts.shared_prefixes },
         logprobs: facts.logprobs,
         penalties: facts.penalties,
-        key: facts.cache_key,
+        key: if memory_active { &[] } else { facts.cache_key },
         cache_salt: facts.cache_salt,
-        ..Spec::new(ID, facts.prompt, facts.max_tokens)
+        memory_active,
+        ..Spec::new(ID, facts.prompt, effective_max_new)
     }));
-    {
+    let mut stream = stream;
+    if let Some(buf) = &memory_prompt {
+        // Folded memory's effective prompt (`[M virtual prefix zeros ++
+        // stripped user prompt]`) replaces the request's in the stream's
+        // owned context (`lane_stream.zig:53-59`).
+        stream.prompt_len = buf.len();
+        stream.context = buf.clone();
+    }
+    let previous_snap = {
         // The job's fields under one short lock, then the guard drops: the
         // pass inside add_stream re-enters the job through the hook.
         let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        let previous_snap = if let Some(snap) = memory_snap {
+            j.memory_snap.replace(snap)
+        } else {
+            None
+        };
+        if let Some(buf) = memory_prompt {
+            j.memory_prompt = buf;
+        }
         j.began = Some(std::time::Instant::now());
         // The stream's box is stable for as long as the job holds it; the
         // core gets the pointer and keeps it in its live list until the
@@ -278,6 +529,10 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         // The admission ran: the pass's reports reach the store
         // (lane_host.zig:367's started).
         j.started = true;
+        previous_snap
+    };
+    if let Some((saved, at)) = previous_snap {
+        h.drop_snap_parts(saved, at);
     }
     crate::lane_host_load::began(h, job); // the fill shows here
     true

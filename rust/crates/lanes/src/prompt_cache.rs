@@ -465,6 +465,9 @@ pub struct Store<F: Snapshots> {
     /// The last lookup's rewind prefix was a recent one (a repeating
     /// client). Upstream: `prompt_cache.zig:145  active_rewind_repeat`.
     pub(crate) active_rewind_repeat: bool,
+    /// Recently served prompts' hashes: only a repeat mark hint
+    /// (upstream `prompt_cache.zig:156  repeat_log`).
+    pub repeat_log: crate::prompt_cache_repeat::Log,
     /// The last 16 rewind prefixes; a repeat leaves a hole and moves to the
     /// cursor. Upstream: `prompt_cache.zig:146  recent_rewinds`.
     pub(crate) recent_rewinds: [u64; 16],
@@ -535,6 +538,7 @@ impl<F: Snapshots> Store<F> {
             active_rewind_at: 0,
             active_rewind_key: 0,
             active_rewind_repeat: false,
+            repeat_log: crate::prompt_cache_repeat::Log::default(),
             recent_rewinds: [0; 16],
             recent_next: 0,
             reservation_guard: None,
@@ -550,6 +554,108 @@ impl<F: Snapshots> Store<F> {
             disk: None,
             scoped: crate::handover_stores::Stores::new(),
         }
+    }
+
+    /// Notes a served prompt in the repeat log under the store's rules
+    /// (upstream `lane_host.zig:485` `store.repeat_log.note`).
+    pub fn note_repeat(&mut self, tokens: &[u32]) {
+        let min = self.rules.repeat_min;
+        self.repeat_log.note(min, tokens);
+    }
+
+    /// The live scope store index for `scope`, if any (#2349).
+    pub fn scoped_slot(&self, scope: u64) -> Option<usize> {
+        self.scoped
+            .slots
+            .iter()
+            .position(|s| s.scope == scope && !s.dropped)
+    }
+    pub fn scoped_dropped(&self, idx: usize) -> bool {
+        self.scoped.slots.get(idx).is_none_or(|s| s.dropped)
+    }
+    pub fn scoped_gone(&self, idx: usize) -> bool {
+        self.scoped.slots.get(idx).is_none_or(|s| s.gone())
+    }
+    pub fn scoped_acquire(&mut self, idx: usize) {
+        if let Some(s) = self.scoped.slots.get_mut(idx) {
+            crate::handover_stores::Stores::acquire(s);
+        }
+    }
+    pub fn scoped_release(&mut self, idx: usize) {
+        let mut scoped = std::mem::take(&mut self.scoped);
+        scoped.release(self, idx);
+        self.scoped = scoped;
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn scoped_lookup(
+        &mut self,
+        idx: usize,
+        prompt: &[u32],
+        born: u32,
+        history_len: u32,
+        rewind_len: u32,
+        user_end: u32,
+        message_starts: &[u32],
+        shared: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+    ) -> Lookup {
+        let slot = &mut self.scoped.slots[idx];
+        let previous = std::mem::replace(&mut slot.store.message_starts, message_starts.to_vec());
+        let l = slot.store.lookup_user_frame(
+            prompt, born, history_len, rewind_len, user_end, shared, starts, spans, images, frame,
+        );
+        slot.store.message_starts = previous;
+        l
+    }
+    pub fn scoped_saved_ptr(&mut self, idx: usize, id: u64) -> *mut core::ffi::c_void {
+        let slot = &mut self.scoped.slots[idx];
+        let e = slot
+            .store
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .expect("the looked-up entry");
+        F::saved_ptr(&e.saved)
+    }
+    pub fn scoped_entry_at(&self, idx: usize, id: u64) -> u32 {
+        self.scoped.slots[idx]
+            .store
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .map_or(0, |e| e.at)
+    }
+    pub fn scoped_counts_kept(&self, idx: usize) -> u64 {
+        self.scoped.slots[idx].store.counts.kept
+    }
+    pub fn scoped_resumed(&mut self, idx: usize, id: u64, prompt: &[u32], ok: bool) {
+        self.scoped.slots[idx].store.resumed(id, prompt, ok);
+    }
+    pub fn scoped_release_entry(&mut self, idx: usize, id: u64) {
+        self.scoped.slots[idx].store.release(id);
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn scoped_keep_born_frame(
+        &mut self,
+        idx: usize,
+        prompt: &[u32],
+        born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+    ) -> bool {
+        self.scoped.slots[idx]
+            .store
+            .keep_born_frame(prompt, born, at, owner, starts, spans, images, frame)
+    }
+    pub fn scoped_mark_lost(&mut self, idx: usize) {
+        self.scoped.slots[idx].lost = true;
     }
 
     /// The store learns its shared cuts to `imprint`
@@ -1753,8 +1859,17 @@ impl<F: Snapshots> Store<F> {
         let warm_pass = self.rules.warm != Warm::Off
             && history_len as usize == prompt.len()
             && self.rules.lookahead > 0;
+        let repeat_at = self.repeat_log.mark(
+            self.rules.repeat_min,
+            prompt,
+            from,
+            self.rules.lookahead,
+            self.rules.planned,
+        );
         let history: u32 = if warm_pass {
             (prompt.len() - self.rules.lookahead as usize) as u32
+        } else if history_len == 0 {
+            repeat_at
         } else {
             history_len
         };
@@ -2902,6 +3017,70 @@ pub trait CacheStore: Send {
     fn scope_count(&self) -> usize {
         0
     }
+    /// Notes a served prompt in the repeat log (`prompt_cache_repeat.zig`).
+    fn repeat_note(&mut self, _tokens: &[u32]) {}
+    /// Whether keyed/image prompts count as repeats
+    /// (`Rules.repeat_keyed`).
+    fn repeat_keyed(&self) -> bool {
+        false
+    }
+    /// #2349: the live scope store index for `scope`, if any.
+    fn scoped_slot(&self, _scope: u64) -> Option<usize> {
+        None
+    }
+    fn scoped_dropped(&self, _idx: usize) -> bool {
+        true
+    }
+    fn scoped_gone(&self, _idx: usize) -> bool {
+        true
+    }
+    fn scoped_acquire(&mut self, _idx: usize) {}
+    fn scoped_release(&mut self, _idx: usize) {}
+    #[allow(clippy::too_many_arguments)]
+    fn scoped_lookup(
+        &mut self,
+        _idx: usize,
+        _prompt: &[u32],
+        _born: u32,
+        _history_len: u32,
+        _rewind_len: u32,
+        _user_end: u32,
+        _message_starts: &[u32],
+        _shared: &[u32],
+        _starts: &[u32],
+        _spans: &[Span],
+        _images: &[crate::stream::Image<'_>],
+        _frame: u32,
+    ) -> Lookup {
+        Lookup::default()
+    }
+    fn scoped_saved_ptr(&mut self, _idx: usize, _id: u64) -> *mut core::ffi::c_void {
+        std::ptr::null_mut()
+    }
+    fn scoped_entry_at(&self, _idx: usize, _id: u64) -> u32 {
+        0
+    }
+    fn scoped_counts_kept(&self, _idx: usize) -> u64 {
+        0
+    }
+    fn scoped_resumed(&mut self, _idx: usize, _id: u64, _prompt: &[u32], _ok: bool) {}
+    fn scoped_release_entry(&mut self, _idx: usize, _id: u64) {}
+    #[allow(clippy::too_many_arguments)]
+    fn scoped_keep_born_frame(
+        &mut self,
+        _idx: usize,
+        _prompt: &[u32],
+        _born: u32,
+        _at: u32,
+        _owner: *mut core::ffi::c_void,
+        _starts: &[u32],
+        _spans: &[Span],
+        _images: &[crate::stream::Image<'_>],
+        _frame: u32,
+    ) -> bool {
+        false
+    }
+    fn scoped_mark_lost(&mut self, _idx: usize) {}
 }
 
 impl<F: Snapshots + Send + Clone> CacheStore for Store<F> {
@@ -3303,6 +3482,84 @@ impl<F: Snapshots + Send + Clone> CacheStore for Store<F> {
     }
     fn scope_count(&self) -> usize {
         Store::scope_count(self)
+    }
+    fn repeat_note(&mut self, tokens: &[u32]) {
+        let min = self.rules.repeat_min;
+        self.repeat_log.note(min, tokens);
+    }
+    fn repeat_keyed(&self) -> bool {
+        self.rules.repeat_keyed
+    }
+    fn scoped_slot(&self, scope: u64) -> Option<usize> {
+        Store::scoped_slot(self, scope)
+    }
+    fn scoped_dropped(&self, idx: usize) -> bool {
+        Store::scoped_dropped(self, idx)
+    }
+    fn scoped_gone(&self, idx: usize) -> bool {
+        Store::scoped_gone(self, idx)
+    }
+    fn scoped_acquire(&mut self, idx: usize) {
+        Store::scoped_acquire(self, idx)
+    }
+    fn scoped_release(&mut self, idx: usize) {
+        Store::scoped_release(self, idx)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn scoped_lookup(
+        &mut self,
+        idx: usize,
+        prompt: &[u32],
+        born: u32,
+        history_len: u32,
+        rewind_len: u32,
+        user_end: u32,
+        message_starts: &[u32],
+        shared: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+    ) -> Lookup {
+        Store::scoped_lookup(
+            self, idx, prompt, born, history_len, rewind_len, user_end, message_starts, shared,
+            starts, spans, images, frame,
+        )
+    }
+    fn scoped_saved_ptr(&mut self, idx: usize, id: u64) -> *mut core::ffi::c_void {
+        Store::scoped_saved_ptr(self, idx, id)
+    }
+    fn scoped_entry_at(&self, idx: usize, id: u64) -> u32 {
+        Store::scoped_entry_at(self, idx, id)
+    }
+    fn scoped_counts_kept(&self, idx: usize) -> u64 {
+        Store::scoped_counts_kept(self, idx)
+    }
+    fn scoped_resumed(&mut self, idx: usize, id: u64, prompt: &[u32], ok: bool) {
+        Store::scoped_resumed(self, idx, id, prompt, ok)
+    }
+    fn scoped_release_entry(&mut self, idx: usize, id: u64) {
+        Store::scoped_release_entry(self, idx, id)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn scoped_keep_born_frame(
+        &mut self,
+        idx: usize,
+        prompt: &[u32],
+        born: u32,
+        at: u32,
+        owner: *mut core::ffi::c_void,
+        starts: &[u32],
+        spans: &[Span],
+        images: &[crate::stream::Image<'_>],
+        frame: u32,
+    ) -> bool {
+        Store::scoped_keep_born_frame(
+            self, idx, prompt, born, at, owner, starts, spans, images, frame,
+        )
+    }
+    fn scoped_mark_lost(&mut self, idx: usize) {
+        Store::scoped_mark_lost(self, idx)
     }
 }
 
