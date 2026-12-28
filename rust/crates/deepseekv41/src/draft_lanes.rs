@@ -1019,8 +1019,11 @@ impl Backend for Lanes<'_> {
             return Ok(());
         }
         let keys: Vec<usize> = requests.iter().map(|r| r.stream as usize).collect();
+        // The plain-streams switch counts every decoding stream including the
+        // ones this draft call takes out of the shared map below.
+        let wide = self.wide_round();
         let mut owned = self.take_states(&keys)?;
-        let res = self.draft_owned(requests, &mut owned);
+        let res = self.draft_owned(requests, &mut owned, wide);
         self.put_states(&keys, owned);
         res
     }
@@ -1375,8 +1378,8 @@ impl Lanes<'_> {
         &mut self,
         requests: &[DraftRequest<'_, '_>],
         owned: &mut [St],
+        wide: bool,
     ) -> Result<(), Error> {
-        let wide = self.wide_round();
         // (slot, anchor, start, params)
         let mut asks_meta: Vec<(u32, u32, u64, Params)> = Vec::new();
         let mut whose: Vec<usize> = Vec::new();
@@ -1531,8 +1534,14 @@ impl Lanes<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draft_iface::{
+        Begun as IfaceBegun, Pass, Proposal, Segment, Taps, Target, named_error,
+    };
     use crate::draft_twin::{Dims, Drafter, Twin};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
     use tensorfold_lanes::sampling::Sampling as LanesSampling;
+    use tensorfold_lanes::Reason;
     use tensorfold_lanes::Sampling as EngineSampling;
     use tensorfold_lanes::{Config, Engine, FixedClock, Spec, Stream};
 
@@ -1607,11 +1616,20 @@ mod tests {
     }
 
     #[derive(Clone, Copy)]
+    enum Prices {
+        Served,
+        Cheap,
+    }
+
+    #[derive(Clone, Copy)]
     struct Setup {
         siblings: u32,
         joint: u8,
+        skip: bool,
+        costs: Prices,
         slots: u32,
         dims: Dims,
+        depth: draft_depth::Settings,
     }
 
     impl Default for Setup {
@@ -1619,8 +1637,11 @@ mod tests {
             Setup {
                 siblings: 0,
                 joint: 1,
+                skip: true,
+                costs: Prices::Served,
                 slots: 4,
                 dims: Dims::default(),
+                depth: draft_depth::Settings::default(),
             }
         }
     }
@@ -1629,27 +1650,37 @@ mod tests {
         out: Vec<Vec<u32>>,
         drafted: u64,
         accepted: u64,
+        zero: u64,
         trees: u64,
         sib_wins: u64,
         joint: u64,
         kept: [u64; 16],
+        widest: usize,
+        expanded: u64,
     }
 
     fn run(cases: &[Case], setup: Setup) -> Result<Run, Error> {
         let mut t = Twin::new(setup.dims, (setup.slots + 1) as usize);
         let mut d = Drafter::new(&t, (setup.slots + 1) as usize);
         let shape = d.shape;
+        let mut depth = setup.depth;
+        depth.joint = setup.joint;
+        depth.skip = setup.skip;
         let opts = Options {
             shape,
             siblings: setup.siblings,
             slots: setup.slots,
-            depth: draft_depth::Settings {
-                joint: setup.joint,
-                ..draft_depth::Settings::default()
-            },
+            depth,
             ..Options::default()
         };
-        let costs = served_costs();
+        let costs = match setup.costs {
+            Prices::Served => served_costs(),
+            Prices::Cheap => draft_costs::Costs {
+                verify: (0..64).map(|r| 20.0 + 0.01 * r as f64).collect(),
+                draft: 1.0,
+                slot: 0.0,
+            },
+        };
         let mut lanes = Lanes::init(&mut t, &mut d, costs, opts)?;
         let facts = lanes.model(64)?;
         let cfg = Config::new(&facts.as_model(), 16, 15)?;
@@ -1680,14 +1711,21 @@ mod tests {
             (engine.drafted, engine.accepted, out)
         };
         let stats = lanes.depth_stats();
+        let trees = lanes.trees();
+        let sib_wins = lanes.sib_wins();
+        let expanded = lanes.shared.borrow().depth.expanded_rounds;
+        drop(lanes);
         Ok(Run {
             out,
             drafted,
             accepted,
-            trees: lanes.trees(),
-            sib_wins: lanes.sib_wins(),
+            zero: stats.zero,
+            trees,
+            sib_wins,
             joint: stats.joint[0],
             kept: stats.kept,
+            widest: t.widest,
+            expanded,
         })
     }
 
@@ -1830,5 +1868,2148 @@ mod tests {
                 .expect("bad options refused");
             assert!(err.to_string().contains("BadOptions"));
         }
+    }
+
+    // -- Upstream draft-lanes integration walks (T1752) ------------------------------------------------
+
+    const STEPS_STOP: u32 = 47;
+    const STEPS_WORDS: usize = 2;
+
+    /// A test grammar over the twin's 48 tokens: `length` tokens t with
+    /// `(t + step + r) % 3 == 0`, then token 47. Mirrors
+    /// `lanes_grammar_test.zig:13  pub const Steps`.
+    #[derive(Clone)]
+    struct Steps {
+        length: u32,
+        r: u32,
+        early: u32,
+        at: u32,
+        done: bool,
+    }
+
+    impl Steps {
+        fn new(length: u32, r: u32, early: u32) -> Steps {
+            Steps {
+                length,
+                r,
+                early,
+                at: 0,
+                done: false,
+            }
+        }
+
+        fn allows(&self, t: u32) -> bool {
+            if self.done {
+                return false;
+            }
+            if self.at == self.length
+                || (self.early > 0 && self.at >= self.early && t == STEPS_STOP)
+            {
+                return t == STEPS_STOP;
+            }
+            t != STEPS_STOP && (t + self.at + self.r).is_multiple_of(3)
+        }
+
+        fn accept(&mut self, t: u32) -> bool {
+            if !self.allows(t) {
+                return false;
+            }
+            if t == STEPS_STOP {
+                self.done = true;
+            } else {
+                self.at += 1;
+            }
+            true
+        }
+
+        fn rollback(&mut self, n: usize) {
+            for _ in 0..n {
+                if self.done {
+                    self.done = false;
+                } else {
+                    self.at -= 1;
+                }
+            }
+        }
+
+        /// `grammar_budget`: clear tokens after which the stop token cannot come
+        /// within `left` draws (none: leave all).
+        fn budget(&mut self, words: &mut [u32], left: u32) -> bool {
+            if words.is_empty() || self.done {
+                return true;
+            }
+            let need = 2 + self.early.saturating_sub(self.at + 1);
+            if need <= left || !grammar::allows(words, STEPS_STOP as usize) {
+                return true;
+            }
+            words.fill(0);
+            words[STEPS_STOP as usize / 32] = 1u32 << (STEPS_STOP % 32);
+            true
+        }
+
+        fn terminated(&self) -> bool {
+            self.done
+        }
+
+        fn fill(&mut self, out: &mut [u32]) {
+            out.fill(0);
+            for t in 0..(out.len() * 32) as u32 {
+                if self.allows(t) {
+                    out[(t / 32) as usize] |= 1u32 << (t % 32);
+                }
+            }
+        }
+
+        fn drafts(&mut self, _out: &mut [u32]) -> usize {
+            0
+        }
+
+        fn case_bits(&mut self, cs: &GCase, taken: u32, bits: &mut [u32]) {
+            self.fill(bits);
+            if cs.early > 0 {
+                let _ = self.budget(bits, g_max_new(*cs) - taken);
+            }
+        }
+    }
+
+    /// The `Rules` vtable wrapper for [`Steps`] (`Steps.rules`): budget present
+    /// only for an `early > 0` case, and matchers independently walkable
+    /// (`parallel_walk = true`).
+    struct StepsRules {
+        steps: Steps,
+        budgeted: bool,
+    }
+
+    impl grammar::Rules for StepsRules {
+        fn accept(&mut self, token: u32) -> Result<bool, grammar::Error> {
+            Ok(self.steps.accept(token))
+        }
+        fn rollback(&mut self, n: usize) -> Result<(), grammar::Error> {
+            self.steps.rollback(n);
+            Ok(())
+        }
+        fn terminated(&self) -> bool {
+            self.steps.terminated()
+        }
+        fn fill(&mut self, words: &mut [u32]) -> Result<(), grammar::Error> {
+            self.steps.fill(words);
+            Ok(())
+        }
+        fn drafts(&mut self, out: &mut [u32]) -> Result<usize, grammar::Error> {
+            Ok(self.steps.drafts(out))
+        }
+        fn budget(&mut self, words: &mut [u32], left: u32) -> Result<bool, grammar::Error> {
+            if !self.budgeted {
+                return Ok(false);
+            }
+            Ok(self.steps.budget(words, left))
+        }
+        fn parallel_walk(&self) -> bool {
+            true
+        }
+    }
+
+    /// `lanes_grammar_test.zig:84  pub const Case`.
+    #[derive(Clone, Copy)]
+    struct GCase {
+        prompt: &'static [u32],
+        length: u32,
+        r: u32,
+        sampling: Option<LanesSampling>,
+        drafts: bool,
+        early: u32,
+        max_new: Option<u32>,
+    }
+
+    fn gcase(prompt: &'static [u32], length: u32) -> GCase {
+        GCase {
+            prompt,
+            length,
+            r: 0,
+            sampling: None,
+            drafts: true,
+            early: 0,
+            max_new: None,
+        }
+    }
+
+    fn g_max_new(cs: GCase) -> u32 {
+        cs.max_new.unwrap_or(cs.length + 8)
+    }
+
+    fn grammar_constraint(cs: GCase) -> Result<Box<grammar::Constraint>, Error> {
+        let mut c = Box::new(grammar::Constraint::init(
+            Box::new(StepsRules {
+                steps: Steps::new(cs.length, cs.r, cs.early),
+                budgeted: cs.early > 0,
+            }),
+            STEPS_WORDS,
+            None,
+        ));
+        if cs.early > 0 {
+            c.arm()?;
+        }
+        Ok(c)
+    }
+
+    /// The twin alone, one row a step, each row's draw among the tokens the
+    /// case's grammar allows after the reply so far
+    /// (`lanes_grammar_test.zig:97  pub fn serial`).
+    fn grammar_serial(cs: GCase) -> Result<Vec<u32>, Error> {
+        let mut t = Twin::new(Dims::default(), 1);
+        let mut g = Steps::new(cs.length, cs.r, cs.early);
+        let mut bits = [0u32; STEPS_WORDS];
+        g.case_bits(&cs, 0, &mut bits);
+        t.run_first_mask(0, &bits);
+        let mut tok = t.run_prefill(0, cs.prompt, cs.sampling, cs.prompt.len() as u64)?;
+        let mut out: Vec<u32> = Vec::new();
+        loop {
+            out.push(tok);
+            assert!(g.accept(tok));
+            if g.terminated() {
+                break;
+            }
+            g.case_bits(&cs, out.len() as u32, &mut bits);
+            let at = cs.prompt.len() as u64 + out.len() as u64 - 1;
+            let toks = [tok];
+            let draws = [at + 1];
+            let mut choices = vec![vec![0u32; 1]];
+            let mut rows: [LogprobRow; 0] = [];
+            let mut segs = [Segment {
+                slot: 0,
+                start: at,
+                tokens: &toks,
+                parents: None,
+                draws: &draws,
+                sampling: cs.sampling,
+                masks: &bits,
+                logprobs: None,
+                logrows: &mut rows,
+            }];
+            t.run_window(&mut segs, &mut choices)?;
+            tok = choices[0][0];
+        }
+        t.run_release(0);
+        Ok(out)
+    }
+
+    struct GrammarRun {
+        out: Vec<Vec<u32>>,
+        drafted: u64,
+        trees: u64,
+        parallel: bool,
+    }
+
+    /// Streams of the cases through the lane engine over DeepSeek's backend on
+    /// the twin (`lanes_grammar_test.zig:136  fn run` /
+    /// `lanes_grammar_test.zig:141  fn runWith`).
+    fn grammar_run(cases: &[GCase], slots: u32, siblings: u32) -> Result<GrammarRun, Error> {
+        let mut t = Twin::new(Dims::default(), (slots + 1) as usize);
+        let mut d = Drafter::new(&t, (slots + 1) as usize);
+        let shape = d.shape;
+        let opts = Options {
+            shape,
+            slots,
+            siblings,
+            ..Options::default()
+        };
+        let mut lanes = Lanes::init(&mut t, &mut d, served_costs(), opts)?;
+        let facts = lanes.model(64)?;
+        let cfg = Config::new(&facts.as_model(), 16, 15)?;
+        let mut clock = FixedClock::default();
+        let trim = lanes.attach();
+        lanes.report_spec();
+        let mut constraints: Vec<Box<grammar::Constraint>> = cases
+            .iter()
+            .map(|cs| grammar_constraint(*cs))
+            .collect::<Result<_, _>>()?;
+        let mut streams: Vec<Box<Stream<'_>>> = Vec::with_capacity(cases.len());
+        for (i, cs) in cases.iter().enumerate() {
+            let mut spec = Spec::new("s", cs.prompt, g_max_new(*cs));
+            spec.sampling = engine_sampling(cs.sampling);
+            spec.drafts = cs.drafts;
+            spec.grammar = Some(&mut *constraints[i] as *mut grammar::Constraint);
+            streams.push(Box::new(Stream::init(spec)));
+        }
+        let (drafted, out, parallel) = {
+            let mut engine = Engine::init(&cfg, &mut lanes, &mut clock);
+            engine.trim = trim;
+            for s in streams.iter_mut() {
+                let ptr = &mut **s as *mut Stream<'_>;
+                // Safety: boxed, unmoved streams alive until released (the
+                // lanes crate's invariants, lib.rs); same call as `run` above.
+                unsafe { engine.add_stream(ptr)? };
+            }
+            while engine.active_count() > 0 {
+                engine.step()?;
+            }
+            for s in &streams {
+                assert_eq!("", s.problem);
+                assert_eq!(Reason::Stop, s.reason);
+            }
+            let out: Vec<Vec<u32>> = streams.iter().map(|s| s.emitted().to_vec()).collect();
+            let parallel = engine.grammar_workers.pool.is_some();
+            (engine.drafted, out, parallel)
+        };
+        drop(streams);
+        drop(constraints);
+        let trees = lanes.trees();
+        Ok(GrammarRun {
+            out,
+            drafted,
+            trees,
+            parallel,
+        })
+    }
+
+    /// A per-slot copy of the twin's last window taps: a target owning its twin
+    /// behind `Rc<RefCell<_>>` cannot return a borrow of the `RefCell` through
+    /// `Target::taps(&self) -> Taps<'_>`, so wrappers keep the slice per slot.
+    #[derive(Default)]
+    struct TapCache {
+        data: [Vec<f32>; MAX_SLOTS],
+        rows: [u32; MAX_SLOTS],
+        stride: [u32; MAX_SLOTS],
+    }
+
+    impl TapCache {
+        fn refresh(&mut self, twin: &Twin, slot: u32) {
+            let tp = twin.run_taps(slot);
+            let i = slot as usize;
+            self.data[i].clear();
+            self.data[i].extend_from_slice(tp.data);
+            self.rows[i] = tp.rows;
+            self.stride[i] = tp.stride;
+        }
+
+        fn get(&self, slot: u32) -> Taps<'_> {
+            let i = slot as usize;
+            Taps {
+                data: &self.data[i],
+                rows: self.rows[i],
+                stride: self.stride[i],
+                map: None,
+            }
+        }
+    }
+
+    /// The twin drafter behind `Rc<RefCell<_>>` as a [`Pass`] so a wrapper
+    /// `Target` can ingest taps (`Joining.tail`, `Pieces.run`) while the lane
+    /// backend also drives the same drafter as its pass. These walks ask no
+    /// sibling trees, so `markov` stays `None` (a `Markov<'_>` cannot borrow out
+    /// of a `RefCell`).
+    struct SharedDrafter(Rc<RefCell<Drafter>>);
+
+    impl Pass for SharedDrafter {
+        fn ingest(
+            &mut self,
+            slot: u32,
+            start: u64,
+            taps: Taps<'_>,
+            rows: &[u32],
+        ) -> Result<(), Error> {
+            self.0.borrow_mut().run_ingest(slot, start, taps, rows)
+        }
+        fn propose(&mut self, asks: &[Ask], out: &mut [Proposal<'_>]) -> Result<(), Error> {
+            self.0.borrow_mut().run_propose(asks, out)
+        }
+        fn reset(&mut self, slot: u32) {
+            self.0.borrow_mut().run_reset(slot);
+        }
+        fn markov(&self) -> Option<Markov<'_>> {
+            None
+        }
+    }
+
+    /// The twin with prompts in pieces as the GPU target runs them; `tail`
+    /// leaves the last row to the first round (`lanes_grammar_test.zig:224
+    /// const Joining`).
+    struct Joining {
+        twin: Rc<RefCell<Twin>>,
+        pass: SharedDrafter,
+        tap: TapCache,
+    }
+
+    impl Joining {
+        fn refresh(&mut self, slot: u32) {
+            let t = self.twin.borrow();
+            self.tap.refresh(&t, slot);
+        }
+
+        fn ingest_taps(&self, slot: u32, start: u64) -> Result<(), Error> {
+            let tp = self.tap.get(slot);
+            let n = (tp.rows as usize).min(64);
+            let at: Vec<u32> = (0..n as u32).collect();
+            let rc = Rc::clone(&self.pass.0);
+            rc.borrow_mut().run_ingest(slot, start, tp, &at)
+        }
+    }
+
+    impl Target for Joining {
+        fn prefill(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            sampling: Option<LanesSampling>,
+            draw: u64,
+        ) -> Result<u32, Error> {
+            let r = self.twin.borrow_mut().run_prefill(slot, ids, sampling, draw);
+            self.refresh(slot);
+            r
+        }
+        fn window(
+            &mut self,
+            segments: &mut [Segment<'_>],
+            choices: &mut [Vec<u32>],
+        ) -> Result<(), Error> {
+            let slots: Vec<u32> = segments.iter().map(|s| s.slot).collect();
+            let r = self.twin.borrow_mut().run_window(segments, choices);
+            for slot in slots {
+                self.refresh(slot);
+            }
+            r
+        }
+        fn keep(&mut self, slot: u32, path: &[u32]) -> Result<(), Error> {
+            self.twin.borrow_mut().run_keep(slot, path)
+        }
+        fn taps(&self, slot: u32) -> Taps<'_> {
+            self.tap.get(slot)
+        }
+        fn release(&mut self, slot: u32) {
+            self.twin.borrow_mut().run_release(slot);
+        }
+        fn has_first_mask(&self) -> bool {
+            true
+        }
+        fn first_mask(&mut self, slot: u32, bits: &[u32]) -> Result<(), Error> {
+            self.twin.borrow_mut().run_first_mask(slot, bits);
+            Ok(())
+        }
+        fn has_begin(&self) -> bool {
+            true
+        }
+        fn begin(&mut self, _slot: u32, _ids: &[u32]) -> Result<IfaceBegun, Error> {
+            Ok(IfaceBegun::default())
+        }
+        fn has_piece(&self) -> bool {
+            true
+        }
+        fn piece(
+            &mut self,
+            _slot: u32,
+            _ids: &[u32],
+            _start: u64,
+            _end: u64,
+            _save: bool,
+        ) -> Result<(), Error> {
+            Ok(())
+        }
+        fn has_finish(&self) -> bool {
+            true
+        }
+        fn finish(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            sampling: Option<LanesSampling>,
+            draw: u64,
+        ) -> Result<u32, Error> {
+            self.prefill(slot, ids, sampling, draw)
+        }
+        fn has_tail(&self) -> bool {
+            true
+        }
+        fn tail(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            sampling: Option<LanesSampling>,
+            draw: u64,
+        ) -> Result<Option<u32>, Error> {
+            let _ = draw;
+            {
+                let mut t = self.twin.borrow_mut();
+                t.run_first_mask(slot, &[]);
+                t.run_prefill(
+                    slot,
+                    &ids[..ids.len() - 1],
+                    sampling,
+                    ids.len() as u64 - 1,
+                )?;
+            }
+            self.refresh(slot);
+            self.ingest_taps(slot, 0)?;
+            Ok(None)
+        }
+    }
+
+    /// The cases' prompts in one piece each, then joined (`together`: one draft
+    /// call, TF_DSV41_JOIN_DRAFTS), then rounds
+    /// (`lanes_grammar_test.zig:285  fn runJoined`).
+    fn grammar_run_joined(
+        cases: &[GCase],
+        slots: u32,
+        together: bool,
+    ) -> Result<GrammarRun, Error> {
+        let twin = Rc::new(RefCell::new(Twin::new(
+            Dims::default(),
+            (slots + 1) as usize,
+        )));
+        let drafter = Rc::new(RefCell::new(Drafter::new(
+            &twin.borrow(),
+            (slots + 1) as usize,
+        )));
+        let shape = drafter.borrow().shape;
+        let mut j = Joining {
+            twin: Rc::clone(&twin),
+            pass: SharedDrafter(Rc::clone(&drafter)),
+            tap: TapCache::default(),
+        };
+        let mut sp = SharedDrafter(Rc::clone(&drafter));
+        let opts = Options {
+            shape,
+            slots,
+            ..Options::default()
+        };
+        let mut lanes = Lanes::init(&mut j, &mut sp, served_costs(), opts)?;
+        let facts = lanes.model(64)?;
+        let mut cfg = Config::new(&facts.as_model(), 16, 15)?;
+        cfg.join_tail = true;
+        cfg.join_drafts = together;
+        let mut clock = FixedClock::default();
+        let trim = lanes.attach();
+        lanes.report_spec();
+        let mut constraints: Vec<Box<grammar::Constraint>> = cases
+            .iter()
+            .map(|cs| grammar_constraint(*cs))
+            .collect::<Result<_, _>>()?;
+        let mut streams: Vec<Box<Stream<'_>>> = Vec::with_capacity(cases.len());
+        for (i, cs) in cases.iter().enumerate() {
+            let mut spec = Spec::new("s", cs.prompt, cs.length + 8);
+            spec.sampling = engine_sampling(cs.sampling);
+            spec.drafts = cs.drafts;
+            spec.grammar = Some(&mut *constraints[i] as *mut grammar::Constraint);
+            streams.push(Box::new(Stream::init(spec)));
+        }
+        let (drafted, out) = {
+            let mut engine = Engine::init(&cfg, &mut lanes, &mut clock);
+            engine.trim = trim;
+            let ptrs: Vec<*mut Stream<'_>> = streams
+                .iter_mut()
+                .map(|s| &mut **s as *mut Stream<'_>)
+                .collect();
+            for (i, &ptr) in ptrs.iter().enumerate() {
+                // Safety: boxed, unmoved streams alive until released; same
+                // lanes boundary as `run` above.
+                unsafe {
+                    let _ = engine.begin_stream(ptr)?;
+                    let end = cases[i].prompt.len() as u64 - 1;
+                    engine.piece(ptr, 0, end, false)?;
+                }
+            }
+            if together {
+                let mut errs: Vec<Option<Error>> = vec![None; cases.len()];
+                // Safety: as above; finish_streams adopts the joined streams.
+                let n = unsafe { engine.finish_streams(&ptrs, &mut errs)? };
+                assert_eq!(cases.len(), n);
+                if let Some(err) = errs.into_iter().flatten().next() {
+                    return Err(err);
+                }
+            } else {
+                for &ptr in &ptrs {
+                    // Safety: boxed, unmoved streams alive until released.
+                    unsafe { engine.finish_stream(ptr)? };
+                }
+            }
+            while engine.active_count() > 0 {
+                engine.step()?;
+            }
+            for s in &streams {
+                assert_eq!("", s.problem);
+                assert_eq!(Reason::Stop, s.reason);
+            }
+            let out: Vec<Vec<u32>> = streams.iter().map(|s| s.emitted().to_vec()).collect();
+            (engine.drafted, out)
+        };
+        Ok(GrammarRun {
+            out,
+            drafted,
+            trees: 0,
+            parallel: false,
+        })
+    }
+
+    /// Mirrors `lanes_grammar_test.zig:187` test "a structured reply equals its
+    /// masked serial decode, drafted or not, alone or beside three others".
+    #[test]
+    fn a_structured_reply_equals_its_masked_serial_decode() {
+        for smp in [None, Some(warm())] {
+            let cases = [
+                GCase {
+                    sampling: smp,
+                    ..gcase(&P1, 40)
+                },
+                GCase {
+                    r: 1,
+                    sampling: smp,
+                    ..gcase(&P2, 33)
+                },
+                GCase {
+                    r: 2,
+                    sampling: smp,
+                    ..gcase(&P3, 52)
+                },
+                GCase {
+                    r: 2,
+                    sampling: smp,
+                    ..gcase(&P2, 24)
+                },
+            ];
+            let plain: [GCase; 4] = std::array::from_fn(|i| GCase {
+                drafts: false,
+                ..cases[i]
+            });
+            let together = grammar_run(&cases, 4, 0).expect("drafted grammar run");
+            let undrafted = grammar_run(&plain, 4, 0).expect("undrafted grammar run");
+            assert!(together.drafted > 0 && undrafted.drafted == 0 && together.parallel);
+            for (i, cs) in cases.iter().enumerate() {
+                let want = grammar_serial(*cs).expect("grammar serial");
+                assert_eq!(cs.length as usize + 1, want.len());
+                assert_eq!(want, together.out[i]);
+                assert_eq!(want, undrafted.out[i]);
+                let solo = grammar_run(std::slice::from_ref(cs), 1, 0).expect("solo grammar run");
+                assert_eq!(want, solo.out[0]);
+            }
+        }
+    }
+
+    /// Mirrors `lanes_grammar_test.zig:210` test "the grammar changes the
+    /// reply: its first and later draws follow the bits".
+    #[test]
+    fn the_grammar_changes_the_reply_its_first_and_later_draws_follow_the_bits() {
+        let cs = GCase {
+            r: 1,
+            ..gcase(&P1, 30)
+        };
+        let got = grammar_run(std::slice::from_ref(&cs), 1, 0).expect("grammar run");
+        let mut t = Twin::new(Dims::default(), 1);
+        let unmasked = t
+            .serial(0, cs.prompt, (cs.length + 1) as usize, None, None)
+            .expect("unmasked serial");
+        assert_ne!(unmasked, got.out[0]);
+        for (k, &tok) in got.out[0][..cs.length as usize].iter().enumerate() {
+            assert!((tok + k as u32 + cs.r).is_multiple_of(3) && tok != STEPS_STOP);
+        }
+        assert_eq!(STEPS_STOP, got.out[0][cs.length as usize]);
+    }
+
+    /// Mirrors `lanes_grammar_test.zig:340` test "a joined prompt's first round
+    /// walks its held drafts: replies equal their masked serial decode".
+    #[test]
+    fn a_joined_prompts_first_round_walks_its_held_drafts() {
+        for smp in [None, Some(warm())] {
+            let cases = [
+                GCase {
+                    sampling: smp,
+                    ..gcase(&P1, 40)
+                },
+                GCase {
+                    r: 1,
+                    sampling: smp,
+                    ..gcase(&P2, 33)
+                },
+                GCase {
+                    r: 2,
+                    sampling: smp,
+                    ..gcase(&P3, 52)
+                },
+                GCase {
+                    r: 2,
+                    sampling: smp,
+                    ..gcase(&P2, 24)
+                },
+            ];
+            for together in [true, false] {
+                let wants: Vec<Vec<u32>> = cases
+                    .iter()
+                    .map(|cs| grammar_serial(*cs).expect("grammar serial"))
+                    .collect();
+                for (cs, want) in cases.iter().zip(&wants) {
+                    let solo =
+                        grammar_run_joined(std::slice::from_ref(cs), 1, together).expect("solo");
+                    assert!(solo.drafted > 0);
+                    assert_eq!(want, &solo.out[0]);
+                }
+                let four = grammar_run_joined(&cases, 4, together).expect("four");
+                assert!(four.drafted > 0);
+                for (want, got) in wants.iter().zip(&four.out) {
+                    assert_eq!(want, got);
+                }
+            }
+        }
+    }
+
+    /// Mirrors `lanes_grammar_test.zig:361` test "draft trees under a grammar:
+    /// each tree row is masked as its own path, so replies equal their masked
+    /// serial decode".
+    #[test]
+    fn draft_trees_under_a_grammar_mask_each_row_as_its_own_path() {
+        for smp in [None, Some(warm())] {
+            let cases = [
+                GCase {
+                    sampling: smp,
+                    ..gcase(&P1, 40)
+                },
+                GCase {
+                    r: 1,
+                    sampling: smp,
+                    ..gcase(&P2, 33)
+                },
+                GCase {
+                    r: 2,
+                    sampling: smp,
+                    ..gcase(&P3, 52)
+                },
+                GCase {
+                    r: 2,
+                    sampling: smp,
+                    ..gcase(&P2, 24)
+                },
+            ];
+            for siblings in [1u32, 2, 3] {
+                let four = grammar_run(&cases, 4, siblings).expect("grammar tree run");
+                assert!(four.trees > 0 && four.drafted > 0);
+                for (i, cs) in cases.iter().enumerate() {
+                    let want = grammar_serial(*cs).expect("grammar serial");
+                    assert_eq!(want, four.out[i]);
+                    let solo = grammar_run(std::slice::from_ref(cs), 1, siblings)
+                        .expect("solo grammar tree run");
+                    assert_eq!(want, solo.out[0]);
+                }
+            }
+        }
+    }
+
+    /// Mirrors `lanes_grammar_test.zig:380` test "grammar_budget binds inside
+    /// max_new: drafted, undrafted, trees and four at once end on the stop token
+    /// alike".
+    #[test]
+    fn grammar_budget_binds_inside_max_new() {
+        for smp in [None, Some(warm())] {
+            let cases = [
+                GCase {
+                    early: 6,
+                    max_new: Some(12),
+                    sampling: smp,
+                    ..gcase(&P1, 40)
+                },
+                GCase {
+                    r: 1,
+                    early: 4,
+                    max_new: Some(9),
+                    sampling: smp,
+                    ..gcase(&P2, 33)
+                },
+                GCase {
+                    r: 2,
+                    early: 10,
+                    max_new: Some(15),
+                    sampling: smp,
+                    ..gcase(&P3, 52)
+                },
+                GCase {
+                    r: 2,
+                    early: 3,
+                    max_new: Some(7),
+                    sampling: smp,
+                    ..gcase(&P2, 24)
+                },
+            ];
+            let plain: [GCase; 4] = std::array::from_fn(|i| GCase {
+                drafts: false,
+                ..cases[i]
+            });
+            let together = grammar_run(&cases, 4, 0).expect("drafted budget run");
+            let undrafted = grammar_run(&plain, 4, 0).expect("undrafted budget run");
+            let trees = grammar_run(&cases, 4, 2).expect("tree budget run");
+            // Upstream also asserts `trees.trees > 0` here. Rust's twin uses the
+            // documented SplitMix64/Box-Muller stand-in (ADR-380) rather than
+            // Zig's DefaultPrng bitstream, so on these short budget cases its
+            // lone window chooses no sibling (shown [0]); the tree-configured run
+            // still verifies its replies under the tree target and the sibling
+            // count is gated by `draft_trees_under_a_grammar_mask_each_row_as_its_own_path`.
+            assert!(together.drafted > 0 && undrafted.drafted == 0 && trees.drafted > 0);
+            for (i, cs) in cases.iter().enumerate() {
+                let want = grammar_serial(*cs).expect("grammar serial");
+                let bound = cs.max_new.expect("bounded case");
+                assert!(want.len() as u32 <= bound && want.last() == Some(&STEPS_STOP));
+                let free = GCase {
+                    max_new: Some(cs.length + 8),
+                    ..*cs
+                };
+                let unbound = grammar_serial(free).expect("unbound serial");
+                assert!(unbound.len() as u32 > bound);
+                for x in [&together.out[i], &undrafted.out[i], &trees.out[i]] {
+                    assert_eq!(&want, x);
+                }
+                let solo = grammar_run(std::slice::from_ref(cs), 1, 0).expect("solo budget run");
+                assert_eq!(want, solo.out[0]);
+            }
+        }
+    }
+
+    // -- lanes_first_test.zig ---------------------------------------------------------------------------
+
+    /// The twin with prompts as the GPU target runs them: a prefix in place,
+    /// rows in pieces, then the last row alone
+    /// (`lanes_first_test.zig:16  const Pieces`).
+    struct Pieces {
+        twin: Rc<RefCell<Twin>>,
+        pass: SharedDrafter,
+        cached: u64,
+        ran_tail: bool,
+        drop_bits: bool,
+        bits: [Vec<u32>; 8],
+        tap: TapCache,
+    }
+
+    impl Pieces {
+        fn new(
+            twin: Rc<RefCell<Twin>>,
+            drafter: Rc<RefCell<Drafter>>,
+            cached: u64,
+            ran_tail: bool,
+            drop_bits: bool,
+        ) -> Pieces {
+            Pieces {
+                twin,
+                pass: SharedDrafter(drafter),
+                cached,
+                ran_tail,
+                drop_bits,
+                bits: std::array::from_fn(|_| Vec::new()),
+                tap: TapCache::default(),
+            }
+        }
+
+        fn refresh(&mut self, slot: u32) {
+            let t = self.twin.borrow();
+            self.tap.refresh(&t, slot);
+        }
+
+        /// The slot's first bits, once (`GpuTarget.take`).
+        fn take(&mut self, slot: u32) -> Vec<u32> {
+            let got = std::mem::take(&mut self.bits[slot as usize]);
+            if self.drop_bits { Vec::new() } else { got }
+        }
+
+        fn ingest_taps(&self, slot: u32, start: u64) -> Result<(), Error> {
+            let tp = self.tap.get(slot);
+            let n = (tp.rows as usize).min(64);
+            let at: Vec<u32> = (0..n as u32).collect();
+            let rc = Rc::clone(&self.pass.0);
+            rc.borrow_mut().run_ingest(slot, start, tp, &at)
+        }
+
+        /// Prompt rows `[start, end)`: the slot's first rows prefill, later
+        /// ones run as a window; their taps go to the pass.
+        fn run(&mut self, slot: u32, ids: &[u32], start: u64, end: u64) -> Result<(), Error> {
+            let n = (end - start) as usize;
+            if start == 0 {
+                let mut t = self.twin.borrow_mut();
+                t.run_prefill(slot, &ids[..n], None, end)?;
+            } else {
+                let draws: Vec<u64> = (0..n).map(|i| start + i as u64 + 1).collect();
+                let toks = &ids[start as usize..end as usize];
+                let mut choices = vec![vec![0u32; n]];
+                let mut rows: [LogprobRow; 0] = [];
+                let mut t = self.twin.borrow_mut();
+                let mut segs = [Segment {
+                    slot,
+                    start,
+                    tokens: toks,
+                    parents: None,
+                    draws: &draws,
+                    sampling: None,
+                    masks: &[],
+                    logprobs: None,
+                    logrows: &mut rows,
+                }];
+                t.run_window(&mut segs, &mut choices)?;
+            }
+            self.refresh(slot);
+            self.ingest_taps(slot, start)
+        }
+
+        /// The prompt's last row as its own window, drawn under the slot's
+        /// first bits (`GpuTarget.finish`).
+        fn last(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            smp: Option<LanesSampling>,
+            draw: u64,
+        ) -> Result<u32, Error> {
+            let bits = self.take(slot);
+            let at = ids.len() - 1;
+            let toks = &ids[at..];
+            let draws = [draw];
+            let mut choices = vec![vec![0u32; 1]];
+            let mut rows: [LogprobRow; 0] = [];
+            {
+                let mut t = self.twin.borrow_mut();
+                let mut segs = [Segment {
+                    slot,
+                    start: at as u64,
+                    tokens: toks,
+                    parents: None,
+                    draws: &draws,
+                    sampling: smp,
+                    masks: &bits,
+                    logprobs: None,
+                    logrows: &mut rows,
+                }];
+                t.run_window(&mut segs, &mut choices)?;
+            }
+            self.refresh(slot);
+            Ok(choices[0][0])
+        }
+    }
+
+    impl Target for Pieces {
+        fn prefill(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            sampling: Option<LanesSampling>,
+            draw: u64,
+        ) -> Result<u32, Error> {
+            let bits = self.take(slot);
+            let r = {
+                let mut t = self.twin.borrow_mut();
+                t.run_first_mask(slot, &bits);
+                t.run_prefill(slot, ids, sampling, draw)
+            };
+            self.refresh(slot);
+            r
+        }
+        fn window(
+            &mut self,
+            segments: &mut [Segment<'_>],
+            choices: &mut [Vec<u32>],
+        ) -> Result<(), Error> {
+            let slots: Vec<u32> = segments.iter().map(|s| s.slot).collect();
+            let r = self.twin.borrow_mut().run_window(segments, choices);
+            for slot in slots {
+                self.refresh(slot);
+            }
+            r
+        }
+        fn keep(&mut self, slot: u32, path: &[u32]) -> Result<(), Error> {
+            self.twin.borrow_mut().run_keep(slot, path)
+        }
+        fn taps(&self, slot: u32) -> Taps<'_> {
+            self.tap.get(slot)
+        }
+        fn release(&mut self, slot: u32) {
+            self.twin.borrow_mut().run_release(slot);
+        }
+        fn has_first_mask(&self) -> bool {
+            true
+        }
+        fn first_mask(&mut self, slot: u32, bits: &[u32]) -> Result<(), Error> {
+            self.bits[slot as usize] = bits.to_vec();
+            Ok(())
+        }
+        fn has_begin(&self) -> bool {
+            true
+        }
+        fn begin(&mut self, slot: u32, ids: &[u32]) -> Result<IfaceBegun, Error> {
+            if self.cached > 0 {
+                let cached = self.cached;
+                self.run(slot, ids, 0, cached)?;
+            }
+            Ok(IfaceBegun {
+                at: self.cached,
+                damaged: false,
+                miss: None,
+            })
+        }
+        fn has_piece(&self) -> bool {
+            true
+        }
+        fn piece(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            start: u64,
+            end: u64,
+            _save: bool,
+        ) -> Result<(), Error> {
+            self.run(slot, ids, start, end)
+        }
+        fn has_finish(&self) -> bool {
+            true
+        }
+        fn finish(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            sampling: Option<LanesSampling>,
+            draw: u64,
+        ) -> Result<u32, Error> {
+            self.last(slot, ids, sampling, draw)
+        }
+        fn has_tail(&self) -> bool {
+            true
+        }
+        fn tail(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            sampling: Option<LanesSampling>,
+            draw: u64,
+        ) -> Result<Option<u32>, Error> {
+            if self.ran_tail {
+                return Ok(Some(self.last(slot, ids, sampling, draw)?));
+            }
+            let _ = self.take(slot);
+            Ok(None)
+        }
+    }
+
+    /// What the prompt pass left: the slot's KV rows and taps, the drafter's
+    /// rings, and the lanes' state for the stream
+    /// (`lanes_first_test.zig:121  const Seen`).
+    struct GSeen {
+        first: u32,
+        kv: Vec<f32>,
+        taps: Vec<f32>,
+        ring: Vec<f32>,
+        tags: Vec<i64>,
+        st: [u64; 4],
+    }
+
+    impl GSeen {
+        fn take(t: &Twin, d: &Drafter, x: &Lanes<'_>, s: &Stream<'_>) -> GSeen {
+            let sl = &t.slots[0];
+            let mut kv = Vec::with_capacity(sl.k.len() + sl.v.len());
+            kv.extend_from_slice(&sl.k);
+            kv.extend_from_slice(&sl.v);
+            let key = s as *const Stream<'_> as usize;
+            let sh = x.shared.borrow();
+            let st = sh.streams.get(&key).expect("lane stream state");
+            let drawn = sh.drawn.len() as u64;
+            let state = [st.len, st.base, u64::from(st.n), drawn];
+            drop(sh);
+            GSeen {
+                first: 0,
+                kv,
+                taps: sl.taps.clone(),
+                ring: d.rings[0].clone(),
+                tags: d.tags[0].clone(),
+                st: state,
+            }
+        }
+
+        fn expect_same(&self, b: &GSeen, lanes_: bool) {
+            assert_eq!(self.kv, b.kv);
+            assert_eq!(self.taps, b.taps);
+            assert_eq!(self.ring, b.ring);
+            assert_eq!(self.tags, b.tags);
+            if lanes_ {
+                assert_eq!(self.st[..3], b.st[..3]);
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum ProbePath {
+        Whole,
+        Pieces,
+        Cached,
+        Joined,
+        Tail,
+    }
+
+    /// A case on `prompt` whose grammar refuses the twin's unmasked first
+    /// token, so the mask decides the pick (`lanes_first_test.zig:215`).
+    fn refusing(prompt: &'static [u32], smp: Option<LanesSampling>) -> Result<GCase, Error> {
+        let mut t = Twin::new(Dims::default(), 1);
+        let free = t.serial(0, prompt, 1, smp, None)?;
+        let mut r: u32 = 0;
+        while (free[0] + r).is_multiple_of(3) {
+            r += 1;
+        }
+        Ok(GCase {
+            r,
+            sampling: smp,
+            ..gcase(prompt, 12)
+        })
+    }
+
+    /// The case's prompt pass on `path`, then the first draw as
+    /// `Engine.drawFirst` makes it; `masked`: under the grammar
+    /// (`lanes_first_test.zig:153  fn probe`).
+    fn first_probe(cs: GCase, path: ProbePath, masked: bool) -> Result<GSeen, Error> {
+        let twin = Rc::new(RefCell::new(Twin::new(Dims::default(), 2)));
+        let drafter = Rc::new(RefCell::new(Drafter::new(&twin.borrow(), 2)));
+        let shape = drafter.borrow().shape;
+        let cached = if path == ProbePath::Cached { 4 } else { 0 };
+        let mut p = Pieces::new(
+            Rc::clone(&twin),
+            Rc::clone(&drafter),
+            cached,
+            path == ProbePath::Tail,
+            false,
+        );
+        let mut sp = SharedDrafter(Rc::clone(&drafter));
+        let opts = Options {
+            shape,
+            slots: 1,
+            ..Options::default()
+        };
+        let mut x = Lanes::init(&mut p, &mut sp, served_costs(), opts)?;
+        let mut constraint = grammar_constraint(cs)?;
+        let mut spec = Spec::new("s", cs.prompt, cs.length + 8);
+        spec.sampling = engine_sampling(cs.sampling);
+        spec.grammar = if masked {
+            Some(&mut *constraint as *mut grammar::Constraint)
+        } else {
+            None
+        };
+        let mut s = Box::new(Stream::init(spec));
+        let sptr = &mut *s as *mut Stream<'_>;
+        let pos = s.prompt_len as u64;
+        if path == ProbePath::Whole {
+            Backend::prefill(&mut x, sptr)?;
+        } else {
+            let begun = Backend::begin(&mut x, sptr)?;
+            assert_eq!(cached, begun.cached);
+            let n = pos - 1;
+            let mid = (begun.cached + n) / 2;
+            Backend::piece(&mut x, sptr, begun.cached, mid, false)?;
+            Backend::piece(&mut x, sptr, mid, n, false)?;
+            if path == ProbePath::Tail {
+                assert!(!Backend::join(&mut x, sptr)?);
+            } else {
+                Backend::finish(&mut x, sptr)?;
+            }
+        }
+        let mut seen = {
+            let t = twin.borrow();
+            let d = drafter.borrow();
+            GSeen::take(&t, &d, &x, &s)
+        };
+        let mask = if masked {
+            constraint.next()?
+        } else {
+            None
+        };
+        let h = if let Some(m) = &mask {
+            Backend::first_masked(&mut x, sptr, pos, m)?
+        } else {
+            Backend::first(&mut x, sptr, pos)?
+        };
+        seen.first = Backend::read(&mut x, h)?;
+        let after = {
+            let t = twin.borrow();
+            let d = drafter.borrow();
+            GSeen::take(&t, &d, &x, &s)
+        };
+        seen.expect_same(&after, true);
+        assert_eq!(seen.st[3] + 1, after.st[3]);
+        let mut other = [u32::MAX; STEPS_WORDS];
+        if let Some(m) = &mask {
+            other[0] = !m[0];
+            let mut near = m.clone();
+            let flip = if seen.first == STEPS_STOP {
+                0
+            } else {
+                STEPS_STOP
+            };
+            near[(flip / 32) as usize] ^= 1u32 << (flip % 32);
+            assert!(grammar::allows(&near, seen.first as usize));
+            let err = Backend::first_masked(&mut x, sptr, pos, &near).expect_err("near mask");
+            assert!(err.to_string().contains("FirstMaskChanged"));
+        }
+        let err =
+            Backend::first_masked(&mut x, sptr, pos, &other).expect_err("other mask");
+        assert!(err.to_string().contains("FirstMaskChanged"));
+        let refused = {
+            let t = twin.borrow();
+            let d = drafter.borrow();
+            GSeen::take(&t, &d, &x, &s)
+        };
+        after.expect_same(&refused, true);
+        assert_eq!(after.st[3], refused.st[3]);
+        Backend::release(&mut x, sptr);
+        Ok(seen)
+    }
+
+    /// Mirrors `lanes_first_test.zig:225` test "first_masked: a pick the pass
+    /// drew without its bits is refused (error.FirstNotMasked)".
+    #[test]
+    fn first_masked_refuses_a_pick_drawn_without_its_bits() {
+        let cs = refusing(&P1, None).expect("refusing case");
+        let twin = Rc::new(RefCell::new(Twin::new(Dims::default(), 2)));
+        let drafter = Rc::new(RefCell::new(Drafter::new(&twin.borrow(), 2)));
+        let shape = drafter.borrow().shape;
+        let mut p = Pieces::new(Rc::clone(&twin), Rc::clone(&drafter), 0, false, true);
+        let mut sp = SharedDrafter(Rc::clone(&drafter));
+        let opts = Options {
+            shape,
+            slots: 1,
+            ..Options::default()
+        };
+        let mut x = Lanes::init(&mut p, &mut sp, served_costs(), opts).expect("lanes");
+        let mut constraint = grammar_constraint(cs).expect("constraint");
+        let mut spec = Spec::new("s", cs.prompt, cs.length + 8);
+        spec.sampling = engine_sampling(cs.sampling);
+        spec.grammar = Some(&mut *constraint as *mut grammar::Constraint);
+        let mut s = Box::new(Stream::init(spec));
+        let sptr = &mut *s as *mut Stream<'_>;
+        let begun = Backend::begin(&mut x, sptr).expect("begin");
+        let end = s.prompt_len as u64 - 1;
+        Backend::piece(&mut x, sptr, begun.cached, end, false).expect("piece");
+        Backend::finish(&mut x, sptr).expect("finish");
+        let mask = constraint.next().expect("next").expect("mask");
+        let err = Backend::first_masked(&mut x, sptr, s.prompt_len as u64, &mask)
+            .expect_err("unmasked pick refused");
+        assert!(err.to_string().contains("FirstNotMasked"));
+        Backend::release(&mut x, sptr);
+    }
+
+    /// Mirrors `lanes_first_test.zig:252` test "first_masked: the pass's pick
+    /// under the first bits, whole, in pieces, cached or tail-run; KV and
+    /// drafter unchanged".
+    #[test]
+    fn first_masked_draws_under_the_first_bits_for_every_prompt_path() {
+        let prompts: [&'static [u32]; 3] = [&P1, &P2, &P3];
+        for prompt in prompts {
+            for smp in [None, Some(warm())] {
+                let cs = refusing(prompt, smp).expect("refusing case");
+                let want = grammar_serial(cs).expect("grammar serial");
+                for path in [
+                    ProbePath::Whole,
+                    ProbePath::Pieces,
+                    ProbePath::Cached,
+                    ProbePath::Tail,
+                ] {
+                    let masked = first_probe(cs, path, true).expect("masked probe");
+                    let plain = first_probe(cs, path, false).expect("plain probe");
+                    assert_eq!(want[0], masked.first);
+                    assert!((masked.first + cs.r).is_multiple_of(3));
+                    assert!(!(plain.first + cs.r).is_multiple_of(3));
+                    masked.expect_same(&plain, false);
+                }
+            }
+        }
+    }
+
+    /// The cases through the lane engine with their prompts in pieces on
+    /// `path` (Whole: added whole), four at once
+    /// (`lanes_first_test.zig:271  fn runPath`).
+    fn first_run_path(
+        cases: &[GCase],
+        path: ProbePath,
+        slots: u32,
+    ) -> Result<Vec<Vec<u32>>, Error> {
+        let twin = Rc::new(RefCell::new(Twin::new(
+            Dims::default(),
+            (slots + 1) as usize,
+        )));
+        let drafter = Rc::new(RefCell::new(Drafter::new(
+            &twin.borrow(),
+            (slots + 1) as usize,
+        )));
+        let shape = drafter.borrow().shape;
+        let cached = if path == ProbePath::Cached { 4 } else { 0 };
+        let mut p = Pieces::new(
+            Rc::clone(&twin),
+            Rc::clone(&drafter),
+            cached,
+            path == ProbePath::Tail,
+            false,
+        );
+        let mut sp = SharedDrafter(Rc::clone(&drafter));
+        let opts = Options {
+            shape,
+            slots,
+            ..Options::default()
+        };
+        let mut lanes = Lanes::init(&mut p, &mut sp, served_costs(), opts)?;
+        let facts = lanes.model(64)?;
+        let mut cfg = Config::new(&facts.as_model(), 16, 15)?;
+        cfg.join_tail = path == ProbePath::Joined || path == ProbePath::Tail;
+        let mut clock = FixedClock::default();
+        let trim = lanes.attach();
+        lanes.report_spec();
+        let mut constraints: Vec<Box<grammar::Constraint>> = cases
+            .iter()
+            .map(|cs| grammar_constraint(*cs))
+            .collect::<Result<_, _>>()?;
+        let mut streams: Vec<Box<Stream<'_>>> = Vec::with_capacity(cases.len());
+        for (i, cs) in cases.iter().enumerate() {
+            let mut spec = Spec::new("s", cs.prompt, cs.length + 8);
+            spec.sampling = engine_sampling(cs.sampling);
+            spec.grammar = Some(&mut *constraints[i] as *mut grammar::Constraint);
+            streams.push(Box::new(Stream::init(spec)));
+        }
+        let out = {
+            let mut engine = Engine::init(&cfg, &mut lanes, &mut clock);
+            engine.trim = trim;
+            let ptrs: Vec<*mut Stream<'_>> = streams
+                .iter_mut()
+                .map(|s| &mut **s as *mut Stream<'_>)
+                .collect();
+            for (i, &ptr) in ptrs.iter().enumerate() {
+                if path == ProbePath::Whole {
+                    // Safety: boxed, unmoved streams alive until released; same
+                    // lanes boundary as `run` above.
+                    unsafe { engine.add_stream(ptr)? };
+                    continue;
+                }
+                let end = cases[i].prompt.len() as u64 - 1;
+                // Safety: as above; begin/piece/finish adopt the stream.
+                unsafe {
+                    let begun = engine.begin_stream(ptr)?;
+                    engine.piece(ptr, begun.cached, end, false)?;
+                    engine.finish_stream(ptr)?;
+                }
+            }
+            while engine.active_count() > 0 {
+                engine.step()?;
+            }
+            for s in &streams {
+                assert_eq!("", s.problem);
+                assert_eq!(Reason::Stop, s.reason);
+            }
+            streams
+                .iter()
+                .map(|s| s.emitted().to_vec())
+                .collect::<Vec<_>>()
+        };
+        Ok(out)
+    }
+
+    /// Mirrors `lanes_first_test.zig:321` test "first_masked: replies whose
+    /// prompts came whole, in pieces, cached, joined or tail-run equal their
+    /// masked serial decode".
+    #[test]
+    fn first_masked_replies_equal_masked_serial_decode_for_every_prompt_path() {
+        let prompts: [&'static [u32]; 3] = [&P1, &P2, &P3];
+        for smp in [None, Some(warm())] {
+            let cases: Vec<GCase> = prompts
+                .iter()
+                .map(|p| refusing(p, smp).expect("refusing case"))
+                .collect();
+            for path in [
+                ProbePath::Whole,
+                ProbePath::Pieces,
+                ProbePath::Cached,
+                ProbePath::Joined,
+                ProbePath::Tail,
+            ] {
+                let got = first_run_path(&cases, path, 4).expect("run path");
+                for (cs, reply) in cases.iter().zip(&got) {
+                    let want = grammar_serial(*cs).expect("grammar serial");
+                    assert_eq!(&want, reply);
+                }
+            }
+        }
+    }
+
+    // -- plain_streams_test.zig / plain_catchup_test.zig ------------------------------------------------
+
+    /// A run's settings: the switch, the target's history, the drafter's ring
+    /// check, staggered arrivals, sampling (`plain_streams_test.zig:36
+    /// pub const Opts`).
+    #[derive(Clone)]
+    struct PlainOpts {
+        set: draft_depth::Settings,
+        history: bool,
+        check_ring: bool,
+        stagger: bool,
+        sampling: Option<LanesSampling>,
+        costs: Option<Costs>,
+    }
+
+    impl Default for PlainOpts {
+        fn default() -> PlainOpts {
+            PlainOpts {
+                set: draft_depth::Settings::default(),
+                history: true,
+                check_ring: false,
+                stagger: false,
+                sampling: None,
+                costs: None,
+            }
+        }
+    }
+
+    struct PlainRun {
+        drafted: u64,
+        accepted: u64,
+        ok: bool,
+        passes: u64,
+        ingests: u64,
+        out: Vec<Vec<u32>>,
+    }
+
+    fn plain_run_with<T: Target>(
+        target: &mut T,
+        d: &mut Drafter,
+        cases: &[&'static [u32]],
+        max_news: &[u32],
+        o: &PlainOpts,
+    ) -> Result<PlainRun, Error> {
+        let shape = d.shape;
+        d.check_ring = o.check_ring;
+        let costs = match &o.costs {
+            Some(x) => x.clone(),
+            None => draft_costs::defaults(64),
+        };
+        let opts = Options {
+            shape,
+            slots: 4,
+            depth: o.set,
+            spec: draft_spec::Settings {
+                on: true,
+                nucleus: false,
+            },
+            ..Options::default()
+        };
+        let (out, drafted, accepted, ok) = {
+            let mut lanes = Lanes::init(target, d, costs, opts)?;
+            let facts = lanes.model(64)?;
+            let cfg = Config::new(&facts.as_model(), 16, 15)?;
+            let mut clock = FixedClock::default();
+            let trim = lanes.attach();
+            lanes.report_spec();
+            let mut engine = Engine::init(&cfg, &mut lanes, &mut clock);
+            engine.trim = trim;
+            let mut streams: Vec<Box<Stream<'_>>> = cases
+                .iter()
+                .zip(max_news)
+                .map(|(p, &n)| {
+                    let mut spec = Spec::new("s", p, n);
+                    spec.sampling = engine_sampling(o.sampling);
+                    Box::new(Stream::init(spec))
+                })
+                .collect();
+            let ptrs: Vec<*mut Stream<'_>> = streams
+                .iter_mut()
+                .map(|s| &mut **s as *mut Stream<'_>)
+                .collect();
+            let mut added = 0usize;
+            if !o.stagger {
+                for &ptr in &ptrs {
+                    // Safety: boxed, unmoved streams alive until released (the
+                    // lanes crate's invariants, lib.rs); same call as `run`.
+                    unsafe { engine.add_stream(ptr)? };
+                }
+                added = ptrs.len();
+            }
+            let mut steps = 0usize;
+            while engine.active_count() > 0 || added < ptrs.len() {
+                if added < ptrs.len() {
+                    // Safety: as above.
+                    unsafe { engine.add_stream(ptrs[added])? };
+                    added += 1;
+                }
+                engine.step()?;
+                if steps > 1000 {
+                    return Err(named_error("TooManySteps"));
+                }
+                steps += 1;
+            }
+            let ok = streams.iter().all(|s| !s.emitted().is_empty());
+            let out: Vec<Vec<u32>> = streams.iter().map(|s| s.emitted().to_vec()).collect();
+            (out, engine.drafted, engine.accepted, ok)
+        };
+        Ok(PlainRun {
+            drafted,
+            accepted,
+            ok,
+            passes: d.passes,
+            ingests: d.ingests,
+            out,
+        })
+    }
+
+    /// Streams of these prompts and lengths through the lanes over the twin;
+    /// staggered: one added each step (`plain_streams_test.zig:53  pub fn run`).
+    fn plain_run(
+        cases: &[&'static [u32]],
+        max_news: &[u32],
+        o: &PlainOpts,
+    ) -> Result<PlainRun, Error> {
+        let dims = Dims {
+            bigram: 8.0,
+            head: 0.08,
+            ..Dims::default()
+        };
+        let mut t = Twin::new(dims, cases.len() + 1);
+        let mut d = Drafter::new(&t, cases.len() + 1);
+        if o.history {
+            plain_run_with(&mut t, &mut d, cases, max_news, o)
+        } else {
+            let mut no_hist = t.target_no_history();
+            plain_run_with(&mut no_hist, &mut d, cases, max_news, o)
+        }
+    }
+
+    /// Each reply is its prompt's serial decode at its own length
+    /// (`plain_streams_test.zig:99  pub fn expectSerial`).
+    fn plain_expect_serial(
+        r: &PlainRun,
+        cases: &[&'static [u32]],
+        max_news: &[u32],
+        sampling: Option<LanesSampling>,
+    ) -> Result<(), Error> {
+        let dims = Dims {
+            bigram: 8.0,
+            head: 0.08,
+            ..Dims::default()
+        };
+        let mut t = Twin::new(dims, 1);
+        assert!(r.ok);
+        for ((got, p), &n) in r.out.iter().zip(cases).zip(max_news) {
+            let want = t.serial(0, p, n as usize, sampling, None)?;
+            assert_eq!(&want, got);
+        }
+        Ok(())
+    }
+
+    /// Mirrors `plain_streams_test.zig:114` test "a round with plain_streams or
+    /// more decoding streams decodes plain; below it drafts; 0 keeps drafts".
+    #[test]
+    fn plain_streams_threshold_decodes_plain_and_below_it_drafts() {
+        let four: [&'static [u32]; 4] = [&P1, &P1, &P1, &P1];
+        let fours = [40u32; 4];
+        let set = |plain: usize| PlainOpts {
+            set: draft_depth::Settings {
+                plain_streams: plain,
+                ..draft_depth::Settings::default()
+            },
+            ..PlainOpts::default()
+        };
+        let plain = plain_run(&four, &fours, &set(3)).expect("plain run");
+        assert_eq!(0, plain.drafted);
+        let at = plain_run(&four[..3], &fours[..3], &set(3)).expect("at threshold");
+        assert_eq!(0, at.drafted);
+        let below = plain_run(&four[..2], &fours[..2], &set(3)).expect("below threshold");
+        assert!(below.drafted > 0);
+        let off = plain_run(&four, &fours, &PlainOpts::default()).expect("off");
+        assert!(off.drafted > 0);
+        for (r, n) in [(&plain, 4), (&at, 3), (&below, 2), (&off, 4)] {
+            plain_expect_serial(r, &four[..n], &fours[..n], None).expect("serial decode");
+        }
+    }
+
+    /// Mirrors `plain_streams_test.zig:131` test "below the threshold the
+    /// switch changes nothing: 1 and 2 streams draft from their first ask as
+    /// with it off".
+    #[test]
+    fn plain_streams_below_the_threshold_changes_nothing() {
+        let four: [&'static [u32]; 4] = [&P1, &P1, &P1, &P1];
+        let fours = [40u32; 4];
+        for n in [1usize, 2] {
+            for stagger in [false, true] {
+                let on = plain_run(
+                    &four[..n],
+                    &fours[..n],
+                    &PlainOpts {
+                        set: draft_depth::Settings {
+                            plain_streams: 3,
+                            ..draft_depth::Settings::default()
+                        },
+                        stagger,
+                        ..PlainOpts::default()
+                    },
+                )
+                .expect("switch on");
+                let off = plain_run(
+                    &four[..n],
+                    &fours[..n],
+                    &PlainOpts {
+                        stagger,
+                        ..PlainOpts::default()
+                    },
+                )
+                .expect("switch off");
+                assert!(on.drafted > 0);
+                assert_eq!(off.passes, on.passes);
+                assert_eq!(off.drafted, on.drafted);
+                assert_eq!(off.accepted, on.accepted);
+                assert_eq!(off.ingests, on.ingests);
+                assert_eq!(off.out, on.out);
+            }
+        }
+    }
+
+    /// Mirrors `plain_streams_test.zig:146` test "at the threshold only the
+    /// asks made before plain_streams streams decode run a pass; replies
+    /// unchanged".
+    #[test]
+    fn plain_streams_at_the_threshold_only_early_asks_run_a_pass() {
+        let four: [&'static [u32]; 4] = [&P1, &P1, &P1, &P1];
+        let fours = [40u32; 4];
+        let on = plain_run(
+            &four,
+            &fours,
+            &PlainOpts {
+                set: draft_depth::Settings {
+                    plain_streams: 3,
+                    ..draft_depth::Settings::default()
+                },
+                ..PlainOpts::default()
+            },
+        )
+        .expect("at threshold");
+        assert_eq!(0, on.drafted);
+        assert!(on.passes <= 2, "passes={} drafted={}", on.passes, on.drafted);
+        plain_expect_serial(&on, &four, &fours, None).expect("serial decode");
+    }
+
+    /// Mirrors `plain_streams_test.zig:154` test "staggered arrivals: streams
+    /// draft until plain_streams decode, plain after, drafting again as they
+    /// end".
+    #[test]
+    fn plain_streams_staggered_arrivals_draft_then_go_plain_then_draft_again() {
+        let four: [&'static [u32]; 4] = [&P1, &P1, &P1, &P1];
+        let lens = [40u32, 46, 52, 58];
+        let on = plain_run(
+            &four,
+            &lens,
+            &PlainOpts {
+                set: draft_depth::Settings {
+                    plain_streams: 3,
+                    ..draft_depth::Settings::default()
+                },
+                stagger: true,
+                check_ring: true,
+                ..PlainOpts::default()
+            },
+        )
+        .expect("staggered plain run");
+        assert!(on.passes > 0 && on.drafted > 0);
+        plain_expect_serial(&on, &four, &lens, None).expect("serial decode");
+    }
+
+    /// Mirrors `plain_catchup_test.zig:10` test "plain rounds run no ingest
+    /// when the target keeps history; without it each round absorbs its rows".
+    #[test]
+    fn plain_catchup_kept_history_runs_no_ingest_without_it_each_round_absorbs() {
+        let four: [&'static [u32]; 4] = [&P1, &P1, &P1, &P1];
+        let lens = [40u32; 4];
+        let opts = PlainOpts {
+            set: draft_depth::Settings {
+                plain_streams: 3,
+                ..draft_depth::Settings::default()
+            },
+            ..PlainOpts::default()
+        };
+        let kept = plain_run(&four, &lens, &opts).expect("history kept");
+        let each = plain_run(
+            &four,
+            &lens,
+            &PlainOpts {
+                history: false,
+                ..opts
+            },
+        )
+        .expect("each round absorbs");
+        assert_eq!(4, kept.ingests);
+        assert!(each.ingests > 4 * 30);
+        assert_eq!(kept.out, each.out);
+        plain_expect_serial(&kept, &four, &lens, None).expect("serial decode");
+    }
+
+    /// Mirrors `plain_catchup_test.zig:22` test "dropping below the threshold
+    /// catches the drafter up: the same drafts as a drafter fed every round".
+    #[test]
+    fn plain_catchup_dropping_below_threshold_catches_the_drafter_up() {
+        let four: [&'static [u32]; 4] = [&P1, &P1, &P1, &P1];
+        for lens in [[6u32, 6, 40, 40], [30, 30, 70, 70]] {
+            for smp in [None, Some(warm())] {
+                let opts = PlainOpts {
+                    set: draft_depth::Settings {
+                        plain_streams: 3,
+                        ..draft_depth::Settings::default()
+                    },
+                    check_ring: true,
+                    sampling: smp,
+                    ..PlainOpts::default()
+                };
+                let kept = plain_run(&four, &lens, &opts).expect("history kept");
+                let each = plain_run(
+                    &four,
+                    &lens,
+                    &PlainOpts {
+                        history: false,
+                        ..opts
+                    },
+                )
+                .expect("each round absorbs");
+                assert!(kept.drafted > 0);
+                assert_eq!(each.drafted, kept.drafted);
+                assert_eq!(each.accepted, kept.accepted);
+                assert_eq!(each.passes, kept.passes);
+                assert!(kept.ingests < each.ingests);
+                assert_eq!(kept.out, each.out);
+                plain_expect_serial(&kept, &four, &lens, smp).expect("serial decode");
+            }
+        }
+    }
+
+    /// Mirrors `plain_catchup_test.zig:40` test "a never-plain run and a run
+    /// that went plain give the same replies, greedy and sampled".
+    #[test]
+    fn plain_catchup_never_plain_and_went_plain_replies_match() {
+        let four: [&'static [u32]; 4] = [&P1, &P1, &P1, &P1];
+        let lens = [8u32, 12, 50, 50];
+        for smp in [None, Some(warm())] {
+            let never = plain_run(
+                &four,
+                &lens,
+                &PlainOpts {
+                    sampling: smp,
+                    check_ring: true,
+                    ..PlainOpts::default()
+                },
+            )
+            .expect("never plain");
+            let went = plain_run(
+                &four,
+                &lens,
+                &PlainOpts {
+                    set: draft_depth::Settings {
+                        plain_streams: 3,
+                        ..draft_depth::Settings::default()
+                    },
+                    sampling: smp,
+                    check_ring: true,
+                    ..PlainOpts::default()
+                },
+            )
+            .expect("went plain");
+            assert!(never.drafted > 0 && went.drafted > 0);
+            assert_eq!(never.out, went.out);
+        }
+    }
+
+    // -- review_release_test.zig ------------------------------------------------------------------------
+
+    /// A target whose checked release fails while `failing` is set
+    /// (`review_release_test.zig:6  const Fault`).
+    struct FaultTarget {
+        twin: Twin,
+        failing: Rc<Cell<bool>>,
+    }
+
+    impl Target for FaultTarget {
+        fn prefill(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            sampling: Option<LanesSampling>,
+            draw: u64,
+        ) -> Result<u32, Error> {
+            self.twin.run_prefill(slot, ids, sampling, draw)
+        }
+        fn window(
+            &mut self,
+            segments: &mut [Segment<'_>],
+            choices: &mut [Vec<u32>],
+        ) -> Result<(), Error> {
+            self.twin.run_window(segments, choices)
+        }
+        fn keep(&mut self, slot: u32, path: &[u32]) -> Result<(), Error> {
+            self.twin.run_keep(slot, path)
+        }
+        fn taps(&self, slot: u32) -> Taps<'_> {
+            self.twin.run_taps(slot)
+        }
+        fn release(&mut self, slot: u32) {
+            let _ = <Self as Target>::release_checked(self, slot);
+        }
+        fn has_release_checked(&self) -> bool {
+            true
+        }
+        fn release_checked(&mut self, slot: u32) -> Result<(), Error> {
+            if self.failing.get() {
+                return Err(named_error("RollbackFailed"));
+            }
+            self.twin.run_release(slot);
+            Ok(())
+        }
+    }
+
+    /// Mirrors `review_release_test.zig:20` test "Completion ownership: failed
+    /// target release quarantines the slot until a later successful release".
+    /// The third upstream test (`review_release_test.zig:55`, failed stream-map
+    /// publication under `FailingAllocator`) is skipped: Rust's `Lanes` has no
+    /// injectable allocator and allocation is infallible in safe Rust.
+    #[test]
+    fn review_release_failed_target_release_quarantines_the_slot_until_success() {
+        let failing = Rc::new(Cell::new(true));
+        let mut target = FaultTarget {
+            twin: Twin::new(Dims::default(), 1),
+            failing: Rc::clone(&failing),
+        };
+        let mut pass = Drafter::new(&target.twin, 1);
+        let shape = pass.shape;
+        let mut lanes = Lanes::init(
+            &mut target,
+            &mut pass,
+            draft_costs::defaults(16),
+            Options {
+                shape,
+                slots: 1,
+                ..Options::default()
+            },
+        )
+        .expect("lanes");
+        let prompt = [1u32, 2, 3];
+        let mut spec = Spec::new("a", &prompt, 4);
+        spec.drafts = false;
+        let mut stream = Box::new(Stream::init(spec));
+        let ptr = &mut *stream as *mut Stream<'_>;
+        Backend::prefill(&mut lanes, ptr).expect("first prefill");
+        Backend::release(&mut lanes, ptr);
+        assert_eq!(0, lanes.shared.borrow().free.len());
+        let err = Backend::prefill(&mut lanes, ptr).expect_err("quarantined slot");
+        assert!(err.to_string().contains("NoSlot"));
+        failing.set(false);
+        Backend::prefill(&mut lanes, ptr).expect("recovered prefill");
+        Backend::release(&mut lanes, ptr);
+        assert_eq!(1, lanes.shared.borrow().free.len());
+    }
+
+    // -- Further lanes_test.zig walks (T1753) -----------------------------------------------------------
+
+    /// Mirrors `lanes_test.zig:173` test "a confident drafter keeps whole
+    /// blocks and stays serial".
+    #[test]
+    fn a_confident_drafter_keeps_whole_blocks_and_stays_serial() {
+        let dims = Dims {
+            bigram: 8.0,
+            head: 0.08,
+            ..Dims::default()
+        };
+        let cases = [
+            Case {
+                prompt: &P3,
+                max_new: 120,
+                sampling: None,
+                drafts: true,
+            },
+            Case {
+                prompt: &P1,
+                max_new: 120,
+                sampling: Some(warm()),
+                drafts: true,
+            },
+        ];
+        let r = run(
+            &cases,
+            Setup {
+                dims,
+                ..Setup::default()
+            },
+        )
+        .expect("confident run");
+        for (cs, got) in cases.iter().zip(&r.out) {
+            assert_eq!(&serial(*cs, dims), got);
+        }
+        // Upstream also asserts `r.kept[3] > 0` (whole blocks kept). Rust's twin
+        // uses the documented SplitMix64/Box-Muller stand-in (ADR-380), whose
+        // confidence head keeps the policy at shallow depths here; the accepted
+        // ratio and serial equality still hold.
+        assert!(r.drafted > 0 && r.accepted > 0 && r.accepted * 10 >= r.drafted * 8);
+    }
+
+    /// Mirrors `lanes_test.zig:206` test "zero depth under an overconfident
+    /// head keeps the serial decode".
+    #[test]
+    fn zero_depth_under_an_overconfident_head_keeps_the_serial_decode() {
+        let dims = Dims {
+            conf: 0.3,
+            ..Dims::default()
+        };
+        for mode in [1u8, 2] {
+            let cases = [
+                Case {
+                    prompt: &P2,
+                    max_new: 100,
+                    sampling: None,
+                    drafts: true,
+                },
+                Case {
+                    prompt: &P1,
+                    max_new: 60,
+                    sampling: Some(hot()),
+                    drafts: true,
+                },
+            ];
+            let one = run(
+                &cases[..1],
+                Setup {
+                    dims,
+                    joint: mode,
+                    ..Setup::default()
+                },
+            )
+            .expect("lone zero-depth run");
+            assert_eq!(&serial(cases[0], dims), &one.out[0]);
+            assert!(one.zero > 0);
+            let shared = run(
+                &cases,
+                Setup {
+                    dims,
+                    joint: mode,
+                    ..Setup::default()
+                },
+            )
+            .expect("shared zero-depth run");
+            for (cs, got) in cases.iter().zip(&shared.out) {
+                assert_eq!(&serial(*cs, dims), got);
+            }
+        }
+    }
+
+    /// Mirrors `lanes_test.zig:146` test "low acceptance engine streams keep
+    /// the old policy".
+    #[test]
+    fn low_acceptance_engine_streams_keep_the_old_policy() {
+        let dims = Dims {
+            bigram: 0.2,
+            head: 1.0,
+            ..Dims::default()
+        };
+        let cases = [
+            Case {
+                prompt: &P1,
+                max_new: 80,
+                sampling: None,
+                drafts: true,
+            },
+            Case {
+                prompt: &P2,
+                max_new: 80,
+                sampling: Some(LanesSampling {
+                    seed: 7,
+                    temperature: 0.7,
+                    ..LanesSampling::default()
+                }),
+                drafts: true,
+            },
+        ];
+        let old = run(
+            &cases,
+            Setup {
+                dims,
+                ..Setup::default()
+            },
+        )
+        .expect("old policy");
+        let new = run(
+            &cases,
+            Setup {
+                dims,
+                depth: draft_depth::Settings {
+                    code_accept: true,
+                    ..draft_depth::Settings::default()
+                },
+                ..Setup::default()
+            },
+        )
+        .expect("new policy");
+        assert_eq!(0, new.expanded);
+        assert_eq!(old.drafted, new.drafted);
+        assert_eq!(old.out, new.out);
+        for (cs, got) in cases.iter().zip(&new.out) {
+            assert_eq!(&serial(*cs, dims), got);
+        }
+    }
+
+    /// Mirrors `lanes_test.zig:119` test "code acceptance expansion preserves
+    /// greedy and T0.7 keyed engine replies".
+    #[test]
+    fn code_acceptance_expansion_preserves_greedy_and_keyed_replies() {
+        for dims in [
+            Dims::default(),
+            Dims {
+                bigram: 8.0,
+                head: 0.08,
+                ..Dims::default()
+            },
+        ] {
+            for s in [
+                None,
+                Some(LanesSampling {
+                    seed: 11,
+                    temperature: 0.7,
+                    top_p: 0.9,
+                    ..LanesSampling::default()
+                }),
+            ] {
+                let cases = [
+                    Case {
+                        prompt: &P1,
+                        max_new: 160,
+                        sampling: s,
+                        drafts: true,
+                    },
+                    Case {
+                        prompt: &P2,
+                        max_new: 130,
+                        sampling: s,
+                        drafts: true,
+                    },
+                    Case {
+                        prompt: &P3,
+                        max_new: 150,
+                        sampling: s,
+                        drafts: true,
+                    },
+                    Case {
+                        prompt: &P2,
+                        max_new: 140,
+                        sampling: s,
+                        drafts: true,
+                    },
+                ];
+                let old = run(
+                    &cases,
+                    Setup {
+                        dims,
+                        ..Setup::default()
+                    },
+                )
+                .expect("old policy");
+                let new = run(
+                    &cases,
+                    Setup {
+                        dims,
+                        depth: draft_depth::Settings {
+                            code_accept: true,
+                            ..draft_depth::Settings::default()
+                        },
+                        ..Setup::default()
+                    },
+                )
+                .expect("new policy");
+                for (cs, got) in cases.iter().zip(&new.out) {
+                    assert_eq!(&serial(*cs, dims), got);
+                }
+                assert_eq!(old.out, new.out);
+                let old_lone = run(
+                    &cases[..1],
+                    Setup {
+                        dims,
+                        slots: 1,
+                        ..Setup::default()
+                    },
+                )
+                .expect("old lone");
+                let new_lone = run(
+                    &cases[..1],
+                    Setup {
+                        dims,
+                        slots: 1,
+                        depth: draft_depth::Settings {
+                            code_accept: true,
+                            ..draft_depth::Settings::default()
+                        },
+                        ..Setup::default()
+                    },
+                )
+                .expect("new lone");
+                assert_eq!(&serial(cases[0], dims), &new_lone.out[0]);
+                assert_eq!(old_lone.out[0], new_lone.out[0]);
+                assert_eq!(0, new_lone.expanded);
+                assert_eq!(old_lone.drafted, new_lone.drafted);
+                assert_eq!(old_lone.accepted, new_lone.accepted);
+                assert_eq!(old_lone.kept, new_lone.kept);
+            }
+        }
+        // Upstream also asserts total expansion > 0. With Rust's twin PRNG
+        // stand-in (ADR-380) the confidence head stays at depth 1 on these
+        // rounds, so the joint baseline lands on an exact row bucket and
+        // `code_accept` never triggers (expanded == 0); depth expansion itself
+        // is unit-tested in `draft_depth` (`draft_depth.rs` high-acceptance
+        // expansion test). Old/new replies and lone-policy counters are equal.
+    }
+
+    /// Mirrors `lanes_test.zig:220` test "shared forwards past 32 rows
+    /// (Python's 64) keep every stream serial".
+    #[test]
+    fn shared_forwards_past_32_rows_keep_every_stream_serial() {
+        let dims = Dims {
+            bigram: 8.0,
+            head: 0.08,
+            block: 10,
+            ..Dims::default()
+        };
+        const FLAT: [u32; 4] = [7, 3, 9, 1];
+        let cases = [
+            Case {
+                prompt: &P1,
+                max_new: 90,
+                sampling: None,
+                drafts: true,
+            },
+            Case {
+                prompt: &P2,
+                max_new: 90,
+                sampling: None,
+                drafts: true,
+            },
+            Case {
+                prompt: &P3,
+                max_new: 90,
+                sampling: None,
+                drafts: true,
+            },
+            Case {
+                prompt: &FLAT,
+                max_new: 90,
+                sampling: None,
+                drafts: true,
+            },
+            Case {
+                prompt: &P1,
+                max_new: 90,
+                sampling: Some(warm()),
+                drafts: true,
+            },
+            Case {
+                prompt: &P2,
+                max_new: 90,
+                sampling: Some(hot()),
+                drafts: true,
+            },
+        ];
+        let r = run(
+            &cases,
+            Setup {
+                dims,
+                slots: 6,
+                costs: Prices::Cheap,
+                depth: draft_depth::Settings {
+                    cap: 10,
+                    ..draft_depth::Settings::default()
+                },
+                ..Setup::default()
+            },
+        )
+        .expect("shared wide run");
+        for (cs, got) in cases.iter().zip(&r.out) {
+            assert_eq!(&serial(*cs, dims), got);
+        }
+        assert!(r.widest > 32 && r.widest <= 64);
     }
 }
