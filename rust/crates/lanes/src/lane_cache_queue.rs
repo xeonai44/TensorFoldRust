@@ -23,6 +23,7 @@ use tensorfold_engine::Request;
 struct Facts {
     salt: Option<u64>,
     key: Vec<u32>,
+    key_is_request: bool,
     born: u32,
     background: bool,
     max_tokens: u32,
@@ -40,6 +41,7 @@ struct Facts {
     spans: Vec<Span>,
     marks: Vec<u32>,
     frame: u32,
+    images: &'static [tensorfold_engine::Image<'static>],
     request_gen: u64,
     continuation: bool,
     cache_promise: Room,
@@ -53,10 +55,12 @@ fn facts(h: &LaneHost, job: &Arc<Mutex<Job>>) -> Facts {
     } else {
         Vec::new()
     };
+    let key_is_request = j.key.is_empty();
     let key = j.cache_key().to_vec();
     Facts {
         salt: r.cache_salt(),
         key,
+        key_is_request,
         born: r.born_len(),
         background: r.background,
         max_tokens: r.max_tokens,
@@ -74,6 +78,7 @@ fn facts(h: &LaneHost, job: &Arc<Mutex<Job>>) -> Facts {
         spans,
         marks: j.marks.clone(),
         frame: j.frame,
+        images: r.images,
         request_gen: j.request_gen,
         continuation: r.is_warm_continuation(),
         cache_promise: j.cache_promise,
@@ -150,7 +155,7 @@ impl Snapshot {
             let Some(current_facts) = current_facts.as_ref() else {
                 continue;
             };
-            if !extends_facts(current_facts, &job_facts, e) {
+            if !extends_facts(h, current_facts, &job_facts, e) {
                 continue;
             }
             if let Some(at) = self.replacement
@@ -201,6 +206,7 @@ pub fn lookup(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> Lookup {
     let previous_gen = store.request_generation();
     let next_gen = store.mint_request_gen(false);
     store.set_request_generation(next_gen);
+    let images = crate::cache_images::from_request(job_facts.images);
     let out = store.lookup_user_frame(
         &job_facts.key,
         job_facts.born,
@@ -210,7 +216,7 @@ pub fn lookup(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> Lookup {
         job_facts.shared_prefixes,
         job_facts.chunks,
         &job_facts.spans,
-        &[],
+        &images,
         job_facts.frame,
     );
     store.set_request_generation(previous_gen);
@@ -382,6 +388,7 @@ fn keep_at(
         }
         let held_before = store.held_bytes();
         let slots_before = store.entry_count();
+        let images = crate::cache_images::from_request(job_facts.images);
         let kept = store.keep_born_frame(
             &job_facts.key,
             job_facts.born,
@@ -389,7 +396,7 @@ fn keep_at(
             stream as *mut core::ffi::c_void,
             job_facts.chunks,
             &job_facts.spans,
-            &[],
+            &images,
             job_facts.frame,
         );
         let held_after = store.held_bytes();
@@ -425,7 +432,7 @@ fn keep_at(
 /// and frame match through `e.at`.
 ///
 /// Upstream: `lane_cache_queue.zig:167  fn extends`.
-fn extends_facts(current: &Facts, job: &Facts, e: &EntryMeta) -> bool {
+fn extends_facts(h: &LaneHost, current: &Facts, job: &Facts, e: &EntryMeta) -> bool {
     if e.salt != job.salt {
         return false;
     }
@@ -440,17 +447,26 @@ fn extends_facts(current: &Facts, job: &Facts, e: &EntryMeta) -> bool {
     if e.at as usize >= key.len() || e.tokens.is_empty() || e.tokens.len() > key.len() {
         return false;
     }
-    // Request images are not ported on Request: the empty query must match the
-    // entry's identities, under frame 0.
-    if !crate::cache_images::equal_ids(&e.images, &[], e.tokens.len() as u32) {
+    let images = crate::cache_images::from_request(job.images);
+    if !crate::cache_images::equal(&e.images, &images, e.tokens.len() as u32) {
         return false;
     }
     if !cache_modes::equal(&e.decode_spans, &job.spans, e.at) {
         return false;
     }
-    let frame = 0;
+    // A queued image job has not prepared its frame key yet; compare the same
+    // first word without allocating it (lane_cache_queue.zig:177-183).
+    let frame = h.frame_of(&images);
     if e.image_frame != frame {
         return false;
+    }
+    if frame != 0 && job.key_is_request {
+        let first = 0x8000_0000
+            | ((tensorfold_core::wyhash::Wyhash::hash(
+                u64::from(frame),
+                &key[0].to_le_bytes(),
+            ) & 0x7fff_ffff) as u32);
+        return e.tokens[0] == first && e.tokens[1..] == key[1..e.tokens.len()];
     }
     e.tokens[..] == key[..e.tokens.len()]
 }
@@ -789,12 +805,12 @@ mod tests {
             image_frame: 0,
             bytes: 1,
         };
-        assert!(extends_facts(&current_facts, &queued_facts, &e));
+        assert!(extends_facts(&host, &current_facts, &queued_facts, &e));
         e.tokens[1] = 99;
-        assert!(!extends_facts(&current_facts, &queued_facts, &e));
+        assert!(!extends_facts(&host, &current_facts, &queued_facts, &e));
         e.tokens[1] = 2;
         e.salt = Some(7);
-        assert!(!extends_facts(&current_facts, &queued_facts, &e));
+        assert!(!extends_facts(&host, &current_facts, &queued_facts, &e));
     }
 
     /// A host-level queued cache follow-up walk adapted from

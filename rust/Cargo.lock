@@ -2037,6 +2037,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tensorfold-core",
+ "tensorfold-dflash",
  "tensorfold-fabric",
  "tensorfold-flashnext",
  "tensorfold-lanes",

@@ -87,11 +87,13 @@ pub struct Blob<'a> {
     pub bytes: &'a [u8],
 }
 
-/// One piece slot the session declares.
+/// One piece slot the session declares (upstream `sessions_gpu.zig:81 Piece`).
 #[derive(Clone, Copy, Debug)]
 pub struct Piece<'a> {
     pub role: &'a str,
     pub len: usize,
+    /// A stacked role's stride (`0` when the role is not stacked).
+    pub stride: u64,
 }
 
 /// The host session fields `validate` reads.
@@ -247,6 +249,7 @@ mod tests {
             let pieces = [Piece {
                 role: self.role,
                 len: self.declared_len,
+                stride: 0,
             }];
             let view = SessionView {
                 vocab: VOCAB,
@@ -325,6 +328,7 @@ mod tests {
         let pieces = [Piece {
             role: ROLE,
             len: 4,
+            stride: 0,
         }];
         let view = SessionView {
             vocab: VOCAB,

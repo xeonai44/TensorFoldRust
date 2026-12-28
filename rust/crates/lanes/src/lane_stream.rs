@@ -38,6 +38,10 @@ pub(crate) struct Facts {
     pub chunks: &'static [u32],
     pub logprobs: Option<u8>,
     pub penalties: crate::sampling::Penalties,
+    pub images: &'static [tensorfold_engine::Image<'static>],
+    pub cache_key: &'static [u32],
+    pub cache_salt: Option<u64>,
+    pub scope: u64,
 }
 
 impl Facts {
@@ -60,6 +64,10 @@ impl Facts {
                 presence: r.penalties.presence,
                 frequency: r.penalties.frequency,
             },
+            images: r.images,
+            cache_key: r.cache_key(),
+            cache_salt: r.cache_salt(),
+            scope: r.scope,
         }
     }
 }
@@ -93,16 +101,59 @@ impl crate::stream::CancelCheck for CancelCheck {
 ///
 /// Upstream: `lane_stream.zig:17  pub fn open`.
 pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
+    let facts: Facts = {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        let mut facts = Facts::of(&j.request);
+        // The request's own stop check moves into the stream (the request's
+        // stop policy is called on the engine thread; upstream's stream holds
+        // the pointer).
+        facts.stop = j.request.stop.take();
+        facts
+    };
+    // A family may skip image warm passes before any cache lookup or backend
+    // call (upstream lane_stream.zig:20).
+    let warm_images = h
+        .core
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .backend
+        .warm_images();
+    if !warm_images
+        && h.info.warm_turns
+        && facts.background
+        && facts.max_tokens == 0
+        && !facts.images.is_empty()
+    {
+        return !crate::lane_host_end::cancel(h, job);
+    }
+    // #2349's scoped lookup is not wired in the Rust host: a scoped request
+    // never falls back to the shared store (upstream lane_job.zig promptStore).
+    let shared_store = facts.scope == 0 && h.cache_handle().is_some();
+    // A family's image frame and effective cache key, before the lookup
+    // (upstream lane_stream.zig:77): exact frame, compact key word hash.
+    let stream_images = crate::cache_images::from_request(facts.images);
+    let frame = h.frame_of(&stream_images);
+    if shared_store && frame != 0 && !facts.cache_key.is_empty() {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        j.frame = frame;
+        let mut key = facts.cache_key.to_vec();
+        let first = tensorfold_core::wyhash::Wyhash::hash(
+            u64::from(frame),
+            &key[0].to_le_bytes(),
+        );
+        key[0] = 0x8000_0000 | ((first & 0x7fff_ffff) as u32);
+        j.key = key;
+    }
     // The prompt cache's lookup (lane_host.zig:339-345), through the queued
     // snapshot guard: the kept state the backend restores, the marks its pass
     // keeps at. The entry stays alive until its pass reports.
-    let lookup = if h.cache_handle().is_some() {
+    let lookup = if shared_store {
         Some(crate::lane_cache_queue::lookup(h, job))
     } else {
         None
     };
     let mut reuse = Reuse::default();
-    let facts: Facts = {
+    {
         let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
         if let (Some(store), Some(l)) = (h.cache_handle().cloned(), lookup) {
             let saved = l.entry.map(|id| store.lock().unwrap().saved_ptr(id));
@@ -139,13 +190,21 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                 };
             }
         }
-        let mut facts = Facts::of(&j.request);
-        // The request's own stop check moves into the stream (the request's
-        // stop policy is called on the engine thread; upstream's stream holds
-        // the pointer).
-        facts.stop = j.request.stop.take();
-        facts
-    };
+    }
+    // A family's own copy-proposer factory, or the built-in suffix lookup
+    // (`lane_stream.zig:83-85`); a factory refusal ends the job.
+    let proposer: Option<Box<dyn crate::proposer::Proposer>> =
+        match h.make_proposer(facts.prompt, facts.eos) {
+            Some(Ok(p)) => Some(p),
+            Some(Err(_)) => {
+                return !crate::lane_host_end::drop_job(
+                    h,
+                    job,
+                    "the drafter could not start",
+                );
+            }
+            None => None,
+        };
     let job_id = job.lock().unwrap_or_else(|e| e.into_inner()).id;
     let cancel = CancelCheck {
         host: Arc::clone(h),
@@ -172,13 +231,16 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         sampling: facts.sampling,
         drafts: facts.drafts,
         reuse,
-        proposer: Some(Box::new(
-            SuffixLookup::new(Params {
-                min_match: MIN_MATCH,
-                ..Params::default()
-            })
-            .expect("the drafter starts"),
-        )),
+        proposer: Some(match proposer {
+            Some(p) => p,
+            None => Box::new(
+                SuffixLookup::new(Params {
+                    min_match: MIN_MATCH,
+                    ..Params::default()
+                })
+                .expect("the drafter starts"),
+            ),
+        }),
         // The request's own stop check, moved into the stream (the stream's
         // rounds call it on the engine thread).
         stop_check: facts
@@ -200,6 +262,8 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         chunks: facts.chunks,
         logprobs: facts.logprobs,
         penalties: facts.penalties,
+        key: facts.cache_key,
+        cache_salt: facts.cache_salt,
         ..Spec::new(ID, facts.prompt, facts.max_tokens)
     }));
     {
@@ -217,4 +281,210 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     }
     crate::lane_host_load::began(h, job); // the fill shows here
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Config, Model};
+    use crate::fake::Fake;
+    use crate::backend::FixedClock;
+    use crate::lane_host::LaneHost;
+    use crate::lane_rounds::Proposers;
+    use std::sync::Mutex as StdMutex;
+    use tensorfold_engine::{
+        Engine as _, Event, EventSink, Info, Reason, Request,
+    };
+
+    fn leaked(words: &[u32]) -> &'static [u32] {
+        Box::leak(words.to_vec().into_boxed_slice())
+    }
+
+    /// A copy proposer that always proposes two fixed tokens, so a test can
+    /// tell the family's factory was used instead of SuffixLookup.
+    struct Fixed {
+        out: Vec<u32>,
+    }
+
+    impl crate::proposer::Proposer for Fixed {
+        fn propose(&mut self, _context: &[u32], _max_draft: i64) -> Result<&[u32], crate::Error> {
+            Ok(&self.out)
+        }
+        fn last_match(&self) -> i64 {
+            0
+        }
+        fn observe(&mut self, _proposed: i64, _accepted: i64) {}
+    }
+
+    type Calls = Arc<StdMutex<Vec<(Vec<u32>, Vec<u32>)>>>;
+
+    struct Factory {
+        calls: Calls,
+        fail: bool,
+    }
+
+    impl Proposers for Factory {
+        fn make(
+            &mut self,
+            prompt: &[u32],
+            eos: &[u32],
+        ) -> Result<Box<dyn crate::proposer::Proposer>, String> {
+            self.calls.lock().unwrap().push((prompt.to_vec(), eos.to_vec()));
+            if self.fail {
+                return Err("refused".into());
+            }
+            Ok(Box::new(Fixed { out: vec![7, 8] }))
+        }
+    }
+
+    /// Port-added: a family's `Proposers` factory builds the request's copy
+    /// proposer (upstream lane_stream.zig:83), receiving its prompt and eos.
+    #[test]
+    fn a_familys_proposers_factory_builds_the_requests_copy_proposer() {
+        let calls = Arc::new(StdMutex::new(Vec::new()));
+        let host = Arc::new(
+            LaneHost::test_host(1).with_proposers(Box::new(Factory {
+                calls: Arc::clone(&calls),
+                fail: false,
+            })),
+        );
+        let prompt = leaked(&[1, 2, 3, 4]);
+        let eos = leaked(&[0, 9]);
+        let job = host.test_job(
+            1,
+            Box::new(Request {
+                prompt,
+                eos,
+                max_tokens: 4,
+                ..Request::default()
+            }),
+        );
+        host.test_push_queued(&job);
+        assert!(open(&host, &job));
+        {
+            let mut j = job.lock().unwrap();
+            assert!(j.started);
+            let stream = j.stream.as_mut().expect("the stream");
+            let proposer = stream.proposer.as_mut().expect("the custom proposer");
+            assert_eq!(proposer.propose(prompt, 4).unwrap(), &[7, 8]);
+        }
+        let got = calls.lock().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, prompt);
+        assert_eq!(got[0].1, eos);
+    }
+
+    #[derive(Clone, Default)]
+    struct Done(Arc<StdMutex<DoneInner>>);
+    #[derive(Default)]
+    struct DoneInner {
+        reason: Option<Reason>,
+        message: String,
+    }
+    impl EventSink for Done {
+        fn event(&mut self, _id: tensorfold_engine::Id, e: Event<'_>) {
+            if let Event::Finished(f) = e {
+                let mut g = self.0.lock().unwrap();
+                g.reason = Some(f.reason);
+                g.message = f.message.to_string();
+            }
+        }
+    }
+
+    /// Port-added: a factory refusal ends the job with the drafter's words, as
+    /// upstream's `h.drop(job, "the drafter could not start")` does.
+    #[test]
+    fn a_proposers_factory_refusal_ends_the_job_with_the_drafters_words() {
+        let calls = Arc::new(StdMutex::new(Vec::new()));
+        let host = Arc::new(
+            LaneHost::test_host(1).with_proposers(Box::new(Factory {
+                calls: Arc::clone(&calls),
+                fail: true,
+            })),
+        );
+        let prompt = leaked(&[1, 2, 3, 4]);
+        let done = Done::default();
+        host.submit(
+            1,
+            Box::new(Request {
+                prompt,
+                max_tokens: 4,
+                ..Request::default()
+            }),
+            Box::new(done.clone()),
+        )
+        .expect("the queue");
+        let job = {
+            let mut shared = host.lock();
+            let job = shared.queued.remove(0);
+            shared.admitted.push(Arc::clone(&job));
+            job
+        };
+        assert!(!open(&host, &job));
+        let g = done.0.lock().unwrap();
+        assert_eq!(g.reason, Some(Reason::Failed));
+        assert_eq!(g.message, "the drafter could not start");
+        drop(g);
+        assert!(host.lock().admitted.is_empty());
+        let j = job.lock().unwrap();
+        assert!(!j.started && j.stream.is_none());
+    }
+
+    /// Upstream: `lane_stream.zig:20`: a backend that skips image warm passes
+    /// cancels the image warm before any cache lookup or backend call.
+    #[test]
+    fn an_image_warm_pass_is_cancelled_when_the_backend_skips_image_warming() {
+        let cfg: &'static Config = Box::leak(Box::new(
+            Config::new(&Model::default(), 1, 0).expect("the test config"),
+        ));
+        let fake: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+        fake.warm_images = false;
+        let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+        let core = crate::engine::Engine::init(cfg, fake, clock);
+        let host = Arc::new(LaneHost::new(
+            core,
+            Info {
+                lanes: 1,
+                warm_turns: true,
+                ..Info::default()
+            },
+        ));
+        let prompt = leaked(&[1, 2, 3, 4]);
+        let image = tensorfold_engine::Image {
+            pixels: &[],
+            gh: 1,
+            gw: 1,
+            at: 1,
+            tokens: 1,
+            hash: 42,
+            ..tensorfold_engine::Image::default()
+        };
+        let images: &'static [tensorfold_engine::Image<'static>] =
+            Box::leak(vec![image].into_boxed_slice());
+        let done = Done::default();
+        host.submit(
+            2,
+            Box::new(Request {
+                prompt,
+                max_tokens: 0,
+                background: true,
+                images,
+                ..Request::default()
+            }),
+            Box::new(done.clone()),
+        )
+        .expect("the queue");
+        let job = {
+            let mut shared = host.lock();
+            let job = shared.queued.remove(0);
+            shared.admitted.push(Arc::clone(&job));
+            job
+        };
+        assert!(!open(&host, &job));
+        let g = done.0.lock().unwrap();
+        assert_eq!(g.reason, Some(Reason::Cancelled));
+        assert!(g.message.is_empty());
+        drop(g);
+        assert!(host.lock().admitted.is_empty());
+    }
 }
