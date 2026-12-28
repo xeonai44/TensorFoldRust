@@ -3357,3 +3357,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the deterministic Myelin policy/tuning/planning decisions and formatting helpers over the existing genome types and receipts JSON helper.
 
 **Consequences:** Regime selection, Hall-of-Fame transfer records, online commit tuner behavior, row planning, chip roofline estimates and projection role inference are gated in Rust; Metal scratch buffer ownership and resident weight pools remain device work.
+
+## ADR-361: Myelin explore visited set, reachability count and evolutionary forage search are ported
+
+**Context:** T1678 added `myelin::explore`, a full host port of `zig/src/core/myelin/explore.zig` (323 lines, no Metal dependencies): `VISITED_CAP`/`VISITED_MASK`/`MAX_EXPLORED_PER_SHAPE`, `VisitedSet` zero-allocation linear-probe table of packed u32 genome fingerprints (`reset`/`contains`/`insert` with 384 cap), `ForageProposal`, per-regime tile tables (prefill 10, decode-m1 5, decode-batch 3), `count_reachable` exhaustive enumeration over tiles/pf/unroll/swizzle/long/ix/max_tg/sk filtered by `is_valid` and capped, `next_forage_candidate` (elite and 3-elite crossover -> Hall transfer/breed -> 28 mutation attempts -> deterministic sweep), `mutate_multi` gene flips with regime-specific choices, `deterministic_sweep` rotated tile start, and xorshift `next_rand` with zero-seed fallback. Mirrored the upstream visited/Hall/exhaustion proof test (48 reachable decode-batch genomes fully found) plus a port-added visited reset/cap, prefill/sk reachability, zero-seed and exhausted-search test. core myelin::explore 2 passed; strict clippy clean. Gaps: none for the host search; wiring it into the live Myelin evolution loop remains runtime/device work.
+
+**Decision:** Port the complete deterministic visited set, reachability count and evolutionary candidate search over the existing Myelin genome and policy Hall-of-Fame types.
+
+**Consequences:** Zero-duplicate foraging memory, genome reachability counts, Hall/elite breeding, mutation and deterministic sweep fallbacks are gated in Rust, including exact upstream exhaustion parity.
