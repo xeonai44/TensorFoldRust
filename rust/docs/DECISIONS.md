@@ -3493,3 +3493,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the draft-lanes contract first as safe capability traits over existing lanes/engine/core types, fixing the type signatures the twin/lanes/policy/drive ports will implement.
 
 **Consequences:** The Target/Pass interface, miss-reason translation, warm/pieces/replay/image/mask/history capability semantics and segment/taps data shapes are settled and gated in Rust, enabling the CPU twin and lanes-backend tranches.
+
+## ADR-378: DeepSeek V4.1 draft accept-log JSONL event logger is ported
+
+**Context:** T1730 added `deepseekv41::draft_acclog`, a port of `zig/src/families/deepseek_v41/draft/acclog.zig` (59 lines): `Ask` records, a `Log` handle opening the path create/append (off when open fails), `choose`/`commit` record methods incrementing the round for `choose`, `render_choose`/`render_commit` producing the exact one-line JSONL shapes (`ev/r/t/windows/rows/others/asks` with `slot/start/most/k/conf/q` at 5 decimals; commit `slot/rows/keep/drafted/finished/generated/max_new`) and a lazy global log reading `TF_DSV41_ACCEPT_LOG` once behind a safe `Mutex` (empty/unset or unopenable stays off; global `choose`/`commit` are no-ops). Host timestamps use wall-clock nanoseconds in place of `clock_gettime(CLOCK_MONOTONIC)` (diagnostic field only). Added a port-added test covering disabled logs, append-only choose/commit records with round increment, parsed JSON fields and exact float formatting, renderer anchors and global smoke calls. deepseekv41 draft_acclog 1 passed; strict clippy clean. Gaps: none for the host logger.
+
+**Decision:** Port the draft accept-log records, formatting and lazy env-configured sink with safe Rust file/global state instead of C `open`/`write` globals.
+
+**Consequences:** `TF_DSV41_ACCEPT_LOG` draft-policy JSONL telemetry (choose rounds and commit outcomes) is reproducible and testable in Rust, ready for the policy/drive ports.

@@ -11069,3 +11069,7 @@ DeepSeek V4.1 `draft_iface` host contract (Segment/Taps/Begun/Final/Piece/Warm, 
 ## Gate follow-up to the three-thousand-three-hundred-and-thirty-first tranche
 
 T1727–T1728 were gated on `port-t1727-draft-iface` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10096 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-thirty-second tranche of the synced census -- DeepSeek draft accept-log)
+
+DeepSeek V4.1 `draft_acclog` host port (Ask, Log open/is_on/choose/commit, render_choose/render_commit exact JSONL/5-decimal formatting, lazy TF_DSV41_ACCEPT_LOG global sink) with port-added JSONL/disabled/global test; deepseekv41 draft_acclog 1 passed (ADR-378). Gaps: none for host logger.
