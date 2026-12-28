@@ -3309,3 +3309,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the shared cancellation checkpoint semantics into the lanes crate beside `CancelCheck` using safe shared-state test hooks and generic layer events.
 
 **Consequences:** Long prompt-chunk cancellation checkpoints, drain ordering, sync-before-poll guarantees and idle-buffer unwind behavior are gated in Rust.
+
+## ADR-355: Qwen3.5 CUDA PDL launch policy, config bit and FP8 RoPE identity rule are ported
+
+**Context:** T1660 added `qwen35::cuda_pdl`, the host subset of `zig/src/families/qwen3_5/cuda_pdl.zig` (156 lines): process-wide policy state (`STATE`/`SUPPORTED`/`BY_DEFAULT`), `bind_major`/`bind` (reads compute capability major from the CUDA context), `on()` (reads `TF_QWEN_PDL` once via `profile::lookup` + `environment_read::value::<Option<bool>>`; forced on needs sm_90+, unset follows `by_default` sm_12x), `config` setting only `launch::Config::pdl`, and `rope8_safe` implementing the KV8 FP8 RoPE identity exception through a pure parts helper. Mirrored four host tests (config fields, RoPE identity truth table, forced/unset dispatch by major, switch read once and sm_12x default) with a test mutex since the policy is process-wide; the upstream fifth test drives `Engine.runPdl` through the CUDA ABI and stays a device gap. qwen35 cuda_pdl 4 passed; strict clippy clean. Gaps: `forwardEx`/`Engine.runPdl` ABI execution, kernel glue and real driver attribute reads.
+
+**Decision:** Port the pure launch policy state machine, config toggle and RoPE identity predicate over the existing cuda launch/driver types and core environment/profile readers.
+
+**Consequences:** Qwen3.5 CUDA PDL enablement (forced vs sm_90/sm_12x defaults), launch config toggling and FP8 RoPE dependent-launch safety are gated in Rust; device launch-attribute execution stays with CUDA walks.

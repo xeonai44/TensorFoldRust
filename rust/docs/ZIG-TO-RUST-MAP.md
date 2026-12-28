@@ -10885,3 +10885,7 @@ Lanes `serve_cancel` host port (poll/drain null/error ordering, Layers event/dra
 ## Gate follow-up to the three-thousand-three-hundred-and-seventh tranche
 
 T1657–T1658 were gated on `port-t1657-lanes-serve-cancel` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10047 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-eighth tranche of the synced census -- Qwen3.5 CUDA PDL policy)
+
+Qwen3.5 `cuda_pdl` host subset (state/bind_major/bind, on() TF_QWEN_PDL policy, config pdl toggle, rope8_safe identity) with 4 mirrored host tests; qwen35 cuda_pdl 4 passed (ADR-355). Gaps: forwardEx/Engine.runPdl ABI execution and kernel glue.
