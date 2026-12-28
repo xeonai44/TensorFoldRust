@@ -77,6 +77,7 @@ pub mod cache_modes;
 pub mod cost_cache;
 pub mod cost_rule;
 pub mod lane_host;
+pub mod lane_stream;
 pub mod lane_host_admit;
 pub mod lane_host_decode_share;
 pub mod lane_host_end;
