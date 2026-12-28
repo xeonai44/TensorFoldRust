@@ -1,7 +1,7 @@
 //! Only contiguous committed tap positions advance draft caches; the
 //! pending token is an input, not a committed tap.
 //!
-//! Port of `zig/src/families/qwen27/dflash/session.zig` (92 lines) — the
+//! Port of `zig/src/families/dflash/session.zig` (98 lines) — the
 //! drafter's host session. macOS-gated (the adapters are).
 
 #![cfg(target_os = "macos")]
@@ -13,15 +13,15 @@ use crate::dflash::selector::{self, Options, Tree};
 use crate::dflash::weights::Graph;
 use tensorfold_safetensors::DType;
 
-/// One committed batch (upstream session.zig:7  Batch).
+/// One committed batch (upstream session.zig:8  Batch).
 pub struct Batch<'a> {
     pub values: View,
     pub positions: &'a [u64],
-    pub layers: [u32; 5],
+    pub layers: [u32; 8],
     pub target_end: u64,
 }
 
-/// The drafter's session (upstream session.zig:8  Session).
+/// The drafter's session (upstream session.zig:9  Session).
 pub struct Session {
     pub config: Config,
     pub context: Context,
@@ -41,14 +41,15 @@ impl Session {
         })
     }
 
-    /// The batch's next context (upstream session.zig:14  admit).
+    /// The batch's next context (upstream session.zig:18  admit).
     pub fn admit(&self, batch: &Batch<'_>) -> Result<Context, Error> {
-        if batch.layers != self.config.taps || batch.positions.is_empty() {
+        let count = self.config.tap_count as usize;
+        if batch.layers[..count] != self.config.taps[..count] || batch.positions.is_empty() {
             return Err(Error::BadCommittedTaps);
         }
         batch
             .values
-            .check(batch.positions.len() as u32, self.config.tap_width(), DType::BF16)?;
+            .check(batch.positions.len() as u32, self.config.ring_width(), DType::BF16)?;
         let end = self
             .context
             .end
@@ -67,12 +68,12 @@ impl Session {
             begin: self
                 .context
                 .begin
-                .max(end.saturating_sub(self.config.window as u64 - 1)),
+                .max(end.saturating_sub(self.config.span() as u64 - 1)),
             end,
         })
     }
 
-    /// The committed taps into the caches (upstream session.zig:25
+    /// The committed taps into the caches (upstream session.zig:27
     /// absorb).
     pub fn absorb(
         &mut self,
@@ -99,7 +100,7 @@ impl Session {
         Ok(())
     }
 
-    /// absorb and tree_block in one drafter frame (upstream session.zig:36
+    /// absorb and tree_block in one drafter frame (upstream session.zig:35
     /// absorbTreeBlock).
     #[allow(clippy::too_many_arguments)]
     pub fn absorb_tree_block(
@@ -132,7 +133,7 @@ impl Session {
         selector::propose(graph, &lattice, pending, first, options, None)
     }
 
-    /// The next draw's position (upstream session.zig:49  firstDraw).
+    /// The next draw's position (upstream session.zig:45  firstDraw).
     pub fn first_draw(&self) -> Result<u64, Error> {
         if !self.ready {
             return Err(Error::DraftContextNotReady);
@@ -140,7 +141,7 @@ impl Session {
         self.context.end.checked_add(1).ok_or(Error::BadDraftPosition)
     }
 
-    /// The single draw (upstream session.zig:53  propose).
+    /// The single draw (upstream session.zig:49  propose).
     pub fn propose(
         &self,
         ops: &mut dyn Ops,
@@ -155,7 +156,7 @@ impl Session {
         execution::forward(ops, graph, preparation, self.context, pending)
     }
 
-    /// The block's tree (upstream session.zig:60  treeBlock).
+    /// The block's tree (upstream session.zig:53  treeBlock).
     #[allow(clippy::too_many_arguments)]
     pub fn tree_block(
         &self,
@@ -181,7 +182,7 @@ impl Session {
         selector::propose(graph, &lattice, pending, first_draw, options, None)
     }
 
-    /// The full tree (upstream session.zig:68  tree).
+    /// The full tree (upstream session.zig:61  tree).
     #[allow(clippy::too_many_arguments)]
     pub fn tree(
         &self,

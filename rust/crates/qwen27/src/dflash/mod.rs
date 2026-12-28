@@ -1,5 +1,6 @@
 //! The DFlash2 drafter: a separate five-layer GQA contract beside the
 //! target's GDN (upstream `families/qwen27/dflash/`).
+pub mod admit;
 pub mod config;
 pub mod draft;
 pub mod execution;
