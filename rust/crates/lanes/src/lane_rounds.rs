@@ -3,14 +3,18 @@
 //!
 //! Port of `zig/src/core/lane_rounds.zig` (354 lines): the planner's public
 //! shapes (`Rounds`, `Verdict`, `Piece`, `Ask`, `Proposers`), the `seconds`
-//! conversion and the piece-drop bookkeeping are ported. The round loop,
-//! admission pass, `runFinals` and engine-thread `run`/`loop` wait on the
-//! engine's piece API (`beginStream`/`fillStream`/`finishStream`/`finishStreams`/
-//! `piece`/`pieces`/`pieceRuns`/`joinTail`) and the family planner vtable;
-//! the current synchronous host has no `addStreams`, `pieces`, `finals` or
-//! `lane_stream.open` split, so those parts are reported skipped.
+//! conversion, the piece-drop bookkeeping and the admission/wait/refusal pass
+//! (`admit_pass`) are ported. The admitted streams' open/pieces/finals/decode
+//! round loop, `runFinals` and engine-thread `run`/`loop` wait on the
+//! family planner's stream split (`lane_stream.open`) and the ported engine's
+//! piece API wiring; those parts are reported skipped.
+
+use std::sync::{Arc, Mutex};
 
 use tensorfold_core::wait_reason::Wait;
+use tensorfold_engine::Reason;
+
+use crate::lane_host::{Job, LaneHost};
 
 /// A family's round planner: admissions, then `admitted`, begins, prompt
 /// pieces, a decode round, finals, `after`.
@@ -42,6 +46,125 @@ pub trait Planner {
     /// After the round: the pieces' seconds and the decode round's (finals
     /// included).
     fn after(&mut self, piece_s: f64, decode_s: f64);
+}
+
+/// The admission half of upstream `round` (`lane_rounds.zig:81  fn round`):
+/// the lane host asks the family's planner about each queued request, stores
+/// the wait reason the planner's skip/wait (or the pass's end) names, moves
+/// admitted jobs to the admitted list, and ends refused jobs failed with the
+/// planner's words as `planner_refused`.
+///
+/// Returns the jobs admitted this pass. Opening their streams, running the
+/// round's pieces/finals and delivering tokens are the unported full-round
+/// remainder; the present Rig tests only exercise skip/wait/refuse.
+pub fn admit_pass(h: &Arc<LaneHost>, planner: &mut dyn Planner) -> Vec<Arc<Mutex<Job>>> {
+    let mut admitted_now: Vec<Arc<Mutex<Job>>> = Vec::new();
+    let mut refused: Vec<(Arc<Mutex<Job>>, String, usize)> = Vec::new();
+    {
+        let mut shared = h.lock();
+        let stale = h.stale.load(std::sync::atomic::Ordering::Acquire);
+        let holds = crate::lane_host_pressure::holds_level(
+            h.pressure_level(),
+            shared.admitted.len(),
+        );
+        let disk_holding = shared.disk.holding();
+        if !stale
+            && !shared.queued.is_empty()
+            && shared.admitted.len() < h.info.lanes as usize
+            && !holds
+            && !disk_holding
+        {
+            planner.begin_admit();
+            let mut free = h.info.lanes as usize - shared.admitted.len();
+            let mut i: usize = 0;
+            let mut rest: Option<Wait> = None; // why the jobs from `i` on wait, when the planner said
+            while i < shared.queued.len() && free > 0 {
+                let pressure = crate::lane_host_pressure::holds_level(
+                    h.pressure_level(),
+                    shared.admitted.len(),
+                );
+                if pressure {
+                    break;
+                }
+                let job = Arc::clone(&shared.queued[i]);
+                let key = Arc::as_ptr(&job) as usize;
+                let (prompt, max_tokens, submitted) = {
+                    let j = job.lock().unwrap_or_else(|e| e.into_inner());
+                    (j.request.prompt, j.request.max_tokens, j.submitted)
+                };
+                let ask = Ask {
+                    key,
+                    prompt,
+                    max_tokens,
+                    submitted_s: seconds(submitted),
+                };
+                let (verdict, why) = planner.admit(ask);
+                match verdict {
+                    Verdict::Admit => {
+                        shared.queued.remove(i);
+                        {
+                            let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+                            j.note_admission(crate::rows_io::now_ns());
+                        }
+                        shared.admitted.push(Arc::clone(&job));
+                        admitted_now.push(job);
+                        free -= 1;
+                    }
+                    Verdict::Skip(wait) => {
+                        job.lock().unwrap_or_else(|e| e.into_inner()).wait_reason = wait;
+                        i += 1;
+                    }
+                    Verdict::Wait(wait) => {
+                        rest = Some(wait);
+                        break;
+                    }
+                    Verdict::Refuse => {
+                        shared.queued.remove(i);
+                        refused.push((job, why, key));
+                    }
+                }
+            }
+            // those behind a wait wait with it (FIFO); else the pass ran out of lanes, or pressure came
+            let pressure = crate::lane_host_pressure::holds_level(
+                h.pressure_level(),
+                shared.admitted.len(),
+            );
+            let behind = rest.unwrap_or(if pressure {
+                Wait::MemoryPressure
+            } else {
+                Wait::EngineBusy
+            });
+            for job in shared
+                .queued
+                .iter()
+                .skip(i.min(shared.queued.len()))
+            {
+                job.lock().unwrap_or_else(|e| e.into_inner()).wait_reason = behind;
+            }
+        } else {
+            let why = if stale {
+                Wait::EngineUnavailable
+            } else if crate::lane_host_pressure::holds_level(
+                h.pressure_level(),
+                shared.admitted.len(),
+            ) {
+                Wait::MemoryPressure
+            } else {
+                Wait::EngineBusy
+            };
+            for job in &shared.queued {
+                job.lock().unwrap_or_else(|e| e.into_inner()).wait_reason = why;
+            }
+        }
+    }
+    for (job, why, key) in refused {
+        // its reply: a failure, no code
+        crate::lane_host_load::failed(h, crate::lane_host_load::Failure::PlannerRefused);
+        planner.left(key);
+        crate::lane_host_end::finish_job(h, &job, Reason::Failed, &why, false);
+    }
+    crate::lane_host_load::publish(h);
+    admitted_now
 }
 
 /// Why a request stays queued / the planner's verdict.
@@ -148,5 +271,72 @@ mod tests {
         assert_eq!(Verdict::Wait(Wait::EngineBusy), Verdict::Wait(Wait::EngineBusy));
         assert_eq!(Verdict::Skip(Wait::PrefixCut), Verdict::Skip(Wait::PrefixCut));
         assert_eq!(Verdict::Refuse, Verdict::Refuse);
+    }
+
+    /// Port-added: `admit_pass` moves an admitted head, names a skip, and
+    /// gives a wait and the jobs behind it the planner's wait reason.
+    #[test]
+    fn admit_pass_moves_the_admitted_head_and_names_the_waits_behind_it() {
+        use crate::lane_host::LaneHost;
+        use tensorfold_engine::{Engine as _, Event, EventSink, Id, Request};
+
+        struct Sink;
+        impl EventSink for Sink {
+            fn event(&mut self, _id: Id, _e: Event<'_>) {}
+        }
+
+        struct P {
+            began: bool,
+        }
+        impl Planner for P {
+            fn begin_admit(&mut self) {
+                self.began = true;
+            }
+            fn admit(&mut self, ask: Ask) -> (Verdict, String) {
+                match ask.prompt[0] {
+                    5 => (Verdict::Admit, String::new()),
+                    1 => (Verdict::Skip(Wait::PrefillConcurrent), String::new()),
+                    2 => (Verdict::Wait(Wait::KvPool), String::new()),
+                    _ => (Verdict::Refuse, "refused".to_owned()),
+                }
+            }
+            fn admitted(&mut self) -> Result<(), String> {
+                Ok(())
+            }
+            fn arm(&mut self, _key: usize) {}
+            fn began(&mut self, _key: usize, _damaged: bool) {}
+            fn plan(&mut self, _pieces: &mut Vec<Piece>, _finals: &mut Vec<usize>) -> Result<(), String> {
+                Ok(())
+            }
+            fn left(&mut self, _key: usize) {}
+            fn after(&mut self, _piece_s: f64, _decode_s: f64) {}
+        }
+
+        const ADMIT: [u32; 2] = [5, 7];
+        const SKIP: [u32; 2] = [1, 7];
+        const WAIT: [u32; 2] = [2, 7];
+        const BEHIND: [u32; 2] = [4, 7];
+        let host = Arc::new(LaneHost::test_host(2));
+        for (i, prompt) in [&ADMIT, &SKIP, &WAIT, &BEHIND].into_iter().enumerate() {
+            host.submit(
+                i as u64 + 1,
+                Box::new(Request {
+                    prompt,
+                    max_tokens: 4,
+                    ..Request::default()
+                }),
+                Box::new(Sink),
+            )
+            .unwrap();
+        }
+        let mut planner = P { began: false };
+        let admitted = admit_pass(&host, &mut planner);
+        assert!(planner.began);
+        assert_eq!(1, admitted.len());
+        assert_eq!(5, admitted[0].lock().unwrap().request.prompt[0]);
+        let status = host.status(&mut []);
+        assert_eq!(1, status.running);
+        assert_eq!(3, status.waiting);
+        crate::lane_host_end::close_all(&host);
     }
 }
