@@ -73,6 +73,29 @@ pub fn take_cancels(h: &Arc<LaneHost>) {
                 continue;
             }
         }
+        // a cancel between two prompt calls ends the request with no call
+        // failing: this line marks the end (lane_host_end.zig:42-46)
+        if let Some(t) = h.trace_handle() {
+            let j = job.lock().unwrap_or_else(|e| e.into_inner());
+            if j.fill_began {
+                let at = crate::rows_io::now_ns();
+                let rows = j
+                    .stream
+                    .as_ref()
+                    .map_or(0, |s| s.fill_at.load(std::sync::atomic::Ordering::Relaxed))
+                    as usize;
+                t.line(crate::lane_trace::Event {
+                    t0_ns: at,
+                    t1_ns: at,
+                    kind: crate::lane_trace::Kind::Cancel,
+                    id: j.id,
+                    stream: j.seq,
+                    rows_from: 0,
+                    rows_to: rows,
+                    ok: true,
+                });
+            }
+        }
         finish_job(h, &job, Reason::Cancelled, "", true);
     }
 }
@@ -378,7 +401,7 @@ pub const ALONE_WORDS: &str = "the engine has no memory for this request's cache
 
 /// Removes `job` from the host's lists, discards its stream if it was started
 /// and unfinished, and finishes it failed with `message`.
-fn drop_job(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, message: &str) -> bool {
+pub(crate) fn drop_job(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, message: &str) -> bool {
     crate::lane_host_fill::unfill(h, job);
     {
         let mut shared = h.lock();

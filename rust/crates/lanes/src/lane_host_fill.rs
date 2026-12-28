@@ -486,12 +486,25 @@ fn fill_at(h: &Arc<LaneHost>, at: usize) {
         Some(job) => Arc::clone(job),
         None => return,
     };
-    let first = {
+    let (first, id, seq, from) = {
         let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
         let first = !j.fill_began;
         j.fill_began = true;
-        first
+        let from = j.stream.as_ref().map_or(0, |s| {
+            if first {
+                s.cached as usize
+            } else {
+                s.fill_at.load(std::sync::atomic::Ordering::Relaxed) as usize
+            }
+        });
+        (first, j.id, j.seq, from)
     };
+    // the trace's line, from what the job holds before the call can end it
+    // (lane_host_fill.zig:210); written last, after any completion
+    let trace = h.trace_handle();
+    let mut line = trace
+        .as_ref()
+        .map(|t| crate::lane_trace::Event::fill(t, id, seq, from));
     crate::lane_host_load::calling(h, &job);
     let cap = cap_rows(h, remaining_job(h, &job)); // the engine's default caps only past the threshold rows
     let ptr = {
@@ -512,7 +525,21 @@ fn fill_at(h: &Arc<LaneHost>, at: usize) {
         unsafe { core.fill_stream_committed(ptr, first, cap) }
     };
     match result {
-        Err(e) => fail_fill(h, &job, e),
+        Err(e) => {
+            if let (Some(t), Some(e)) = (&trace, line.as_mut()) {
+                e.failed(
+                    job.lock()
+                        .unwrap_or_else(|x| x.into_inner())
+                        .stream
+                        .as_ref()
+                        .map_or(0, |s| {
+                            s.fill_at.load(std::sync::atomic::Ordering::Relaxed) as usize
+                        }),
+                );
+                t.end(e);
+            }
+            fail_fill(h, &job, e);
+        }
         Ok(done) => {
             let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
             // A backend restores a kept state in its pass's first call: the
@@ -521,6 +548,17 @@ fn fill_at(h: &Arc<LaneHost>, at: usize) {
                 crate::lane_host::reported(h, &mut j, ptr);
             }
             crate::lane_host_load::progress(h, &mut j);
+            if let Some(e) = line.as_mut() {
+                e.rows_to = match j.stream.as_ref() {
+                    Some(s) if done => s.prompt_len,
+                    Some(s) => s
+                        .fill_at
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        .max(s.cached)
+                        .min(s.prompt_len as u32) as usize,
+                    None => 0,
+                };
+            }
             if !done {
                 let (filled, total, cached) = match j.stream.as_ref() {
                     Some(s) => (
@@ -534,6 +572,10 @@ fn fill_at(h: &Arc<LaneHost>, at: usize) {
                     None => (0, 0, 0),
                 };
                 crate::lane_host_progress::chunk(&mut j, filled, total, cached);
+                drop(j);
+                if let (Some(t), Some(e)) = (&trace, line.as_mut()) {
+                    t.end(e);
+                }
                 return;
             }
             drop(j);
@@ -547,6 +589,9 @@ fn fill_at(h: &Arc<LaneHost>, at: usize) {
                     .retain(|j| !Arc::ptr_eq(j, &job));
             }
             crate::lane_host_load::publish(h);
+            if let (Some(t), Some(e)) = (&trace, line.as_mut()) {
+                t.end(e);
+            }
         }
     }
 }
