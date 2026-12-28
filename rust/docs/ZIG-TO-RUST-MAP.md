@@ -11044,4 +11044,4 @@ Core `myelin::hive` host export (exportPckgJson/exportMatmulPckg/exportOpenPckg 
 
 ## Gate follow-up to the three-thousand-three-hundred-and-twenty-eighth tranche
 
-T1717–T1718 were gated on `port-t1717-myelin-hive-export` with `RUST_TEST_THREADS=8`: clippy, check and doc exited 0; the first test run hit a parallel flake in `tensorfold-server` (`speech_route::tests::format_and_engine_refusals_keep_their_messages`), which passed standalone (`1 passed; 0 failed`), and the full `cargo test --workspace --no-fail-fast` rerun exited 0. Final test log: 211 `test result:` lines, zero `FAILED`, summed 10093 passed / 0 failed / 19 ignored.
+T1717–T1718 were gated on `port-t1717-myelin-hive-export` with `RUST_TEST_THREADS=8`: clippy, check and doc exited 0; the first test run hit a parallel flake in `tensorfold-server` (`speech_route::tests::format_and_engine_refusals_keep_their_messages`), which passed standalone (`1 passed; 0 failed`), and the full `cargo test --workspace --no-fail-fast` rerun exited 0. Final test log: 211 `test result:` lines, zero `FAILED`, summed 10091 passed / 0 failed / 19 ignored (corrected from a mis-summed 10093 in the initial follow-up).
