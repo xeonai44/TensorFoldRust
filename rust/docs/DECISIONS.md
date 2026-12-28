@@ -3293,3 +3293,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pure MT2 bound and whole-model/stage qualification decisions over the existing Qwen35 geometry stage helpers.
 
 **Consequences:** Qwen3.5 CUDA FP8 MT2 whole-window bounds and stage/whole-model tile qualification are gated in Rust without a device.
+
+## ADR-353: HIP serve sample row sampling (`argmax`, mask, keyed draw, probability) is ported
+
+**Context:** T1654 added `tensorfold_lanes::serve_sample`, a port of `zig/src/hip_serve/sample.zig` (141 lines): `MARGIN` 8, `Dtype` (`F16`/`Bf16`), `widen` (exact f16/bf16 to f32), `argmax` (first of equals, NaN wins), `mask` (structured-output allowed bits with -inf encodings), candidate ranking (`value` descending, `id` ascending), `draw`/`draw_wide` (greedy when no sampling or temperature <= 0, else top_k+MARGIN candidate selection and `sampling::choose` at position; empty rows refuse `NoAllowedToken`), and `probability` (double softmax). Ported tests mirror all three upstream cases (equal argmax + widening, greedy draw, masked greedy/sampled row and short mask) plus a port-added test for probability normalization, wide-draw NaN/empty/top_k edges. lanes serve_sample 4 passed; strict clippy clean. Gaps: device logit-row writers and logprob buffering in HIP families, and qwen35's older local `widen` helper (keep as device-side duplicate/has no sampler integration yet).
+
+**Decision:** Port the shared host row sampler beside `sampling::choose` in the lanes crate using its `Sampling` type, so HIP families share one implementation and test suite.
+
+**Consequences:** Logit-row widening, argmax/mask semantics, keyed candidate draws and MTP softmax confidence values are gated in Rust over f16/bf16 rows.
