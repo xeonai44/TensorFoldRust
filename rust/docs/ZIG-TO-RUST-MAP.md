@@ -10865,3 +10865,7 @@ T1648–T1649 were gated on `port-t1648-qwen35-cuda-shapes` with `RUST_TEST_THRE
 ## Ported (Phase 3, three-thousand-three-hundred-and-fifth tranche of the synced census -- Qwen3.5 CUDA MT2 bounds/qualification)
 
 Qwen3.5 `cuda_mt2` host subset (rows_through 170-SM/w2 bound, qualifies stage/whole model dense27) with both mirrored upstream host tests; qwen35 cuda_mt2 2 passed (ADR-352). Gaps: Mt2.resolve/module function lookups/environment overrides/loaded attention entries.
+
+## Gate follow-up to the three-thousand-three-hundred-and-fifth tranche
+
+T1650–T1652 were gated on `port-t1650-qwen35-cuda-mt2` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10038 passed / 0 failed / 19 ignored.
