@@ -419,19 +419,23 @@ impl Ledger {
 }
 
 pub(crate) fn write_json_string(out: &mut String, text: &[u8]) {
-    out.push('"');
-    for &ch in text {
-        match ch {
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'\n' => out.push_str("\\n"),
-            b'\r' => out.push_str("\\r"),
-            b'\t' => out.push_str("\\t"),
-            c if c < 0x20 => out.push_str(&format!("\\u{c:04x}")),
-            c => out.push(c as char),
+    // Upstream writes raw bytes; Rust Strings stay UTF-8, so escape ASCII
+    // controls/quotes and pass valid UTF-8 bytes through unchanged.
+    let mut buf: Vec<u8> = Vec::with_capacity(text.len() + 2);
+    buf.push(b'"');
+    for &c in text {
+        match c {
+            b'"' => buf.extend_from_slice(b"\\\""),
+            b'\\' => buf.extend_from_slice(b"\\\\"),
+            b'\n' => buf.extend_from_slice(b"\\n"),
+            b'\r' => buf.extend_from_slice(b"\\r"),
+            b'\t' => buf.extend_from_slice(b"\\t"),
+            c if c < 0x20 => buf.extend_from_slice(format!("\\u{c:04x}").as_bytes()),
+            c => buf.push(c),
         }
     }
-    out.push('"');
+    buf.push(b'"');
+    out.push_str(&String::from_utf8_lossy(&buf));
 }
 
 /// `receipts.zig:250  pub fn writeReceiptJson`.

@@ -6,8 +6,13 @@
 //! proof execution and full bundle JSON assembly driven by `rt.Myelin`
 //! state/device handles stay runtime/device gaps.
 
-use super::receipts::{self, Ledger};
+use super::bench;
+use super::codegen;
 use super::genome::{Phase, ShapeKey};
+use super::policy::write_json_string;
+use super::receipts::{self, Ledger};
+use super::state::{now_ms, State};
+use super::tx::TxBridge;
 
 /// Normalizes a hardware chip name into a canonical Hive partition key (e.g.,
 /// "apple-m5-max") (`hive.zig:97  pub fn normalizeChip`).
@@ -153,6 +158,248 @@ pub fn genome_id_from_signature(sig: &str) -> String {
     String::from_utf8_lossy(&full[..24]).into_owned()
 }
 
+/// Exports a locally proven evolved matmul or open kernel as a
+/// cryptographically bound PCKG v1 JSON bundle
+/// (`hive.zig:105  pub fn exportPckgJson`; host State/TxBridge views stand in
+/// for `rt.Myelin`).
+#[must_use]
+pub fn export_pckg_json(
+    state: &State,
+    tx: &TxBridge,
+    shape_id: u32,
+    open_id: u32,
+) -> Option<String> {
+    let mut chip_norm_buf = [0u8; 64];
+    let chip = state.policy.chip().to_vec();
+    let chip_gbs = state.policy.chip_gbs;
+    let chip_tflops = state.policy.chip_tflops;
+    let arch_str: Vec<u8> = if state.block_graph.valid {
+        state.block_graph.model_type().to_vec()
+    } else {
+        b"unknown".to_vec()
+    };
+    let head_hash = state.ledger.head_hash;
+    let mut chip_copy = [0u8; 64];
+    let mut chip_len = 0u8;
+    let chip_raw = String::from_utf8_lossy(&chip);
+    super::policy::copy_trunc(&mut chip_copy, &mut chip_len, chip_raw.as_bytes());
+    let mut arch_copy = [0u8; 64];
+    let mut arch_len = 0u8;
+    super::policy::copy_trunc(&mut arch_copy, &mut arch_len, &arch_str);
+    let chip_s = String::from_utf8_lossy(&chip_copy[..usize::from(chip_len)]).into_owned();
+    let arch_s = String::from_utf8_lossy(&arch_copy[..usize::from(arch_len)]).into_owned();
+    let chip_norm = normalize_chip(&mut chip_norm_buf, &chip_s).to_owned();
+    if open_id > 0 {
+        return export_open_pckg(
+            tx,
+            open_id,
+            &chip_s,
+            &chip_norm,
+            chip_gbs,
+            chip_tflops,
+            &arch_s,
+            &head_hash,
+        );
+    }
+    export_matmul_pckg(
+        state,
+        shape_id,
+        &chip_s,
+        &chip_norm,
+        chip_gbs,
+        chip_tflops,
+        &arch_s,
+        &head_hash,
+    )
+}
+
+/// `hive.zig:125  fn exportMatmulPckg`.
+#[allow(clippy::too_many_arguments, reason = "mirrors upstream exportMatmulPckg")]
+#[must_use]
+pub fn export_matmul_pckg(
+    state: &State,
+    shape_id: u32,
+    chip_s: &str,
+    chip_norm: &str,
+    chip_gbs: f64,
+    chip_tflops: f64,
+    arch_s: &str,
+    head_hash: &[u8; 64],
+) -> Option<String> {
+    let s = state.shapes[..state.shape_count]
+        .iter()
+        .find(|s| s.id == shape_id)?;
+    let src = match s.active_source.as_deref() {
+        Some(src) => src.to_owned(),
+        None => {
+            let mut ranges = [(0usize, 0usize); 2];
+            let layout = bench::layout_for(s.key, s.active_genome, &mut ranges);
+            codegen::emit_reg_kernel(&layout, s.active_genome).ok()?
+        }
+    };
+    let code_sha_bytes = receipts::sha256_hex(src.as_bytes());
+    let code_sha = String::from_utf8_lossy(&code_sha_bytes).into_owned();
+    let dna: Vec<u8> = if s.custom && s.custom_label_len > 0 {
+        s.custom_label().to_vec()
+    } else {
+        s.active_genome.format_dna().into_bytes()
+    };
+    let role = String::from_utf8_lossy(s.role()).into_owned();
+    let sig = matmul_signature(chip_norm, arch_s, &role, s.key, s.key.sk, &code_sha);
+    let gid_full = receipts::sha256_hex(sig.as_bytes());
+    let gid = String::from_utf8_lossy(&gid_full[..24]).into_owned();
+    let receipt_hash = find_receipt_hash(&state.ledger, s.tx_id).unwrap_or(*head_hash);
+    let bundle_sha = compute_bundle_sha(
+        chip_norm,
+        arch_s,
+        "matmul",
+        &role,
+        &String::from_utf8_lossy(&dna),
+        &code_sha_bytes,
+        &receipt_hash,
+        s.gain_pct,
+        s.bit_exact,
+    );
+    let mut o = format!(
+        "{{\"schema\":\"myelin.pckg.v1\",\"genome_id\":\"{}\",\"published_at\":{},\"hardware\":{{\"chip\":",
+        gid,
+        now_ms()
+    );
+    write_json_string(&mut o, chip_s.as_bytes());
+    o.push_str(&format!(
+        ",\"chip_norm\":\"{}\",\"backend\":\"metal4\",\"bandwidth_gbs\":{:.1},\"tflops\":{:.1}}},\"target\":{{\"kind\":\"matmul\",\"shape_id\":{},\"arch\":",
+        chip_norm, chip_gbs, chip_tflops, s.id
+    ));
+    write_json_string(&mut o, arch_s.as_bytes());
+    o.push_str(",\"role\":");
+    write_json_string(&mut o, s.role());
+    o.push_str(&format!(
+        ",\"phase\":\"{}\",\"n\":{},\"k\":{},\"bits\":{},\"group\":{},\"sk\":{},\"external_sums\":{},\"entry\":\"tf_lane_reg\"}},\"payload\":{{\"dna\":",
+        phase_tag(s.key.phase),
+        s.key.n,
+        s.key.k,
+        s.key.bits,
+        s.key.group,
+        s.active_genome.effective_sk(&s.key),
+        s.key.external_sums
+    ));
+    write_json_string(&mut o, &dna);
+    o.push_str(&format!(
+        ",\"row_mult\":{},\"tile_mult\":{},\"sg_m\":{},\"compact_m1\":{},\"inline_sums\":{},\"code_sha256\":\"{}\",\"source\":",
+        s.active_genome.row_blocks(),
+        s.active_genome.tn,
+        s.active_genome.sg_m,
+        s.active_genome.compact_m1,
+        s.active_genome.inline_sums,
+        code_sha
+    ));
+    write_json_string(&mut o, src.as_bytes());
+    o.push_str(&format!(
+        "}},\"proof\":{{\"bit_exact\":{},\"baseline_us\":{:.2},\"active_us\":{:.2},\"gain_pct\":{:.2},\"base_tgem\":{},\"active_tgem\":{},\"base_occ\":{},\"active_occ\":{},\"witness_calls\":{},\"receipt_tx_id\":{},\"receipt_hash\":\"{}\",\"bundle_sha256\":\"{}\"}}}}",
+        s.bit_exact,
+        s.baseline_us,
+        s.active_us,
+        s.gain_pct,
+        s.base_tgem_bytes,
+        s.active_tgem_bytes,
+        s.base_max_threads,
+        s.active_max_threads,
+        s.witness_calls,
+        s.tx_id,
+        String::from_utf8_lossy(&receipt_hash),
+        String::from_utf8_lossy(&bundle_sha)
+    ));
+    Some(o)
+}
+
+/// `hive.zig:188  fn exportOpenPckg`.
+#[allow(clippy::too_many_arguments, reason = "mirrors upstream exportOpenPckg")]
+#[must_use]
+pub fn export_open_pckg(
+    tx: &TxBridge,
+    open_id: u32,
+    chip_s: &str,
+    chip_norm: &str,
+    chip_gbs: f64,
+    chip_tflops: f64,
+    arch_s: &str,
+    head_hash: &[u8; 64],
+) -> Option<String> {
+    if open_id == 0 || open_id as usize > tx.open_count || open_id as usize > tx.open_targets.len() {
+        return None;
+    }
+    let ot = &tx.open_targets[(open_id - 1) as usize];
+    let src = ot
+        .active_source
+        .as_deref()
+        .or(ot.baseline_source.as_deref())?;
+    let code_sha_bytes = receipts::sha256_hex(src.as_bytes());
+    let code_sha = String::from_utf8_lossy(&code_sha_bytes).into_owned();
+    let sig = open_signature(
+        chip_norm,
+        arch_s,
+        ot.key.kind.name(),
+        ot.key.k,
+        ot.key.n,
+        &code_sha,
+    );
+    let gid_full = receipts::sha256_hex(sig.as_bytes());
+    let gid = String::from_utf8_lossy(&gid_full[..24]).into_owned();
+    let label = String::from_utf8_lossy(ot.label()).into_owned();
+    let bundle_sha = compute_bundle_sha(
+        chip_norm,
+        arch_s,
+        "open",
+        ot.key.kind.name(),
+        &label,
+        &code_sha_bytes,
+        head_hash,
+        ot.gain_pct,
+        ot.bit_exact,
+    );
+    let mut o = format!(
+        "{{\"schema\":\"myelin.pckg.v1\",\"genome_id\":\"{}\",\"published_at\":{},\"hardware\":{{\"chip\":",
+        gid,
+        now_ms()
+    );
+    write_json_string(&mut o, chip_s.as_bytes());
+    o.push_str(&format!(
+        ",\"chip_norm\":\"{}\",\"backend\":\"metal4\",\"bandwidth_gbs\":{:.1},\"tflops\":{:.1}}},\"target\":{{\"kind\":\"open\",\"open_id\":{},\"arch\":",
+        chip_norm, chip_gbs, chip_tflops, ot.id
+    ));
+    write_json_string(&mut o, arch_s.as_bytes());
+    o.push_str(&format!(
+        ",\"role\":\"{}\",\"k\":{},\"n\":{},\"xs\":{},\"entry\":\"{}\"}},\"payload\":{{\"dna\":",
+        ot.key.kind.name(),
+        ot.key.k,
+        ot.key.n,
+        ot.key.xs,
+        ot.key.kind.entry_name()
+    ));
+    write_json_string(&mut o, ot.label());
+    o.push_str(&format!(
+        ",\"code_sha256\":\"{}\",\"source\":",
+        code_sha
+    ));
+    write_json_string(&mut o, src.as_bytes());
+    o.push_str(&format!(
+        "}},\"proof\":{{\"bit_exact\":{},\"baseline_us\":{:.2},\"active_us\":{:.2},\"gain_pct\":{:.2},\"base_tgem\":{},\"active_tgem\":{},\"base_occ\":{},\"active_occ\":{},\"witness_calls\":{},\"receipt_tx_id\":{},\"receipt_hash\":\"{}\",\"bundle_sha256\":\"{}\"}}}}",
+        ot.bit_exact,
+        ot.baseline_us,
+        ot.active_us,
+        ot.gain_pct,
+        ot.base_tgem,
+        ot.active_tgem,
+        ot.base_occ,
+        ot.active_occ,
+        ot.witness_calls.load(std::sync::atomic::Ordering::Relaxed),
+        ot.tx_id,
+        String::from_utf8_lossy(head_hash),
+        String::from_utf8_lossy(&bundle_sha)
+    ));
+    Some(o)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,5 +483,198 @@ mod tests {
         assert_eq!(Some(ledger.head_hash), find_receipt_hash(&ledger, tx));
         assert_eq!(None, find_receipt_hash(&ledger, 0));
         assert_eq!(None, find_receipt_hash(&ledger, tx + 1));
+    }
+
+    /// Port-added: host PCKG bundle export for matmul and open kernels
+    /// (recomputed genome id, receipt hash, bundle digest and full JSON fields).
+    #[test]
+    fn hive_pckg_export_matmul_and_open_bundles() {
+        use crate::myelin::genome::Phase;
+        use crate::myelin::open_kernels::OpenKind;
+        use crate::myelin::receipts::{Action, EntryInput, TargetKind};
+        use crate::myelin::state::{Mode, State};
+        use crate::myelin::tx::{TxBridge, observe_and_dispatch_open};
+        use serde_json::Value;
+
+        let mut st = State::new("Apple M5 Max", "m", false, None);
+        st.block_graph.valid = true;
+        st.block_graph.model_type_buf[..3].copy_from_slice(b"llm");
+        st.block_graph.model_type_len = 3;
+        let key = ShapeKey {
+            n: 100_000,
+            k: 4096,
+            bits: 4,
+            group: 64,
+            sk: 2,
+            phase: Phase::Decode,
+            ..ShapeKey::default()
+        };
+        st.find_or_add_locked(key, 4, false).unwrap();
+        let mut g = st.shapes[0].baseline_genome;
+        g.tn = 2;
+        g.max_tg = true;
+        st.shapes[0].active_genome = g;
+        st.shapes[0].baseline_us = 12.5;
+        st.shapes[0].active_us = 10.0;
+        st.shapes[0].gain_pct = 20.0;
+        st.shapes[0].base_tgem_bytes = 4096;
+        st.shapes[0].active_tgem_bytes = 2048;
+        st.shapes[0].base_max_threads = 128;
+        st.shapes[0].active_max_threads = 64;
+        st.shapes[0].witness_calls = 7;
+        st.shapes[0].bit_exact = true;
+        st.shapes[0].active_source = Some("kernel void tf_lane_reg() {}".to_owned());
+        let tx = st.ledger.append(EntryInput {
+            ts_ms: 1,
+            action: Action::Promote,
+            target_kind: TargetKind::Matmul,
+            target_id: 1,
+            target_name: "lm_head",
+            origin: "stage1",
+            dna: "DNA",
+            code_sha256: receipts::sha256_hex(b"kernel void tf_lane_reg() {}"),
+            ..EntryInput::default()
+        });
+        st.shapes[0].tx_id = tx;
+        let receipt_hash = st.ledger.head_hash;
+
+        let mut txb = TxBridge::new();
+        assert_eq!(None, export_pckg_json(&st, &txb, 1, 2));
+        let js = export_pckg_json(&st, &txb, 1, 0).unwrap();
+        let v: Value = serde_json::from_str(&js).unwrap();
+        assert_eq!("myelin.pckg.v1", v["schema"]);
+        assert_eq!(24, v["genome_id"].as_str().unwrap().len());
+        assert_eq!("Apple M5 Max", v["hardware"]["chip"]);
+        assert_eq!("apple-m5-max", v["hardware"]["chip_norm"]);
+        assert_eq!("metal4", v["hardware"]["backend"]);
+        assert_eq!(614.0, v["hardware"]["bandwidth_gbs"]);
+        assert_eq!(48.0, v["hardware"]["tflops"]);
+        assert_eq!("matmul", v["target"]["kind"]);
+        assert_eq!(1, v["target"]["shape_id"]);
+        assert_eq!("llm", v["target"]["arch"]);
+        assert_eq!("lm_head", v["target"]["role"]);
+        assert_eq!("decode", v["target"]["phase"]);
+        assert_eq!(100_000, v["target"]["n"]);
+        assert_eq!(4096, v["target"]["k"]);
+        assert_eq!(4, v["target"]["bits"]);
+        assert_eq!(64, v["target"]["group"]);
+        assert_eq!(2, v["target"]["sk"]);
+        assert_eq!(true, v["target"]["external_sums"]);
+        assert_eq!("tf_lane_reg", v["target"]["entry"]);
+        assert_eq!(
+            st.shapes[0].active_genome.format_dna(),
+            v["payload"]["dna"].as_str().unwrap()
+        );
+        assert_eq!(2, v["payload"]["tile_mult"]);
+        assert!(!v["payload"]["compact_m1"].as_bool().unwrap());
+        assert_eq!("kernel void tf_lane_reg() {}", v["payload"]["source"]);
+        assert_eq!(true, v["proof"]["bit_exact"]);
+        assert_eq!(12.5, v["proof"]["baseline_us"]);
+        assert_eq!(10.0, v["proof"]["active_us"]);
+        assert_eq!(20.0, v["proof"]["gain_pct"]);
+        assert_eq!(4096, v["proof"]["base_tgem"]);
+        assert_eq!(2048, v["proof"]["active_tgem"]);
+        assert_eq!(128, v["proof"]["base_occ"]);
+        assert_eq!(64, v["proof"]["active_occ"]);
+        assert_eq!(7, v["proof"]["witness_calls"]);
+        assert_eq!(tx, v["proof"]["receipt_tx_id"]);
+        assert_eq!(
+            String::from_utf8_lossy(&receipt_hash),
+            v["proof"]["receipt_hash"].as_str().unwrap()
+        );
+        let code_sha = receipts::sha256_hex(b"kernel void tf_lane_reg() {}");
+        let bundle = compute_bundle_sha(
+            "apple-m5-max",
+            "llm",
+            "matmul",
+            "lm_head",
+            &st.shapes[0].active_genome.format_dna(),
+            &code_sha,
+            &receipt_hash,
+            20.0,
+            true,
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&bundle),
+            v["proof"]["bundle_sha256"].as_str().unwrap()
+        );
+        // generated source when no active source; unknown shape returns None
+        st.shapes[0].active_source = None;
+        let js2 = export_pckg_json(&st, &txb, 1, 0).unwrap();
+        let v2: Value = serde_json::from_str(&js2).unwrap();
+        assert!(v2["payload"]["source"].as_str().unwrap().contains("#define TF_TN 2"));
+        assert_eq!(None, export_pckg_json(&st, &txb, 99, 0));
+        // custom label preferred for dna
+        st.shapes[0].custom = true;
+        st.shapes[0].custom_label_buf[..3].copy_from_slice(b"CUS");
+        st.shapes[0].custom_label_len = 3;
+        let js3 = export_pckg_json(&st, &txb, 1, 0).unwrap();
+        let v3: Value = serde_json::from_str(&js3).unwrap();
+        assert_eq!("CUS", v3["payload"]["dna"]);
+
+        // open kernel: baseline then evolved custom source/label
+        let _ = observe_and_dispatch_open(
+            &mut txb,
+            Mode::Myelin,
+            OpenKind::AttnRope,
+            64,
+            128,
+            false,
+            "// baseline open src",
+            128,
+            4096,
+            1,
+        );
+        txb.open_targets[0].baseline_us = 20.0;
+        txb.open_targets[0].active_us = 16.0;
+        txb.open_targets[0].gain_pct = 20.0;
+        txb.open_targets[0].tx_id = 4;
+        txb.open_targets[0].bit_exact = true;
+        let ojs = export_pckg_json(&st, &txb, 0, 1).unwrap();
+        let ov: Value = serde_json::from_str(&ojs).unwrap();
+        assert_eq!("myelin.pckg.v1", ov["schema"]);
+        assert_eq!("open", ov["target"]["kind"]);
+        assert_eq!(1, ov["target"]["open_id"]);
+        assert_eq!("attn_rope", ov["target"]["role"]);
+        assert_eq!(64, ov["target"]["k"]);
+        assert_eq!(128, ov["target"]["n"]);
+        assert_eq!(false, ov["target"]["xs"]);
+        assert_eq!("q27_rope", ov["target"]["entry"]);
+        assert_eq!("BASELINE", ov["payload"]["dna"]);
+        assert_eq!("// baseline open src", ov["payload"]["source"]);
+        assert_eq!(4, ov["proof"]["receipt_tx_id"]);
+        assert_eq!(
+            String::from_utf8_lossy(&receipt_hash),
+            ov["proof"]["receipt_hash"].as_str().unwrap()
+        );
+        let obundle = compute_bundle_sha(
+            "apple-m5-max",
+            "llm",
+            "open",
+            "attn_rope",
+            "BASELINE",
+            &receipts::sha256_hex(b"// baseline open src"),
+            &receipt_hash,
+            20.0,
+            true,
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&obundle),
+            ov["proof"]["bundle_sha256"].as_str().unwrap()
+        );
+        txb.open_targets[0].active_source = Some("// evolved open src".to_owned());
+        txb.open_targets[0].label_buf[..2].copy_from_slice(b"EV");
+        txb.open_targets[0].label_len = 2;
+        txb.open_targets[0].witness_calls.store(9, std::sync::atomic::Ordering::Relaxed);
+        let ojs2 = export_pckg_json(&st, &txb, 0, 1).unwrap();
+        let ov2: Value = serde_json::from_str(&ojs2).unwrap();
+        assert_eq!("EV", ov2["payload"]["dna"]);
+        assert_eq!("// evolved open src", ov2["payload"]["source"]);
+        assert_eq!(9, ov2["proof"]["witness_calls"]);
+        assert_eq!(None, export_pckg_json(&st, &txb, 0, 2));
+        // unknown baseline module defaults to unknown arch
+        let plain = State::new("chip", "m", false, None);
+        let pjs = export_pckg_json(&plain, &txb, 1, 0);
+        assert_eq!(None, pjs);
     }
 }
