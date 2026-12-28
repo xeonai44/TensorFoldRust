@@ -170,6 +170,7 @@ pub mod fsr_read_ahead;
 pub mod fsr_reader;
 pub mod fsr_rows;
 pub mod fsr_trace;
+pub mod gpu_profile;
 pub mod gdn_prep_ref;
 #[cfg(target_os = "macos")]
 pub mod hc;
