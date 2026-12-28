@@ -30,6 +30,7 @@ pub mod hc_pointwise_cuda_impl;
 pub mod input_embedding;
 pub mod moe_contract;
 pub mod native_admission;
+pub mod native_host;
 pub mod moe_geometry;
 pub mod load_cache;
 pub mod metal_attention;
