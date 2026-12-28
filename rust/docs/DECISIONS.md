@@ -3333,3 +3333,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the streaming scanner and exact safe-cut rule over the existing tokenizer unicode/regex modules and prove byte/span parity against the compiled o200k regex.
 
 **Consequences:** o200k pre-tokenization spans, contractions, Unicode category handling and parallel safe-cut points are gated in Rust against the regex reference.
+
+## ADR-358: Myelin receipts SHA-256 hash-chained ledger is ported
+
+**Context:** T1669 added `myelin::receipts`, a port of `zig/src/core/myelin/receipts.zig` (317 lines): `MAX_RECEIPTS`/`GENESIS_HASH`, `Action`/`TargetKind`, `Receipt`/`EntryInput` with truncating field buffers and slice accessors, `sha256_hex`, `compute_chain_hash` over prev_hash + tx/time/action/kind/id + target/dna/code hash + timing/bit-exact/tgem/occ fields with upstream formatting, `Ledger` ring append (tx ids, head hash, 64-entry eviction), `verify_chain` (genesis/full/partial ring links and tamper detection), `render_json`/`write_receipt_json` with upstream JSON string escaping, `deinit`, `set_path_from_cache` and best-effort `receipts.jsonl` disk append via std::fs. Mirrored the upstream chain/tamper test plus a port-added test for empty genesis, 70-entry ring wrap, field truncation, JSON escaping and optional disk JSONL writing. core myelin::receipts 2 passed; strict clippy clean. Gaps: none for the host ledger surface; Myelin GPU policy/tuner integration stays runtime/device work.
+
+**Decision:** Port the receipt ledger, exact chain hashing/JSON rendering and optional JSONL append over sha2 and std::fs, keeping the upstream ring and tamper semantics.
+
+**Consequences:** Myelin kernel mutation receipts, SHA-256 chain verification, JSON exports and JSONL persistence are gated in Rust on the shared core crate.
