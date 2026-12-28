@@ -3237,3 +3237,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Fix the config and session host semantics/anchor issues found by audit and record the remaining device-runtime drift explicitly rather than claiming full v1/Ornith runtime parity.
 
 **Consequences:** Target-64 tap counts, v1 session ring/span widths and Qwen27 host config/admission refusals match upstream; remaining Qwen27 device runtime work is visible as a device gap.
+
+## ADR-346: LightOnOCR HIP vision image validation and chunk intersection are ported
+
+**Context:** T1635 added `lighton_ocr::hip_vision`, the host subset of `zig/src/families/lighton_ocr/backend/hip/vision.zig`: shared `Limits`/`ImageShare` (from `hip_native`), `Span`, `Rows`, an `Image` bounds view over the fields `validate` reads, `VisionError`, `validate` (max images, patch grid/pixel count/token match, ordered spans inside the prompt, aggregate image-token budget) and `intersect` (prompt-chunk clipping, flattened first row and BF16 feature pointer advance). Mirrored the upstream invalid-limits and chunk-seam intersection tests (three positive seam cases and two empty intersections) plus a port-added validation acceptance/refusal test covering too many images, bad geometry/pixels/tokens, past-prompt/overlap spans and token-budget excess. lighton_ocr hip_vision 3 passed; strict clippy clean. Gaps: `For(Tower).encode`/`encodeCancelable`, HIP tower encode launches and cancellation polling.
+
+**Decision:** Port the pure image-bound validation and span arithmetic over the shared config/limits and image token helper without pulling in the device tower.
+
+**Consequences:** LightOnOCR HIP image interval admission, chunk-seam row/feature offsets and validation refusals are gated in Rust.

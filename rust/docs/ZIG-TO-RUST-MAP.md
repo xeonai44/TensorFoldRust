@@ -10817,3 +10817,7 @@ Aligned target-64 tap-count check, v1 session ring_width/span, session/config/ad
 ## Gate follow-up to the three-thousand-two-hundred-and-ninety-fifth and three-thousand-two-hundred-and-ninety-sixth tranches
 
 T1631–T1633 were gated on `port-t1631-qwen27-dflash-config-admit` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10014 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-ninety-seventh tranche of the synced census -- LightOnOCR HIP vision validation/intersection)
+
+LightOnOCR `hip_vision` host subset (Limits/ImageShare, Span/Rows/Image, VisionError, validate, intersect) with invalid-limits, chunk-seam intersection and port-added validation tests; lighton_ocr hip_vision 3 passed (ADR-346). Gaps: For(Tower).encodeCancelable, HIP tower and cancellation polling.
