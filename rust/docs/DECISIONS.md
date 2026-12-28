@@ -3317,3 +3317,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pure launch policy state machine, config toggle and RoPE identity predicate over the existing cuda launch/driver types and core environment/profile readers.
 
 **Consequences:** Qwen3.5 CUDA PDL enablement (forced vs sm_90/sm_12x defaults), launch config toggling and FP8 RoPE dependent-launch safety are gated in Rust; device launch-attribute execution stays with CUDA walks.
+
+## ADR-356: Qwen3.5 CUDA MTP absorb chunk/proposal/normalized-range host logic is ported
+
+**Context:** T1662 added `qwen35::cuda_mtp_absorb`, the host subset of `zig/src/families/qwen3_5/cuda_mtp_absorb.zig` (205 lines): `PROMPT_KV_TILE`/`MAX_ROWS`, `next_chunk_rows` (KV-only prompt tiles up to 512 rows, proposal tail reserved for the final rows, windows capped at most_verify), `proposal_needed` (skip prompt slices ending before the final prompt row, always propose for non-prompt/at-or-past-prompt-end/final-row), `batch_proposal_needed` (batch kernel only at a one-row final prompt item), `AbsorbRows`/`batch_proposal_allowed` (host view over the fields read from `lanes.drafter.Absorb`), `chunk_proposal_needed`, and `NormalizedRange`/`normalized_range` (checked overlap of requested prompt rows with an ephemeral normalized view). Mirrored the upstream host test plus a port-added batch admission/overlap edge test. qwen35 cuda_mtp_absorb 2 passed; strict clippy clean. Gaps: device `projKv`, `absorbOne`, `absorbRole`/`absorbRoleSource`, CUDA copies and stream state.
+
+**Decision:** Port the pure MTP absorption sizing/proposal/overlap decisions over the existing round constants and host row view.
+
+**Consequences:** Qwen3.5 CUDA MTP prompt KV-only tile sizes, proposal skipping, batch eligibility and normalized feature overlaps are gated in Rust.
