@@ -216,6 +216,9 @@ pub struct Spec<'a> {
     pub shared_prefixes: &'a [u32],
     /// Prompt rows an earlier reply decoded (Request.decode_spans).
     pub decode_spans: &'a [[u32; 2]],
+    /// Prompt images, in prompt order; a backend's tower fills their rows
+    /// (`stream.zig:151 images`).
+    pub images: &'a [Image<'a>],
     /// The effective prompt cache key when it differs from the prompt.
     pub key: &'a [u32],
     pub cache_salt: Option<u64>,
@@ -260,6 +263,7 @@ impl Spec<'_> {
             history_len: 0,
             shared_prefixes: &[],
             decode_spans: &[],
+            images: &[],
             key: &[],
             cache_salt: None,
             reuse: Reuse::default(),
@@ -309,6 +313,8 @@ pub struct Stream<'a> {
     pub rows: Vec<LogprobRow>,
     pub reuse: Reuse<'a>,
     pub decode_spans: &'a [[u32; 2]],
+    /// Prompt images, in prompt order (`stream.zig:151 images`).
+    pub images: &'a [Image<'a>],
     pub key: &'a [u32],
     pub cache_salt: Option<u64>,
     /// Prompt tokens the backend restored from `reuse` (its prompt pass started
@@ -474,6 +480,7 @@ impl<'a> Stream<'a> {
             rows: Vec::new(),
             reuse: spec.reuse,
             decode_spans: spec.decode_spans,
+            images: spec.images,
             key: spec.key,
             cache_salt: spec.cache_salt,
             cached: 0,
