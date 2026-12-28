@@ -547,6 +547,19 @@ fn fill_at(h: &Arc<LaneHost>, at: usize) {
             if first && j.restore_settled() {
                 crate::lane_host::reported(h, &mut j, ptr);
             }
+            if crate::lane_host::refuses_handover_locked(h, &mut j) {
+                // #2349: before any round can send a token of the fresh prefill
+                drop(j);
+                if let (Some(t), Some(e)) = (&trace, line.as_mut()) {
+                    t.end(e);
+                }
+                crate::lane_host_end::drop_job(
+                    h,
+                    &job,
+                    crate::lane_host::HANDOVER_REFUSED_REASON,
+                );
+                return;
+            }
             crate::lane_host_load::progress(h, &mut j);
             if let Some(e) = line.as_mut() {
                 e.rows_to = match j.stream.as_ref() {
@@ -609,7 +622,7 @@ fn fail_fill(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, e: crate::Error) {
             crate::lane_host_end::requeue(h, job);
         }
         other => {
-            crate::lane_host_end::drop_failed(h, job, &other.to_string());
+            crate::lane_host_end::drop_failed_error(h, job, &other);
         }
     }
 }

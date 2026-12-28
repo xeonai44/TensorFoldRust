@@ -358,6 +358,8 @@ mod tests {
             fn nbytes(&self) -> u64 { 8 }
             fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> { Ok(Vec::new()) }
             fn release(&mut self) {}
+            // Split-world parks require a logical charge (upstream HostBounded).
+            fn logical_bytes(&self) -> Option<u64> { Some(8) }
         }
         let root = std::env::temp_dir().join(format!("tf-split-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
