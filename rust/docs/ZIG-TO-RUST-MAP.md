@@ -10869,3 +10869,7 @@ Qwen3.5 `cuda_mt2` host subset (rows_through 170-SM/w2 bound, qualifies stage/wh
 ## Gate follow-up to the three-thousand-three-hundred-and-fifth tranche
 
 T1650–T1652 were gated on `port-t1650-qwen35-cuda-mt2` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10038 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-sixth tranche of the synced census -- HIP serve sample row sampler)
+
+Lanes `serve_sample` host port (widen/argmax/mask/draw/drawWide/probability, MARGIN/candidate rank/top_k) with all 3 upstream tests + port-added probability/wide-draw edge test; lanes serve_sample 4 passed (ADR-353). Gaps: device logit-row writers and family integration.
