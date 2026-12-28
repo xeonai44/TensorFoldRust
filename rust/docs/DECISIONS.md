@@ -3285,3 +3285,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pure captured-shape geometry, key bit packing and FP8 MT2/w2 dispatch envelopes over the existing Qwen35 round constants and host types.
 
 **Consequences:** Qwen3.5 CUDA window buckets, graph key identities, stage-part keys and MT2/w2 tile eligibility are gated in Rust without a device.
+
+## ADR-352: Qwen3.5 CUDA MT2 row-tile bounds and stage qualification host logic are ported
+
+**Context:** T1650 added `qwen35::cuda_mt2`, the host subset of `zig/src/families/qwen3_5/cuda_mt2.zig` (69 lines): `rows_through` (the 170-SM class allows 2-16 rows through the whole window with bound 262144 unless w2 keeps 131071; all other SM counts keep 131071) and `qualifies` (the whole model's dense27 shape decides, so `Geometry::model` makes a pipeline stage take the same tile as its whole model, checked through `Geometry::stage`). Mirrored both upstream host tests: the 170-SM/w2 bound sweep (170 vs 48/82/84/188 SMs) and stage qualification over dense 27B, 2B hidden/depth and 128-layer deep models across every layer stage. qwen35 cuda_mt2 2 passed; strict clippy clean. Gaps: `Mt2.resolve` module/function lookups, environment/test override and loaded attention entry points.
+
+**Decision:** Port the pure MT2 bound and whole-model/stage qualification decisions over the existing Qwen35 geometry stage helpers.
+
+**Consequences:** Qwen3.5 CUDA FP8 MT2 whole-window bounds and stage/whole-model tile qualification are gated in Rust without a device.

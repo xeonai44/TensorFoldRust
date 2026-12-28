@@ -44,6 +44,7 @@ pub mod cuda_disk;
 pub mod cuda_native;
 pub mod cuda_native_moe;
 pub mod cuda_modelopt;
+pub mod cuda_mt2;
 pub mod loader;
 pub mod kernels;
 pub mod loop_arith;
