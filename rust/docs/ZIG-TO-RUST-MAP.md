@@ -11137,4 +11137,4 @@ T1752–T1753 mirrored the remaining host-portable DeepSeek V4.1 draft-lanes int
 
 ## Gate follow-up to the three-thousand-three-hundred-and-fortieth tranche
 
-T1752–T1753 were gated on `port-t1752-draft-integration` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10145 passed / 0 failed / 19 ignored.
+T1752–T1753 were gated on `port-t1752-draft-integration` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10143 passed / 0 failed / 19 ignored (corrected from a mis-summed 10145 in the initial follow-up).
