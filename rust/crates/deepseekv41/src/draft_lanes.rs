@@ -18,10 +18,11 @@
 //! invariants (lib.rs: one thread owns the engine, streams stay live, boxed and
 //! unmoved until released).
 //!
-//! The speculative pass (`Options::spec`) is parsed and carried for API parity
-//! but not launched in this slice (the Twin drive test runs with it off); the
-//! previewed `Stream` has no image list, so the upstream `images` hook is not
-//! ported here either.
+//! The speculative pass (`Options::spec`, `draft_spec.rs`) starts the next
+//! round's DSpark pass after each verify window when `TF_DSV41_SPEC_DRAFT` is
+//! on: `Lanes` owns `Option<Spec>` and drives its bookkeeping through the
+//! `draft_iface::Pass` seam (`SpecPass` adapter). The previewed `Stream` has
+//! no image list, so the upstream `images` hook is not ported here.
 
 #![allow(
     clippy::not_unsafe_ptr_arg_deref,
@@ -51,7 +52,7 @@ use crate::draft_iface::{
     named_error,
 };
 use crate::draft_policy::PolicyTrim;
-use crate::draft_spec;
+use crate::draft_spec::{self, Spec as SpecState};
 use crate::draft_tree::{self, Dup, Sibling};
 
 /// Upstream: `lanes.zig:17  pub const max_block`.
@@ -107,6 +108,8 @@ impl Default for Options {
 /// A stream's slot and what the backend holds for it between rounds.
 ///
 /// Upstream: `lanes.zig:33  pub const St`.
+///
+/// (The speculative pass state is `Lanes::spec`, a `draft_spec::Spec`.)
 #[derive(Clone, Debug)]
 pub struct St {
     pub slot: u32,
@@ -223,6 +226,8 @@ pub struct Lanes<'a> {
     conf: Vec<f32>,
     cand: Vec<i32>,
     base: Vec<f32>,
+    /// the speculative pass (None: off)
+    spec: Option<SpecState>,
     retired: [bool; MAX_SLOTS],
     release_requested: [bool; MAX_SLOTS],
 }
@@ -261,6 +266,67 @@ fn map_dspark_error(e: draft_dspark::Error) -> Error {
         draft_dspark::Error::NoAllowedToken => named_error("NoAllowedToken"),
         draft_dspark::Error::Candidates => named_error("Candidates"),
     }
+}
+
+/// Adapts the lane pass seam (`draft_iface::Pass`, lanes errors) to
+/// `draft_spec::Pass` (spec bookkeeping errors), preserving the upstream
+/// distinction between a pass without `begin`/`collect` (propose now) and a
+/// pass that begins on device and is collected at the next `settle`.
+struct SpecPass<'p>(&'p mut dyn Pass);
+
+impl draft_spec::Pass for SpecPass<'_> {
+    fn begin(&mut self, asks: &[Ask]) -> Result<bool, draft_spec::Error> {
+        if self.0.has_begin() {
+            self.0
+                .begin(asks)
+                .map_err(|e| draft_spec::Error::Backend(e.to_string()))?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn propose(&mut self, asks: &[Ask], out: &mut [Proposal<'_>]) -> Result<(), draft_spec::Error> {
+        self.0
+            .propose(asks, out)
+            .map_err(|e| draft_spec::Error::Backend(e.to_string()))
+    }
+
+    fn collect(&mut self, out: &mut [Proposal<'_>]) -> Result<(), draft_spec::Error> {
+        if self.0.has_collect() {
+            self.0
+                .collect(out)
+                .map_err(|e| draft_spec::Error::Backend(e.to_string()))
+        } else {
+            Err(draft_spec::Error::Backend("NoPieces".to_owned()))
+        }
+    }
+}
+
+fn spec_error(e: draft_spec::Error) -> Error {
+    match e {
+        draft_spec::Error::InvalidEnvironment => Error::InvalidEnvironment,
+        draft_spec::Error::TooManySlots => named_error("TooManySlots"),
+        draft_spec::Error::CollectFailed => named_error("CollectFailed"),
+        draft_spec::Error::Backend(message) => Error::Backend(message),
+    }
+}
+
+/// A DSpark round: the window verifies the pass's drafts only (a prefix of
+/// the held chain counts too), as the speculation sees it.
+///
+/// Upstream: `lanes.zig:398  fn dsparkRound`.
+fn dspark_round(st: &St, w: &Window<'_>) -> bool {
+    if st.n == 0 {
+        return false;
+    }
+    if w.tokens.is_empty() {
+        return true;
+    }
+    w.held == 0
+        && w.parents.is_none()
+        && w.tokens.len() <= st.n as usize
+        && *w.tokens == st.held[..w.tokens.len()]
 }
 
 /// Before `prefill`, `finish` or `join`: the grammar's first-token bits, kept
@@ -358,11 +424,6 @@ impl<'a> Lanes<'a> {
         prices: Costs,
         mut opts: Options,
     ) -> Result<Lanes<'a>, Error> {
-        if opts.spec.on {
-            // The speculative pass is not launched in this slice; refuse
-            // rather than silently running an unspeculated engine.
-            return Err(named_error("SpecDraftUnsupported"));
-        }
         let b = opts.shape.block;
         let c = opts.shape.candidates;
         if b == 0
@@ -385,6 +446,16 @@ impl<'a> Lanes<'a> {
         for slot in (0..opts.slots).rev() {
             free.push(slot);
         }
+        let spec = if opts.spec.on {
+            Some(SpecState::new(
+                opts.spec,
+                slots,
+                b as usize,
+                c as usize,
+            ))
+        } else {
+            None
+        };
         let shared = Shared {
             streams: HashMap::new(),
             by_slot: [None; MAX_SLOTS],
@@ -405,6 +476,7 @@ impl<'a> Lanes<'a> {
             conf: vec![0.0f32; slots * b as usize],
             cand: vec![0i32; slots * b as usize * c as usize],
             base: vec![0.0f32; slots * b as usize * c as usize],
+            spec,
             retired: [false; MAX_SLOTS],
             release_requested: [false; MAX_SLOTS],
         })
@@ -503,8 +575,28 @@ impl<'a> Lanes<'a> {
     }
 
     /// The speculative pass's counts on stderr when it is on (the gates' and
-    /// the server's line). No speculative pass is launched in this slice.
-    pub fn report_spec(&self) {}
+    /// the server's line).
+    ///
+    /// Upstream: `lanes.zig:117  pub fn reportSpec`.
+    pub fn report_spec(&self) {
+        if let Some(sp) = self.spec.as_ref() {
+            eprintln!("dsv41 spec: {}", sp.describe());
+        }
+    }
+
+    /// The speculative report line (`dsv41 spec: ...`) when the pass is on.
+    #[must_use]
+    pub fn spec_report(&self) -> Option<String> {
+        self.spec
+            .as_ref()
+            .map(|sp| format!("dsv41 spec: {}", sp.describe()))
+    }
+
+    /// The speculative pass's stats when it is on.
+    #[must_use]
+    pub fn spec_stats(&self) -> Option<&draft_spec::Stats> {
+        self.spec.as_ref().map(|sp| &sp.stats)
+    }
 
     /// Rounds that verified a sibling tree (upstream `policy.trees`).
     #[must_use]
@@ -569,6 +661,156 @@ impl<'a> Lanes<'a> {
     }
 
     fn settle(&mut self) -> Result<(), Error> {
+        if let Some(sp) = self.spec.as_mut() {
+            let mut adapter = SpecPass(&mut *self.pass);
+            sp.settle(&mut adapter).map_err(spec_error)?;
+        }
+        Ok(())
+    }
+
+    fn plain_round(&self, n: usize) -> bool {
+        let at = self.opts.depth.plain_streams;
+        at > 0 && n >= at
+    }
+
+    /// Before the window: arm the slots `speculate` would launch, so passes
+    /// start from the device pick (`Pass::arm`).
+    ///
+    /// Upstream: `lanes.zig:371  fn armSpec`.
+    fn arm_spec(
+        &mut self,
+        windows: &[Window<'_>],
+        owned: &[St],
+        samplings: &[Option<tensorfold_lanes::sampling::Sampling>],
+        segs: &[Segment<'_>],
+    ) {
+        if !self.pass.has_arm() || self.spec.is_none() {
+            return;
+        }
+        let mut tree_round = false;
+        let mut nucleus = false;
+        for s in samplings {
+            nucleus = nucleus || draft_spec::is_nucleus(*s);
+        }
+        for w in windows {
+            tree_round = tree_round || w.parents.is_some();
+        }
+        let allowed = self
+            .spec
+            .as_ref()
+            .is_some_and(|sp| sp.round_allowed(tree_round, nucleus));
+        if !allowed || self.plain_round(windows.len()) {
+            return;
+        }
+        for ((w, st), (smp, g)) in windows
+            .iter()
+            .zip(owned)
+            .zip(samplings.iter().zip(segs))
+        {
+            if !dspark_round(st, w) {
+                continue;
+            }
+            let want = self
+                .spec
+                .as_ref()
+                .is_some_and(|sp| sp.would_want(st.slot));
+            if !want {
+                continue;
+            }
+            // keyed rows: the sampler's device choice; a nucleus row's
+            // statistics stay on the host
+            let sampled = smp.is_some_and(|s| s.temperature > 0.0);
+            if sampled && draft_spec::is_nucleus(*smp) {
+                continue;
+            }
+            self.pass
+                .arm(st.slot, g.start, g.tokens.len() as u32, sampled);
+        }
+    }
+
+    /// After a window: the next round's pass for its DSpark windows
+    /// (`draft_spec.rs`), their kept rows ingested first.
+    ///
+    /// Upstream: `lanes.zig:410  fn speculate`.
+    fn speculate(
+        &mut self,
+        windows: &[Window<'_>],
+        samplings: &[Option<tensorfold_lanes::sampling::Sampling>],
+        starts: &[u64],
+        tokens: &[Vec<u32>],
+        choices: &[Vec<u32>],
+        owned: &mut [St],
+    ) -> Result<(), Error> {
+        if self.spec.is_none() {
+            return Ok(());
+        }
+        let mut tree_round = false;
+        let mut nucleus = false;
+        for s in samplings {
+            nucleus = nucleus || draft_spec::is_nucleus(*s);
+        }
+        for w in windows {
+            tree_round = tree_round || w.parents.is_some();
+        }
+        let plain = self.plain_round(windows.len());
+        let asks: Vec<Ask> = {
+            let sp = self.spec.as_mut().expect("spec present");
+            if !sp.round_allowed(tree_round, nucleus) || plain {
+                sp.clear();
+                return Ok(());
+            }
+            let mut cands: Vec<draft_spec::Candidate> = Vec::with_capacity(windows.len());
+            for i in 0..windows.len() {
+                let w = &windows[i];
+                let st = &owned[i];
+                // a DSpark round only (dspark_round counts chain rounds read back as host tokens)
+                if !dspark_round(st, w) {
+                    continue;
+                }
+                let g_tokens = &tokens[i];
+                let c = &choices[i];
+                let mut acc: u32 = 0;
+                while (acc as usize) + 1 < g_tokens.len()
+                    && g_tokens[acc as usize + 1] == c[acc as usize]
+                {
+                    acc += 1;
+                }
+                cands.push(draft_spec::Candidate {
+                    slot: st.slot,
+                    start: starts[i],
+                    accepted: acc,
+                    bonus: c[acc as usize],
+                    sampling: samplings[i],
+                });
+            }
+            sp.launch(&cands).to_vec()
+        };
+        if asks.is_empty() {
+            return Ok(());
+        }
+        const LANES_MAX_ROWS: usize = 64;
+        let rows: Vec<u32> = (0..LANES_MAX_ROWS as u32).collect();
+        for ask in &asks {
+            let st = owned
+                .iter_mut()
+                .find(|st| st.slot == ask.slot)
+                .ok_or_else(|| named_error("UnknownStream"))?;
+            let base = st.base;
+            let n = ask
+                .start
+                .checked_sub(base)
+                .ok_or_else(|| named_error("UnknownStream"))? as usize;
+            let span = rows
+                .get(..n)
+                .ok_or_else(|| named_error("TooManySlots"))?;
+            let slot = st.slot;
+            self.ingest(slot, st, base, span)?;
+        }
+        let siblings = self.opts.siblings > 0;
+        if let Some(sp) = self.spec.as_mut() {
+            let mut adapter = SpecPass(&mut *self.pass);
+            sp.run(&mut adapter, siblings).map_err(spec_error)?;
+        }
         Ok(())
     }
 
@@ -594,6 +836,9 @@ impl<'a> Lanes<'a> {
         if !self.target.available(slot) {
             self.stash_retired(slot, st);
             return false;
+        }
+        if let Some(sp) = self.spec.as_mut() {
+            sp.forget(slot);
         }
         self.pass.reset(slot);
         {
@@ -654,6 +899,9 @@ impl<'a> Lanes<'a> {
     fn prefill_inner(&mut self, s: *mut Stream<'_>, st: &mut St) -> Result<(), Error> {
         let slot = st.slot;
         self.settle()?;
+        if let Some(sp) = self.spec.as_mut() {
+            sp.forget(slot);
+        }
         self.pass.reset(slot);
         self.shared.borrow_mut().depth.reset(slot);
         let (ids, max_new, sampling, logprobs, grammar_constraint) = {
@@ -798,6 +1046,9 @@ impl<'a> Lanes<'a> {
         self.shared.borrow_mut().by_slot[slot as usize] = Some(key);
         let res = (|| -> Result<BeBegun, Error> {
             self.settle()?;
+            if let Some(sp) = self.spec.as_mut() {
+                sp.forget(slot);
+            }
             self.pass.reset(slot);
             self.shared.borrow_mut().depth.reset(slot);
             let (ids, max_new) = {
@@ -904,6 +1155,9 @@ impl Backend for Lanes<'_> {
                 feed_value(&sh.drawn, feed)?
             };
             self.settle()?;
+            if let Some(sp) = self.spec.as_mut() {
+                sp.clear(); // an undrafted window: no speculation
+            }
             // Safety: the stream pointer is live under the lanes crate invariants.
             let sampling = sampling_of(unsafe { (*s).sampling });
             let token_row = [token];
@@ -977,26 +1231,34 @@ impl Backend for Lanes<'_> {
                     return Err(named_error("RowsMismatch"));
                 }
             }
+            let starts: Vec<u64> = owned.iter().map(|st| st.len).collect();
+            let samplings: Vec<Option<tensorfold_lanes::sampling::Sampling>> = windows
+                .iter()
+                .map(|w| {
+                    // Safety: the window's stream is live under the lanes crate invariants.
+                    sampling_of(unsafe { (*w.stream).sampling })
+                })
+                .collect();
             let mut choices: Vec<Vec<u32>> =
                 out.iter().map(|o| vec![0u32; o.sampled.len()]).collect();
             {
                 let mut segs: Vec<Segment<'_>> = Vec::with_capacity(windows.len());
                 for (i, (w, o)) in windows.iter().zip(out.iter_mut()).enumerate() {
                     // Safety: the window's stream is live under the lanes crate invariants.
-                    let (sampling, logprobs) =
-                        unsafe { (sampling_of((*w.stream).sampling), (*w.stream).logprobs) };
+                    let logprobs = unsafe { (*w.stream).logprobs };
                     segs.push(Segment {
                         slot: owned[i].slot,
                         start: owned[i].len,
                         tokens: &tokens_store[i],
                         parents: w.parents,
                         draws: w.positions,
-                        sampling,
+                        sampling: samplings[i],
                         masks: w.masks,
                         logprobs,
                         logrows: &mut o.rows[..],
                     });
                 }
+                self.arm_spec(windows, &owned, &samplings, &segs);
                 self.target.window(&mut segs, &mut choices)?;
             }
             for (i, o) in out.iter_mut().enumerate() {
@@ -1008,6 +1270,14 @@ impl Backend for Lanes<'_> {
                 owned[i].base = owned[i].len;
                 owned[i].len += w.rows() as u64;
             }
+            self.speculate(
+                windows,
+                &samplings,
+                &starts,
+                &tokens_store,
+                &choices,
+                &mut owned,
+            )?;
             Ok(())
         })();
         self.put_states(&keys, owned);
@@ -1409,8 +1679,19 @@ impl Lanes<'_> {
                 if r.start != st.base {
                     return Err(named_error("PositionMismatch"));
                 }
+                let (done, redo) = if let Some(sp) = self.spec.as_mut() {
+                    let done = sp.ingested(st.slot, r.start, path);
+                    // the speculation ingested another path of this window than
+                    // the commit kept: the kept one lands now
+                    let redo = !done && sp.differs(st.slot, r.start);
+                    (done, redo)
+                } else {
+                    (false, false)
+                };
+                // a shared round drafts before its keep: the path, not st.len;
+                // no ask: the next ingest catches it up
                 let deferred = self.target.keeps_history();
-                if asks_now || !deferred {
+                if !done && (asks_now || redo || !deferred) {
                     self.ingest(st.slot, st, r.start, path)?;
                 }
                 at = r.start + path.len() as u64;
@@ -1495,7 +1776,14 @@ impl Lanes<'_> {
                 base: if want_trees { Some(bs) } else { None },
             });
         }
-        self.pass.propose(&asks, &mut props)?;
+        let took = if let Some(sp) = self.spec.as_mut() {
+            sp.take(&asks, &mut props)
+        } else {
+            false
+        };
+        if !took {
+            self.pass.propose(&asks, &mut props)?;
+        }
         // draft-end warm: the pending row and every drafted one, before the depth cuts them
         if self.target.has_warm() {
             let mut warm_ids: Vec<Vec<u32>> = Vec::with_capacity(n);
@@ -1644,6 +1932,7 @@ mod tests {
         slots: u32,
         dims: Dims,
         depth: draft_depth::Settings,
+        spec: bool,
     }
 
     impl Default for Setup {
@@ -1656,6 +1945,7 @@ mod tests {
                 slots: 4,
                 dims: Dims::default(),
                 depth: draft_depth::Settings::default(),
+                spec: false,
             }
         }
     }
@@ -1671,6 +1961,7 @@ mod tests {
         kept: [u64; 16],
         widest: usize,
         expanded: u64,
+        spec: draft_spec::Stats,
     }
 
     fn run(cases: &[Case], setup: Setup) -> Result<Run, Error> {
@@ -1685,6 +1976,10 @@ mod tests {
             siblings: setup.siblings,
             slots: setup.slots,
             depth,
+            spec: draft_spec::Settings {
+                on: setup.spec,
+                nucleus: false,
+            },
             ..Options::default()
         };
         let costs = match setup.costs {
@@ -1728,6 +2023,7 @@ mod tests {
         let trees = lanes.trees();
         let sib_wins = lanes.sib_wins();
         let expanded = lanes.shared.borrow().depth.expanded_rounds;
+        let spec = lanes.spec_stats().cloned().unwrap_or_default();
         drop(lanes);
         Ok(Run {
             out,
@@ -1740,6 +2036,7 @@ mod tests {
             kept: stats.kept,
             widest: t.widest,
             expanded,
+            spec,
         })
     }
 
@@ -1840,6 +2137,51 @@ mod tests {
             wins += r.sib_wins;
         }
         assert!(trees > 0 && wins > 0);
+    }
+
+    /// Mirrors `lanes_test.zig:230` test "the speculative pass runs on chain
+    /// rounds (held drafts read back as host tokens) and changes no draft".
+    #[test]
+    fn the_speculative_pass_runs_on_chain_rounds_and_changes_no_draft() {
+        // chain held drafts come back as host tokens, so those windows are
+        // DSpark rounds and nearly all are speculated
+        for smp in [None, Some(warm())] {
+            let cases = [Case {
+                prompt: &P1,
+                max_new: 120,
+                sampling: smp,
+                drafts: true,
+            }];
+            let off = run(
+                &cases,
+                Setup {
+                    slots: 1,
+                    ..Setup::default()
+                },
+            )
+            .expect("spec off");
+            let on = run(
+                &cases,
+                Setup {
+                    slots: 1,
+                    spec: true,
+                    ..Setup::default()
+                },
+            )
+            .expect("spec on");
+            assert_eq!(serial(cases[0], Dims::default()), on.out[0]);
+            assert_eq!(off.out[0], on.out[0]);
+            assert_eq!(off.drafted, on.drafted);
+            assert_eq!(off.accepted, on.accepted);
+            assert_eq!(off.kept, on.kept);
+            let st = &on.spec;
+            assert!(st.launched > 0 && st.hit > 0, "{st:?}");
+            // 120 tokens in rounds of up to 6: dozens of chain rounds, each speculated
+            assert!(
+                st.launched >= 20 && st.hit + st.missed() == st.launched,
+                "{st:?}"
+            );
+        }
     }
 
     /// Port-added: options bounds refuse bad shapes with the upstream error name.
@@ -3289,9 +3631,8 @@ mod tests {
             slots: 4,
             depth: o.set,
             spec: draft_spec::Settings {
-                // the speculative pass is not launched; upstream's helper
-                // sets this on, Rust rejects on=true in Lanes::init.
-                on: false,
+                // upstream's helper sets the speculative pass on for every walk
+                on: true,
                 nucleus: false,
             },
             ..Options::default()
@@ -4029,9 +4370,367 @@ mod tests {
         assert!(r.widest > 32 && r.widest <= 64);
     }
 
-    /// Port-added audit walk: spec-on refusal and Model copy_match default 8.
+    // -- spec_test.zig integration walks (T1760) ---------------------------------------------------------
+
+    /// `spec_test.zig:105  const Case`.
+    #[derive(Clone, Copy)]
+    struct SpecCase {
+        prompt: &'static [u32],
+        max_new: u32,
+        sampling: Option<LanesSampling>,
+    }
+
+    fn scase(prompt: &'static [u32]) -> SpecCase {
+        SpecCase {
+            prompt,
+            max_new: 70,
+            sampling: None,
+        }
+    }
+
+    /// `spec_test.zig:107  const Run`.
+    struct SpecRun {
+        out: Vec<Vec<u32>>,
+        drafted: u64,
+        accepted: u64,
+        kept: [u64; 16],
+        passes: u64,
+        ingests: u64,
+        stats: draft_spec::Stats,
+    }
+
+    /// `spec_test.zig:122  const Mode`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum SpecMode {
+        Off,
+        Sync,
+        Device,
+    }
+
+    fn spec_run_with<T: Target>(
+        target: &mut T,
+        d: &mut Drafter,
+        cases: &[SpecCase],
+        mode: SpecMode,
+        settings: draft_spec::Settings,
+        siblings: u32,
+    ) -> Result<SpecRun, Error> {
+        let shape = d.shape;
+        if mode == SpecMode::Device {
+            d.pass_async();
+        } else {
+            d.pass();
+        }
+        let mut set = settings;
+        set.on = mode != SpecMode::Off;
+        let opts = Options {
+            shape,
+            slots: 4,
+            siblings,
+            spec: set,
+            ..Options::default()
+        };
+        let mut lanes = Lanes::init(target, d, served_costs(), opts)?;
+        let facts = lanes.model(64)?;
+        let cfg = Config::new(&facts.as_model(), 16, 15)?;
+        let mut clock = FixedClock::default();
+        let trim = lanes.attach();
+        lanes.report_spec();
+        let (drafted, accepted, out) = {
+            let mut engine = Engine::init(&cfg, &mut lanes, &mut clock);
+            engine.trim = trim;
+            let mut streams: Vec<Box<Stream<'_>>> = cases
+                .iter()
+                .map(|cs| {
+                    let mut spec = Spec::new("s", cs.prompt, cs.max_new);
+                    spec.sampling = engine_sampling(cs.sampling);
+                    spec.drafts = true;
+                    Box::new(Stream::init(spec))
+                })
+                .collect();
+            for s in streams.iter_mut() {
+                let ptr = &mut **s as *mut Stream<'_>;
+                // Safety: boxed, unmoved streams alive until released (the
+                // lanes crate's invariants, lib.rs); same call as `run`.
+                unsafe { engine.add_stream(ptr)? };
+            }
+            while engine.active_count() > 0 {
+                engine.step()?;
+            }
+            let out: Vec<Vec<u32>> = streams.iter().map(|s| s.emitted().to_vec()).collect();
+            (engine.drafted, engine.accepted, out)
+        };
+        let kept = lanes.depth_stats().kept;
+        let stats = lanes.spec_stats().cloned().unwrap_or_default();
+        drop(lanes);
+        Ok(SpecRun {
+            out,
+            drafted,
+            accepted,
+            kept,
+            passes: d.passes,
+            ingests: d.ingests,
+            stats,
+        })
+    }
+
+    fn spec_run(
+        cases: &[SpecCase],
+        mode: SpecMode,
+        settings: draft_spec::Settings,
+        siblings: u32,
+        history: bool,
+    ) -> Result<SpecRun, Error> {
+        let dims = Dims::default();
+        let slots = 4usize;
+        let mut t = Twin::new(dims, slots + 1);
+        let mut d = Drafter::new(&t, slots + 1);
+        if history {
+            spec_run_with(&mut t, &mut d, cases, mode, settings, siblings)
+        } else {
+            let mut no_hist = t.target_no_history();
+            spec_run_with(&mut no_hist, &mut d, cases, mode, settings, siblings)
+        }
+    }
+
+    fn spec_expect_same_as(
+        cases: &[SpecCase],
+        settings: draft_spec::Settings,
+        siblings: u32,
+        history: bool,
+    ) -> Result<[draft_spec::Stats; 3], Error> {
+        let off = spec_run(cases, SpecMode::Off, settings, siblings, history)?;
+        // the reference itself is the serial decode
+        {
+            let mut t = Twin::new(Dims::default(), 1);
+            for (cs, got) in cases.iter().zip(&off.out) {
+                let want = t.serial(0, cs.prompt, cs.max_new as usize, cs.sampling, None)?;
+                assert_eq!(want, *got);
+            }
+        }
+        let mut stats: [draft_spec::Stats; 3] =
+            std::array::from_fn(|_| draft_spec::Stats::default());
+        for (i, m) in [SpecMode::Sync, SpecMode::Device].into_iter().enumerate() {
+            let r = spec_run(cases, m, settings, siblings, history)?;
+            for (a, b) in off.out.iter().zip(&r.out) {
+                assert_eq!(a, b);
+            }
+            // the same drafts: the same windows, acceptance and kept counts as
+            // the run without speculation
+            assert_eq!(off.drafted, r.drafted);
+            assert_eq!(off.accepted, r.accepted);
+            assert_eq!(off.kept, r.kept);
+            // every used speculation replaced a pass, every launch ran one;
+            // skipped commits saved their ingests
+            assert_eq!(
+                off.passes + r.stats.launched - r.stats.hit,
+                r.passes,
+                "{m:?} stats={:?} off.passes={} r.passes={}",
+                r.stats,
+                off.passes,
+                r.passes
+            );
+            if !history {
+                assert_eq!(
+                    off.ingests + r.stats.launched_slots,
+                    r.ingests + r.stats.ingests_skipped
+                );
+            }
+            stats[i + 1] = r.stats;
+        }
+        assert_eq!(stats[0], draft_spec::Stats::default());
+        Ok(stats)
+    }
+
+    fn spec_expect_same(
+        cases: &[SpecCase],
+        settings: draft_spec::Settings,
+        siblings: u32,
+    ) -> Result<[draft_spec::Stats; 3], Error> {
+        let mut stats = [draft_spec::Stats::default(), draft_spec::Stats::default(), draft_spec::Stats::default()];
+        // with history an absorb without an ask waits for the next ingest, so
+        // ingest calls are counted without it
+        for history in [true, false] {
+            stats = spec_expect_same_as(cases, settings, siblings, history)?;
+        }
+        Ok(stats)
+    }
+
+    /// Mirrors `spec_test.zig:198` test "one slot: speculated == unspeculated ==
+    /// serial, greedy and keyed, most speculations used".
     #[test]
-    fn audit_spec_refusal_and_copy_match_default() {
+    fn spec_one_slot_speculated_equals_unspeculated_and_serial_greedy_and_keyed() {
+        for s in [None, Some(warm())] {
+            let cases = [SpecCase {
+                prompt: &P1,
+                max_new: 90,
+                sampling: s,
+            }];
+            let st = spec_expect_same(&cases, draft_spec::Settings::default(), 0)
+                .expect("spec one slot");
+            for x in &st[1..] {
+                assert!(
+                    x.launched > 0 && x.hit * 2 > x.launched && x.ingests_skipped > 0,
+                    "{x:?}"
+                );
+            }
+        }
+    }
+
+    /// Mirrors `spec_test.zig:205` test "shared rounds over several slots: one
+    /// pass serves the speculated slots".
+    #[test]
+    fn spec_shared_rounds_over_several_slots_one_pass_serves_speculated_slots() {
+        let cases = [
+            scase(&P1),
+            SpecCase {
+                prompt: &P2,
+                max_new: 50,
+                sampling: Some(warm()),
+            },
+            scase(&P3),
+        ];
+        let st = spec_expect_same(&cases, draft_spec::Settings::default(), 0)
+            .expect("spec shared rounds");
+        for x in &st[1..] {
+            assert!(x.launched > 0 && x.hit > 0, "{x:?}");
+        }
+    }
+
+    /// Mirrors `spec_test.zig:211` test "nucleus rows speculate only with
+    /// TF_DSV41_SPEC_NUCLEUS".
+    #[test]
+    fn spec_nucleus_rows_speculate_only_with_the_nucleus_knob() {
+        let cases = [SpecCase {
+            prompt: &P2,
+            max_new: 60,
+            sampling: Some(hot()),
+        }];
+        let off = spec_expect_same(&cases, draft_spec::Settings::default(), 0)
+            .expect("nucleus off");
+        for x in &off[1..] {
+            assert_eq!(0, x.launched, "{x:?}");
+        }
+        let on = spec_expect_same(
+            &cases,
+            draft_spec::Settings {
+                on: false,
+                nucleus: true,
+            },
+            0,
+        )
+        .expect("nucleus on");
+        for x in &on[1..] {
+            assert!(x.launched > 0 && x.hit > 0, "{x:?}");
+        }
+    }
+
+    /// Mirrors `spec_test.zig:219` test "tree rounds are not speculated, the
+    /// chain rounds around them are".
+    #[test]
+    fn spec_tree_rounds_are_not_speculated_chain_rounds_around_them_are() {
+        let cases = [SpecCase {
+            prompt: &P2,
+            max_new: 120,
+            sampling: None,
+        }];
+        let _ = spec_expect_same(&cases, draft_spec::Settings::default(), 2)
+            .expect("spec tree rounds");
+    }
+
+    /// Port-added: the `armSpec` path fires before each speculated verify
+    /// window with the segment's slot/start/rows and keyed flag (the twin
+    /// drafter's pass has no arm slot, so upstream walks never call it).
+    #[test]
+    fn spec_arms_before_speculated_windows_with_segment_geometry() {
+        struct Arming<'d> {
+            inner: &'d mut Drafter,
+            arms: Vec<(u32, u64, u32, bool)>,
+        }
+
+        impl Pass for Arming<'_> {
+            fn ingest(
+                &mut self,
+                slot: u32,
+                start: u64,
+                taps: Taps<'_>,
+                rows: &[u32],
+            ) -> Result<(), Error> {
+                self.inner.run_ingest(slot, start, taps, rows)
+            }
+            fn propose(&mut self, asks: &[Ask], out: &mut [Proposal<'_>]) -> Result<(), Error> {
+                self.inner.run_propose(asks, out)
+            }
+            fn reset(&mut self, slot: u32) {
+                self.inner.run_reset(slot);
+            }
+            fn markov(&self) -> Option<Markov<'_>> {
+                Some(self.inner.markov_heads())
+            }
+            fn has_arm(&self) -> bool {
+                true
+            }
+            fn arm(&mut self, slot: u32, start: u64, rows: u32, sampled: bool) {
+                self.arms.push((slot, start, rows, sampled));
+            }
+        }
+
+        for (smp, keyed) in [(None, false), (Some(warm()), true)] {
+            let mut t = Twin::new(Dims::default(), 2);
+            let mut d = Drafter::new(&t, 2);
+            let shape = d.shape;
+            let mut arming = Arming {
+                inner: &mut d,
+                arms: Vec::new(),
+            };
+            let opts = Options {
+                shape,
+                slots: 1,
+                spec: draft_spec::Settings {
+                    on: true,
+                    nucleus: false,
+                },
+                ..Options::default()
+            };
+            let mut lanes =
+                Lanes::init(&mut t, &mut arming, served_costs(), opts).expect("arming lanes");
+            let facts = lanes.model(64).expect("model");
+            let cfg = Config::new(&facts.as_model(), 16, 15).expect("config");
+            let mut clock = FixedClock::default();
+            let trim = lanes.attach();
+            {
+                let mut engine = Engine::init(&cfg, &mut lanes, &mut clock);
+                engine.trim = trim;
+                let mut spec_stream = Spec::new("s", &P1, 60);
+                spec_stream.sampling = engine_sampling(smp);
+                let mut stream = Box::new(Stream::init(spec_stream));
+                let ptr = &mut *stream as *mut Stream<'_>;
+                // Safety: boxed, unmoved stream alive until released.
+                unsafe { engine.add_stream(ptr).expect("add stream") };
+                while engine.active_count() > 0 {
+                    engine.step().expect("step");
+                }
+            }
+            drop(lanes);
+            let arms = &arming.arms;
+            assert!(!arms.is_empty(), "spec arm never called");
+            assert_eq!((0, P1.len() as u64), (arms[0].0, arms[0].1));
+            for &(slot, start, rows, sampled) in arms {
+                assert_eq!(0, slot);
+                assert!(start >= P1.len() as u64);
+                assert!((1..=1 + 16).contains(&rows), "rows={rows}");
+                assert_eq!(keyed, sampled, "sampled arm flag");
+            }
+            for pair in arms.windows(2) {
+                assert!(pair[1].1 >= pair[0].1, "arm starts advance: {pair:?}");
+            }
+        }
+    }
+
+    /// Port-added audit walk: spec-on is accepted and described, and Model
+    /// copy_match default is 8.
+    #[test]
+    fn audit_spec_on_report_and_copy_match_default() {
         let dims = Dims::default();
         let mut t = Twin::new(dims, 1);
         let mut d = Drafter::new(&t, 1);
@@ -4046,17 +4745,38 @@ mod tests {
             },
             ..Options::default()
         };
-        let err = Lanes::init(&mut t, &mut d, costs.clone(), opts_spec)
-            .err()
-            .expect("spec on refused");
-        assert!(err.to_string().contains("SpecDraftUnsupported"));
-        let opts = Options {
-            shape,
-            slots: 1,
-            ..Options::default()
-        };
-        let mut lanes = Lanes::init(&mut t, &mut d, costs, opts).expect("lanes init");
+        let mut lanes = Lanes::init(&mut t, &mut d, costs, opts_spec).expect("spec on accepted");
+        assert_eq!(
+            Some(&draft_spec::Stats::default()),
+            lanes.spec_stats(),
+            "fresh spec starts with zero stats"
+        );
+        let line = lanes.spec_report().expect("spec report when on");
+        assert_eq!(
+            line,
+            "dsv41 spec: speculative DSpark passes 0 launched, 0 used, 0 dropped, 0 commit ingests skipped"
+        );
+        lanes.report_spec();
         let facts = lanes.model(64).expect("model facts");
         assert_eq!(8, facts.as_model().copy_match);
+        drop(lanes);
+
+        // with the pass off there is no spec state and no report line
+        let mut t = Twin::new(dims, 1);
+        let mut d = Drafter::new(&t, 1);
+        let shape = d.shape;
+        let lanes = Lanes::init(
+            &mut t,
+            &mut d,
+            served_costs(),
+            Options {
+                shape,
+                slots: 1,
+                ..Options::default()
+            },
+        )
+        .expect("spec off accepted");
+        assert!(lanes.spec_stats().is_none());
+        assert_eq!(None, lanes.spec_report());
     }
 }
