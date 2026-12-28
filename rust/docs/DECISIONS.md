@@ -3501,3 +3501,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the draft accept-log records, formatting and lazy env-configured sink with safe Rust file/global state instead of C `open`/`write` globals.
 
 **Consequences:** `TF_DSV41_ACCEPT_LOG` draft-policy JSONL telemetry (choose rounds and commit outcomes) is reproducible and testable in Rust, ready for the policy/drive ports.
+
+## ADR-379: Myelin observe_rows upstream witness-serve test is mirrored in widen
+
+**Context:** T1733 added the upstream `observe_rows_test.zig:37` walk ("a witness call counts only a dispatch the variant serves") to `myelin::widen`, exercising the host slot view: baseline dispatch records peak rows, installing a 64-row-checked variant fast at the 16-row block serves row 16 and increments `witness_calls` once, and a 128-row dispatch past checked rows falls back to baseline without counting. core myelin::widen 2 passed; strict clippy clean. Gaps: the upstream test's `runtime.Myelin.observeAndDispatch` slot-table wiring is represented by the host `EngineSlotHost` and `serve`/`install` functions (T1711 host subset).
+
+**Decision:** Mirror the upstream test directly against the widen host row-rule functions so its witness-count contract is pinned under its own upstream name.
+
+**Consequences:** The witness-serve gate has both the port-added row-rule test and the mirrored upstream observe-rows walk, covering the exact regression the upstream test asserts.

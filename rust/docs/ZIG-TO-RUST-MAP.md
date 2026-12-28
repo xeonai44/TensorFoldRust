@@ -11077,3 +11077,7 @@ DeepSeek V4.1 `draft_acclog` host port (Ask, Log open/is_on/choose/commit, rende
 ## Gate follow-up to the three-thousand-three-hundred-and-thirty-second tranche
 
 T1730–T1731 were gated on `port-t1730-draft-acclog` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10097 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-thirty-third tranche of the synced census -- Myelin observe_rows test mirror)
+
+Mirrored upstream `observe_rows_test.zig` witness-serve test in `myelin::widen` (baseline peak, served variant witness count, past-checked rows no count); core myelin::widen 2 passed (ADR-379). Gaps: runtime slot-table wiring remains device/runtime host view.
