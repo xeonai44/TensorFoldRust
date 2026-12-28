@@ -7,7 +7,8 @@
 //! Its host tests from `spec_test.zig` (knobs, the `spec-golden.json` replay)
 //! and the speculative-collection ownership test from `ownership_test.zig` /
 //! `review_release_test.zig` are mirrored here; the Twin/Lanes integration
-//! tests are skipped (no Twin runtime in this crate).
+//! walks are mirrored in `draft_lanes::tests` (`spec_*`) over the lanes
+//! `Engine` and [`crate::draft_lanes::Lanes`]'s `SpecPass` adapter.
 
 use tensorfold_core::environment_read;
 use tensorfold_lanes::sampling::Sampling;
@@ -22,20 +23,23 @@ pub const MIN_RATE: f64 = 0.3;
 pub const PROBE: u8 = 8;
 
 /// The module's refusals or the pass seam's failure.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidEnvironment,
     TooManySlots,
     CollectFailed,
+    /// The pass seam's own failure (its message, as the lanes error funnels).
+    Backend(String),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Error::InvalidEnvironment => "InvalidEnvironment",
-            Error::TooManySlots => "TooManySlots",
-            Error::CollectFailed => "CollectFailed",
-        })
+        match self {
+            Error::InvalidEnvironment => f.write_str("InvalidEnvironment"),
+            Error::TooManySlots => f.write_str("TooManySlots"),
+            Error::CollectFailed => f.write_str("CollectFailed"),
+            Error::Backend(message) => f.write_str(message),
+        }
     }
 }
 
