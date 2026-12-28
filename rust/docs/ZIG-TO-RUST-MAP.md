@@ -10949,3 +10949,11 @@ Core `myelin::hive` host subset (normalize_chip partition keys, compute_bundle_s
 ## Gate follow-up to the three-thousand-three-hundred-and-sixteenth tranche
 
 T1681–T1682 were gated on `port-t1681-myelin-hive` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10065 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-seventeenth tranche of the synced census -- Myelin codegen emitter)
+
+Core `myelin::codegen` (EmitError, emit_reg_kernel defines/attrs/tf_tile/common helpers/RM1+sums sources, all codegen template branch selections) with upstream codegen test + port-added errors/defines/ranges/branch test; core codegen 2 passed (ADR-363). Gaps: compiling/launching emitted Metal and runtime trial loop.
+
+## Gate follow-up to the three-thousand-three-hundred-and-seventeenth tranche
+
+T1684–T1685 were gated on `port-t1684-myelin-codegen` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10067 passed / 0 failed / 19 ignored.
