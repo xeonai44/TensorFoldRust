@@ -10925,3 +10925,7 @@ Core `myelin::sandbox` host subset (journal stack, CustomSpec, result shapes/set
 ## Gate follow-up to the three-thousand-three-hundred-and-thirteenth tranche
 
 T1672–T1673 were gated on `port-t1672-myelin-sandbox` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10059 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-fourteenth tranche of the synced census -- Myelin policy host logic)
+
+Core `myelin::policy` host subset (Regime/JobOrigin wording, regime_for, HallOfFame, CommitTuner, RowPlan/compute_rows, JSON/copy helpers, chip estimates, inferRole) with upstream tuner/Hall test + port-added host edges test; core policy 2 passed (ADR-360). Gaps: Metal Scratch buffers/fillInputs and WeightPools/bench.WeightSet registration.
