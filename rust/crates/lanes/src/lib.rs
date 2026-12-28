@@ -184,6 +184,9 @@ mod page_disk_faults_test;
 mod lane_host_fetch_test;
 #[cfg(test)]
 mod lane_host_fill_test;
+
+#[cfg(test)]
+mod lane_host_frame_test;
 #[cfg(test)]
 mod lane_host_rows_test;
 #[cfg(test)]

@@ -16,7 +16,7 @@ use crate::lane_host_fill::Share;
 use crate::lane_host_status::StatusState;
 use crate::recall;
 use crate::recall_store;
-use crate::stream::{Reason as StreamReason, Stream};
+use crate::stream::{Image, Reason as StreamReason, Stream};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Condvar, Mutex};
 use tensorfold_engine::{
@@ -24,6 +24,10 @@ use tensorfold_engine::{
     LearnRequest, LearnSink, Learner, LearnerStep, Memory, OwnedLesson, QueuedLesson,
     Reason, Request, SinkRef, Stats, Status, SubmitError,
 };
+
+/// A family's image frame key (`lane_host.zig:67  frame_key`): the images'
+/// frame, 0 for text's.
+pub type FrameKey = fn(&[Image<'_>]) -> u32;
 
 /// Upstream: `min_match` (lane_host.zig:24).
 pub(crate) const MIN_MATCH: i64 = 4;
@@ -330,6 +334,15 @@ pub struct LaneHost {
     pub(crate) pieces: Mutex<Vec<crate::lane_rounds::Piece>>,
     /// This round's prompts whose rows are in (`lane_host.zig:110  finals`).
     pub(crate) finals: Mutex<Vec<usize>>,
+    /// A family's own copy-proposer factory (`lane_host.zig:41  proposers`;
+    /// None: the built-in SuffixLookup at `min_match`).
+    proposers: Mutex<Option<Box<dyn crate::lane_rounds::Proposers + Send>>>,
+    /// A family's image frame key (`lane_host.zig:67  frame_key`; None or
+    /// returning 0: text's frame).
+    frame_key: Mutex<Option<FrameKey>>,
+    /// TF_LANE_TRACE=<file>, opened at start from the env unless set before
+    /// (`lane_host.zig:97  trace`).
+    pub(crate) trace: Mutex<Option<Arc<crate::lane_trace::Trace>>>,
 }
 
 impl LaneHost {
@@ -398,7 +411,76 @@ impl LaneHost {
             rounds: Mutex::new(None),
             pieces: Mutex::new(Vec::new()),
             finals: Mutex::new(Vec::new()),
+            proposers: Mutex::new(None),
+            frame_key: Mutex::new(None),
+            trace: Mutex::new(None),
         }
+    }
+
+    /// A family's copy-proposer factory (upstream `h.proposers`, set before
+    /// start).
+    pub fn with_proposers(
+        self,
+        proposers: Box<dyn crate::lane_rounds::Proposers + Send>,
+    ) -> LaneHost {
+        *self.proposers.lock().unwrap_or_else(|e| e.into_inner()) = Some(proposers);
+        self
+    }
+
+    /// Set or clear the copy-proposer factory on an existing host.
+    pub fn set_proposers(
+        &self,
+        proposers: Option<Box<dyn crate::lane_rounds::Proposers + Send>>,
+    ) {
+        *self.proposers.lock().unwrap_or_else(|e| e.into_inner()) = proposers;
+    }
+
+    /// Make one request's proposer through the family's factory, when one is
+    /// set; `None`: the host's built-in SuffixLookup (`lane_stream.zig:83`).
+    pub(crate) fn make_proposer(
+        &self,
+        prompt: &[u32],
+        eos: &[u32],
+    ) -> Option<Result<Box<dyn crate::proposer::Proposer>, String>> {
+        let mut guard = self.proposers.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_mut()
+            .map(|p| p.make(prompt, eos))
+    }
+
+    /// A family's image frame key (upstream `h.frame_key`, set before start).
+    pub fn with_frame_key(mut self, key: FrameKey) -> LaneHost {
+        *self.frame_key.get_mut().unwrap_or_else(|e| e.into_inner()) = Some(key);
+        self
+    }
+
+    /// Set or clear the image frame key on an existing host.
+    pub fn set_frame_key(&self, key: Option<FrameKey>) {
+        *self.frame_key.lock().unwrap_or_else(|e| e.into_inner()) = key;
+    }
+
+    /// An image query's frame: the family's key, or 0 for text/empty
+    /// (`lane_cache_queue.zig:177`).
+    pub(crate) fn frame_of(&self, images: &[Image<'_>]) -> u32 {
+        if images.is_empty() {
+            return 0;
+        }
+        match *self.frame_key.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some(f) => f(images),
+            None => 0,
+        }
+    }
+
+    /// A test's or caller's open trace; start keeps it and stop closes it
+    /// (upstream `openInto` keeps a trace already set).
+    pub fn with_trace(mut self, trace: crate::lane_trace::Trace) -> LaneHost {
+        *self.trace.get_mut().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(trace));
+        self
+    }
+
+    /// The host's open trace, if any.
+    pub(crate) fn trace_handle(&self) -> Option<Arc<crate::lane_trace::Trace>> {
+        self.trace.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The host's prompt share settings (upstream `h.share`).
@@ -1004,6 +1086,12 @@ impl LaneHost {
                 return Err("PiecesUnsupported");
             }
         }
+        {
+            let mut trace = host.trace.lock().unwrap_or_else(|e| e.into_inner());
+            if trace.is_none() {
+                *trace = crate::lane_trace::Trace::from_env().map(Arc::new);
+            }
+        }
         let thread_host = Arc::clone(&host);
         let thread = std::thread::Builder::new()
             .stack_size(16 << 20)
@@ -1077,6 +1165,8 @@ impl LaneHost {
                 });
             }
         }
+        // upstream stop: lane_trace.drop(&h.trace)
+        self.trace.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 
     /// Stop at the next round boundary: what is left fails with `reason`
@@ -1265,6 +1355,8 @@ impl Engine for LaneHost {
         if crate::lane_prompt_only::refuses(self, &request) {
             return Err(SubmitError::InvalidRequest);
         }
+        let prompt_len = request.prompt.len();
+        let submitted = crate::rows_io::now_ns();
         let job = Arc::new(Mutex::new(Job {
             id,
             request,
@@ -1293,7 +1385,7 @@ impl Engine for LaneHost {
             load: crate::lane_host_load::Pass::default(),
             fell_back: false,
             wait_reason: tensorfold_core::wait_reason::Wait::EngineBusy,
-            submitted: crate::rows_io::now_ns(),
+            submitted,
             admitted_ns: None,
             fill_lent_ns: 0.0,
             seq: 0,
@@ -1304,6 +1396,18 @@ impl Engine for LaneHost {
             frame: 0,
             key: Vec::new(),
         }));
+        if let Some(t) = self.trace_handle() {
+            t.line(crate::lane_trace::Event {
+                t0_ns: submitted,
+                t1_ns: submitted,
+                kind: crate::lane_trace::Kind::Submit,
+                id,
+                stream: 0,
+                rows_from: 0,
+                rows_to: prompt_len,
+                ok: true,
+            });
+        }
         let background = job.lock().unwrap().request.background;
         let mut shared = self.lock();
         if shared.closing {
@@ -1526,6 +1630,10 @@ fn run(h: Arc<LaneHost>) {
         let round_start = std::time::Instant::now();
         let owed = h.share().debt_ns > 0; // a round is timed only while it pays a prompt step's debt down
         let srpt_on = h.srpt().on; // srpt samples every round's time and tokens
+        let trace = h.trace_handle();
+        let mut traced = trace
+            .as_ref()
+            .map(|t| crate::lane_trace::Event::round(t, h.core.lock().unwrap_or_else(|e| e.into_inner()).live.len()));
         let (stepped, before) = {
             let mut core = h.core.lock().unwrap_or_else(|e| e.into_inner());
             // SAFETY: the engine thread holds the core lock and every live
@@ -1538,6 +1646,13 @@ fn run(h: Arc<LaneHost>) {
             let r = core.step();
             (r, before)
         };
+        if let (Some(t), Some(e)) = (&trace, traced.as_mut()) {
+            if stepped.is_err() {
+                t.end_failed(e);
+            } else {
+                t.end(e);
+            }
+        }
         if owed || srpt_on {
             let ns = round_start
                 .elapsed()

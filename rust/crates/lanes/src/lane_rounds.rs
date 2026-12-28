@@ -486,13 +486,29 @@ pub fn round(h: &Arc<LaneHost>) -> bool {
         .active_count();
     if active > 0 {
         did = true;
+        let trace = h.trace_handle();
+        let mut traced = trace.as_ref().map(|t| {
+            let live = h
+                .core
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .live
+                .len();
+            crate::lane_trace::Event::round(t, live)
+        });
         let stepped = {
             let mut core = h.core.lock().unwrap_or_else(|e| e.into_inner());
             core.step()
         };
         if let Err(e) = stepped {
+            if let (Some(t), Some(e)) = (&trace, traced.as_mut()) {
+                t.end_failed(e);
+            }
             crate::lane_host_end::fail_round(h, &e.to_string());
             return true;
+        }
+        if let (Some(t), Some(e)) = (&trace, traced.as_mut()) {
+            t.end(e);
         }
     }
     if !join_tail && has_finals() {
