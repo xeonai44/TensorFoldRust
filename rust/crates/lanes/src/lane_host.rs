@@ -14,10 +14,9 @@ use crate::cache_modes;
 use crate::engine::Engine as Core;
 use crate::lane_host_fill::Share;
 use crate::lane_host_status::StatusState;
-use crate::proposer::{Params, SuffixLookup};
 use crate::recall;
 use crate::recall_store;
-use crate::stream::{Reason as StreamReason, Reuse, Spec, Stream};
+use crate::stream::{Reason as StreamReason, Stream};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Condvar, Mutex};
 use tensorfold_engine::{
@@ -26,11 +25,8 @@ use tensorfold_engine::{
     Reason, Request, SinkRef, Stats, Status, SubmitError,
 };
 
-/// Upstream names every lane-core stream this (lane_host.zig:346).
-const ID: &str = "request";
-
 /// Upstream: `min_match` (lane_host.zig:24).
-const MIN_MATCH: i64 = 4;
+pub(crate) const MIN_MATCH: i64 = 4;
 
 /// The backend's driver for a lone greedy stream; None: every stream in
 /// the lane core (upstream lane_host.zig:39's `lone` — engine_lone.zig:5's
@@ -95,8 +91,8 @@ pub enum LoneFailure {
 ///
 /// Upstream: `lane_host_recall.zig:8  pub const Slot`.
 #[derive(Default)]
-struct RecallSlot {
-    reader: Option<recall::Reader>,
+pub(crate) struct RecallSlot {
+    pub(crate) reader: Option<recall::Reader>,
     reading: bool,
 }
 
@@ -125,7 +121,7 @@ pub struct Job {
     /// Its wait for another fill's cut, while queued (`lane_host_prefix.zig:9`).
     pub(crate) prefix: crate::lane_host_prefix::Waiting,
     /// The store's kept count when the job looked it up.
-    kept0: u64,
+    pub(crate) kept0: u64,
     /// The admission ran: the pass's reports reach the store
     /// (lane_host.zig:62's started).
     pub(crate) started: bool,
@@ -135,7 +131,7 @@ pub struct Job {
     /// Prompt rows already reported, never a count back.
     pub(crate) progress_rows: u32,
     /// Its reads of Recall's record.
-    recall: RecallSlot,
+    pub(crate) recall: RecallSlot,
     /// Its disk state read ahead while queued (`lane_host_fetch.zig:11`'s
     /// Ticket, lane_job.zig:50).
     pub(crate) fetch: crate::lane_host_fetch::Ticket,
@@ -224,7 +220,7 @@ pub struct LaneHost {
     /// refused (upstream lane_host.zig:44's `learner` — the port's
     /// Mutex keeps the Sync host; the engine thread is its only taker,
     /// the lock uncontended as the cache's is).
-    learner: Mutex<Option<Box<dyn Learner + Send>>>,
+    pub(crate) learner: Mutex<Option<Box<dyn Learner + Send>>>,
     /// The backend's lone-stream driver (upstream lane_host.zig:39's
     /// `lone` — the engine thread its only runner).
     lone: Mutex<Option<LoneDriver>>,
@@ -240,7 +236,7 @@ pub struct LaneHost {
     /// the learner holds a begun job (engine thread only; upstream
     /// lane_host.zig:46's `lesson_open` — an atomic so the host stays
     /// Sync for the Arc`<dyn Engine>`)
-    lesson_open: std::sync::atomic::AtomicBool,
+    pub(crate) lesson_open: std::sync::atomic::AtomicBool,
     /// The learner's last step: a put-back has not reached the device, so
     /// replies are refused and audits answer Busy (upstream
     /// lane_host.zig:49's `stale`).
@@ -254,9 +250,9 @@ pub struct LaneHost {
     /// for the engine thread's polls and the submit path's refusal.
     pub(crate) pressure: Mutex<Option<tensorfold_core::memory_pressure::Governor>>,
     /// Owned work scopes for a backend's watchdog; None: off.
-    activity: Option<crate::lane_activity::Activity>,
+    pub(crate) activity: Option<crate::lane_activity::Activity>,
     /// Restore before admission, release at idle.
-    weight_release: Option<crate::lane_activity::WeightRelease>,
+    pub(crate) weight_release: Option<crate::lane_activity::WeightRelease>,
     /// Hears a round's or request's error; None: off.
     failure: Option<crate::lane_activity::Failure>,
     /// The KV ledger (upstream `kv: ?kv.Ledger` + Info.ledger's price).
@@ -325,6 +321,15 @@ pub struct LaneHost {
     pub(crate) folded_memory: Mutex<Option<Box<dyn tensorfold_core::memory_api::MemoryController + Send>>>,
     /// Memory ops waiting for the engine thread (`lane_host.zig:72  mem_ops`).
     pub(crate) mem_ops: crate::lane_host_memory::Queue,
+    /// Opt-in family round planner (`lane_host.zig:82  rounds`: prompt pieces,
+    /// decode rows in one pass; None: whole or chunked prompts). Boxed behind
+    /// the host's lock so `finish` can tell the planner when a job left
+    /// (`lane_rounds.zig:51  left`).
+    pub(crate) rounds: Mutex<Option<Box<dyn crate::lane_rounds::Planner + Send>>>,
+    /// This round's prompt pieces (`lane_host.zig:109  pieces`).
+    pub(crate) pieces: Mutex<Vec<crate::lane_rounds::Piece>>,
+    /// This round's prompts whose rows are in (`lane_host.zig:110  finals`).
+    pub(crate) finals: Mutex<Vec<usize>>,
 }
 
 impl LaneHost {
@@ -390,6 +395,9 @@ impl LaneHost {
             runnable_cache: AtomicU64::new(0),
             folded_memory: Mutex::new(None),
             mem_ops: crate::lane_host_memory::Queue::default(),
+            rounds: Mutex::new(None),
+            pieces: Mutex::new(Vec::new()),
+            finals: Mutex::new(Vec::new()),
         }
     }
 
@@ -948,7 +956,7 @@ impl LaneHost {
     }
 
     /// The host's busy state for an idle weight release, from the shared lock.
-    fn busy_state(&self, shared: &Shared) -> crate::lane_activity::BusyState {
+    pub(crate) fn busy_state(&self, shared: &Shared) -> crate::lane_activity::BusyState {
         let active = self
             .core
             .lock()
@@ -977,15 +985,68 @@ impl LaneHost {
     }
 
     /// Upstream: `start` (lane_host.zig:92) — the engine thread, 16 MiB of stack.
-    pub fn start(self) -> Arc<LaneHost> {
+    /// A round planner needs a backend with prompt pieces and no priced ledger
+    /// (`error.LedgerWithRounds`, `error.PiecesUnsupported`); `try_start`
+    /// returns those refusals, `start` keeps the port's infallible signature.
+    pub fn try_start(self) -> Result<Arc<LaneHost>, &'static str> {
         let host = Arc::new(self);
+        if host.has_rounds() {
+            if crate::lane_host_ledger::priced(&host) {
+                return Err("LedgerWithRounds");
+            }
+            if !host
+                .core
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .backend
+                .has_pieces()
+            {
+                return Err("PiecesUnsupported");
+            }
+        }
         let thread_host = Arc::clone(&host);
         let thread = std::thread::Builder::new()
             .stack_size(16 << 20)
             .spawn(move || run(thread_host))
             .expect("the engine thread starts");
         *host.thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(thread);
-        host
+        Ok(host)
+    }
+
+    /// Upstream: `start` (lane_host.zig:92) — the engine thread, 16 MiB of stack.
+    pub fn start(self) -> Arc<LaneHost> {
+        self.try_start().expect("the engine thread starts")
+    }
+
+    /// Install a family round planner before start (`host.rounds = ...`).
+    pub fn with_rounds(mut self, planner: Box<dyn crate::lane_rounds::Planner + Send>) -> LaneHost {
+        *self.rounds.get_mut().unwrap_or_else(|e| e.into_inner()) = Some(planner);
+        self
+    }
+
+    /// Set the round planner (`host.rounds = ...`).
+    pub fn set_rounds(&self, planner: Option<Box<dyn crate::lane_rounds::Planner + Send>>) {
+        *self.rounds.lock().unwrap_or_else(|e| e.into_inner()) = planner;
+    }
+
+    /// Whether a family round planner drives this host.
+    pub(crate) fn has_rounds(&self) -> bool {
+        self.rounds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    /// Tell the round planner a job left the host ([`crate::lane_rounds::Planner::left`]).
+    pub(crate) fn planner_left(&self, key: usize) {
+        if let Some(p) = self
+            .rounds
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            p.left(key);
+        }
     }
 
     /// Upstream: `stop` (lane_host.zig:97) — stop admitting and cancel what is
@@ -1346,6 +1407,11 @@ fn run(h: Arc<LaneHost>) {
     if !crate::lane_thread::start(&h) {
         return;
     }
+    if h.has_rounds() {
+        crate::lane_rounds::run(&h);
+        crate::lane_host_score::close(&h);
+        return;
+    }
     loop {
         // holds precede activity: waits are idle
         crate::lane_host_backlog::step(&h);
@@ -1511,7 +1577,7 @@ fn run(h: Arc<LaneHost>) {
 /// On close, the waiting rows writes finish (upstream `rows_host.flush`,
 /// lane_host_rows.zig:110): scope stores return their budgets, a half-made
 /// learned cut settles, and the writer drains under `stop_ns`.
-fn flush_rows(h: &Arc<LaneHost>) {
+pub(crate) fn flush_rows(h: &Arc<LaneHost>) {
     if let Some(cache) = h.cache_handle() {
         let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
         let _ = store.rows_flush(crate::rows_io::now_ns() + crate::lane_host_rows::STOP_NS);
@@ -1522,7 +1588,7 @@ fn flush_rows(h: &Arc<LaneHost>) {
 /// step it; moved weights drop every kept prompt (upstream
 /// lane_host.zig:134 learnStep — the adapter's report events the host
 /// maps onto the request's sink).
-fn learn_step(h: &Arc<LaneHost>) {
+pub(crate) fn learn_step(h: &Arc<LaneHost>) {
     if !h.lesson_open.load(std::sync::atomic::Ordering::Acquire) {
         let entry = {
             let mut lessons = h.lessons.lock().unwrap();
@@ -2103,51 +2169,6 @@ fn reported_ptr(h: &LaneHost, j: &mut Job, stream: Option<*mut Stream<'_>>) {
     }
 }
 
-/// Upstream: `admitOne` (lane_host.zig:323) — prefill the next queued request
-/// into a free lane.
-/// The request's Copy facts, read under a short lock and used past it (the
-/// admission's own re-structure: the pass re-enters the job).
-struct Facts {
-    prompt: &'static [u32],
-    max_tokens: u32,
-    background: bool,
-    eos: &'static [u32],
-    sampling: Option<tensorfold_engine::Sampling>,
-    drafts: bool,
-    stop: Option<Box<dyn tensorfold_engine::StopCheck>>,
-    think_budget: u32,
-    think_close: &'static [u32],
-    think_end: Option<u32>,
-    loop_guard: bool,
-    chunks: &'static [u32],
-    logprobs: Option<u8>,
-    penalties: crate::sampling::Penalties,
-}
-
-impl Facts {
-    fn of(r: &Request<'static>) -> Facts {
-        Facts {
-            prompt: r.prompt,
-            max_tokens: r.max_tokens,
-            background: r.background,
-            eos: r.eos,
-            sampling: r.sampling,
-            drafts: r.drafts,
-            stop: None,
-            think_budget: r.think_budget,
-            think_close: r.think_close,
-            think_end: r.think_end,
-            loop_guard: r.loop_guard,
-            chunks: r.chunks,
-            logprobs: r.logprobs,
-            penalties: crate::sampling::Penalties {
-                presence: r.penalties.presence,
-                frequency: r.penalties.frequency,
-            },
-        }
-    }
-}
-
 pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
     // Upstream admissions (lane_host_admit.zig:13 pick + lane_host.zig:380
     // takeJob): pressure, flushes, disk read-ahead, prefix waits, priority
@@ -2171,135 +2192,21 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
         crate::lane_host_end::cancel(h, &job);
         return true;
     }
-    // The request's facts are all Copy ('static slices and plain values),
-    // so the admission reads them under one short lock and drops the guard
-    // before the prompt pass: the keep hook re-enters the job
-    // (lane_host.zig:68), and the pass runs inside add_stream.
-    let mut reuse = Reuse::default();
-    // The prompt cache's lookup (lane_host.zig:339-345), through the queued
-    // snapshot guard: the kept state the backend restores, the marks its pass
-    // keeps at. The entry stays alive until its pass reports.
-    let lookup = if h.cache_handle().is_some() {
-        Some(crate::lane_cache_queue::lookup(h, &job))
-    } else {
-        None
-    };
-    let r_facts: Facts = {
-        let mut j = job.lock().unwrap();
-        if let (Some(store), Some(l)) = (h.cache.clone(), lookup) {
-            let saved = l.entry.map(|id| store.lock().unwrap().saved_ptr(id));
-            let at = l
-                .entry
-                .map(|id| store.lock().unwrap().entry_at(id))
-                .unwrap_or(0);
-            j.entry = l.entry;
-            j.kept0 = store.lock().unwrap().counts_kept();
-            j.marks = l.marks.clone();
-            if !l.marks.is_empty() || l.entry.is_some() {
-                let marks: &'static [u32] = Box::leak(l.marks.into_boxed_slice());
-                reuse = Reuse {
-                    saved: saved.unwrap_or(std::ptr::null_mut()),
-                    at,
-                    marks,
-                    hook: Some(Box::new({
-                        let host = Arc::clone(h);
-                        let job = Arc::clone(&job);
-                        move |stream: *mut Stream, at: u32| {
-                            // The backend's prompt pass stands at a mark:
-                            // the cache keeps the stream's state there
-                            // (lane_host.zig:68) — the report first, a keep
-                            // may evict the entry the pass restored.
-                            {
-                                let mut j = job.lock().unwrap();
-                                j.reached = j.reached.max(at);
-                                reported(&host, &mut j, stream);
-                            }
-                            crate::lane_cache_queue::keep(&host, &job, stream, at);
-                        }
-                    })),
-                    generation: 0,
-                };
-            }
-        }
-        let mut facts = Facts::of(&j.request);
-        // The request's own stop check moves into the stream (the request's
-        // stop policy is called on the engine thread; upstream's stream holds
-        // the pointer).
-        facts.stop = j.request.stop.take();
-        facts
-    };
-    let (job_id, _) = {
-        let j = job.lock().unwrap();
-        (j.id, ())
-    };
-    let cancel = CancelCheck {
-        host: Arc::clone(h),
-        id: job_id,
-    };
-    // Its Recall reader of the record while it drafts (upstream lane_stream.zig:89).
-    let recall_ptr = {
-        let mut j = job.lock().unwrap();
-        if h.recall_reader(&mut j) {
-            j.recall.reader.as_mut().map(|r| r as *mut recall::Reader)
-        } else {
-            None
-        }
-    };
-    let mut stream = Box::new(Stream::init(Spec {
-        id: ID,
-        prompt: r_facts.prompt,
-        recall: recall_ptr,
-        max_new: r_facts.max_tokens,
-        eos: r_facts.eos,
-        sampling: r_facts.sampling,
-        drafts: r_facts.drafts,
-        reuse,
-        proposer: Some(Box::new(SuffixLookup::new(Params {
-            min_match: MIN_MATCH,
-            ..Params::default()
-        })
-        .expect("the drafter starts"))),
-        // The request's own stop check, moved into the stream (the stream's
-        // rounds call it on the engine thread).
-        stop_check: r_facts
-            .stop
-            .map(|s| Box::new(RequestStop(s)) as Box<dyn crate::stream::StopCheck>),
-        cancel_check: Some(Box::new(cancel)),
-        yield_check: if r_facts.background && r_facts.max_tokens == 0 {
-            Some(Box::new(crate::lane_host_warm::OtherWork {
-                host: Arc::downgrade(h),
-                job: Arc::downgrade(&job),
-            }))
-        } else {
-            None
-        },
-        think_budget: r_facts.think_budget,
-        think_close: r_facts.think_close,
-        think_end: r_facts.think_end.map(|t| t as i64).unwrap_or(-1),
-        loop_guard: r_facts.loop_guard,
-        chunks: r_facts.chunks,
-        logprobs: r_facts.logprobs,
-        penalties: r_facts.penalties,
-        ..Spec::new(ID, r_facts.prompt, r_facts.max_tokens)
-    }));
-    let ptr: *mut Stream<'static> = &mut *stream as *mut Stream<'static>;
-    {
-        // The job's fields under one short lock, then the guard drops: the
-        // pass inside add_stream re-enters the job through the hook.
-        let mut j = job.lock().unwrap();
-        j.began = Some(std::time::Instant::now());
-        // The stream's box is stable for as long as the job holds it; the
-        // core gets the pointer and keeps it in its live list until the
-        // stream finishes.
-        j.stream = Some(stream);
-        // The admission ran: the pass's reports reach the store
-        // (lane_host.zig:367's started).
-        j.started = true;
+    if !crate::lane_stream::open(h, &job) {
+        return true;
     }
-    crate::lane_host_load::began(h, &job); // the fill shows here
+    let (max_tokens, ptr) = {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        let max_tokens = j.request.max_tokens;
+        let ptr = match j.stream.as_mut() {
+            Some(s) => &mut **s as *mut Stream<'static>,
+            None => return true,
+        };
+        (max_tokens, ptr)
+    };
     // A warm pass on a warm_turns engine: the backend prefills, the cache keeps
     // its end (lane_host.zig:415 launch's lane_host_warm.pass).
-    if r_facts.max_tokens == 0 && h.info.warm_turns {
+    if max_tokens == 0 && h.info.warm_turns {
         return crate::lane_host_warm::pass(h, &job);
     }
     // An idle backend driver takes a lone drafted request (upstream
@@ -2445,30 +2352,6 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
     true
 }
 
-/// The stop-string check, forwarded to the request's own (the stream's rounds
-/// call it on the engine thread; the request's check owns its stop policy).
-struct RequestStop(Box<dyn tensorfold_engine::StopCheck>);
-
-impl crate::stream::StopCheck for RequestStop {
-    fn should_stop(&mut self, emitted: &[u32]) -> bool {
-        self.0.should_stop(emitted)
-    }
-}
-
-/// The job's cancel hook: its id is in `cancels`, or the host is closing.
-/// Upstream: `cancelled` (lane_host.zig:227).
-struct CancelCheck {
-    host: Arc<LaneHost>,
-    id: Id,
-}
-
-impl crate::stream::CancelCheck for CancelCheck {
-    fn is_cancelled(&mut self) -> bool {
-        let shared = self.host.lock();
-        shared.closing || shared.cancels.contains(&self.id)
-    }
-}
-
 /// Upstream: `send` (lane_host.zig:235) — the tokens a stream's rounds committed
 /// since the last delivery, their logprob rows first.
 fn send(j: &mut Job) {
@@ -2510,7 +2393,7 @@ impl LaneHost {
     /// that drafts nothing, a salted or scoped one).
     ///
     /// Upstream: `lane_host_recall.zig:20  pub fn reader`.
-    fn recall_reader(&self, job: &mut Job) -> bool {
+    pub(crate) fn recall_reader(&self, job: &mut Job) -> bool {
         let Some(store) = self.recall_store() else { return false };
         if !job.request.drafts || job.request.salted || job.request.scope != 0 {
             return false;
@@ -2624,6 +2507,9 @@ pub(crate) fn deliver(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     if !finished {
         return false;
     }
+    drop(j);
+    h.planner_left(Arc::as_ptr(job) as usize);
+    let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
     finish_reported(h, &mut j);
     let mut stats = Stats::default();
     let reason = match j.stream.as_ref() {
@@ -2802,6 +2688,7 @@ mod engine_tests {
     //! allocator frames living as long here).
 
     use super::*;
+    use crate::stream::Spec;
     use crate::fake::{self, Fake};
     use crate::backend::FixedClock;
     use crate::config::{Config, Model};
