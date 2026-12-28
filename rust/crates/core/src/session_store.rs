@@ -610,6 +610,23 @@ impl<'a> Store<'a> {
             let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
             t.deinit(at.get());
         }
+        // Upstream `store.zig:141-145`: release every live entry's bounded
+        // state, then drop its pool pages (upstream ignores drop refusal here;
+        // the store is going away).
+        for entry in &mut self.index.entries {
+            if !entry.live {
+                continue;
+            }
+            let bounded = entry.extra.bounded.take();
+            let pages = std::mem::take(&mut entry.extra.pages);
+            if let Some(b) = bounded {
+                let mut g = b.borrow_mut();
+                g.release();
+            }
+            if !pages.is_empty() {
+                let _ = self.pool.book.drop(&pages);
+            }
+        }
         if let Some(r) = self.runner.take() {
             r.deinit();
         }
@@ -1026,8 +1043,17 @@ impl<'a> Store<'a> {
         let shared: SharedBounded = std::rc::Rc::new(std::cell::RefCell::new(bounded));
         match self.publish(id, slot, shared, ids, kind, need, nbytes) {
             Ok(()) => {
-                self.trim_ram(id).map_err(SaveError::Disk)?;
-                self.enforce().map_err(SaveError::Disk)?;
+                // Upstream `store_ram.zig:43-64`: a trim or enforce refusal
+                // after publication rolls the publication back and returns
+                // the first refusal.
+                let policy = self
+                    .trim_ram(id)
+                    .map_err(SaveError::Disk)
+                    .and_then(|()| self.enforce().map(|_| ()).map_err(SaveError::Disk));
+                if let Err(e) = policy {
+                    self.rollback_save(id, ins.new, prev, nbytes);
+                    return Err(e);
+                }
                 Ok(Some(id))
             }
             Err(e) => {
@@ -1073,14 +1099,23 @@ impl<'a> Store<'a> {
     }
 
     /// Undoes a publication that failed after it began.
+    ///
+    /// Upstream's post-publication `errdefer` leaves the caller owning the
+    /// bounded state. Rust's `save` takes ownership, so the publication's
+    /// bounded copy is detached and released here instead of leaked.
     fn rollback_save(&mut self, id: u32, new: bool, prev: Prev, nbytes: u64) {
         let key = self.index.entry(id).key;
-        {
+        let detached = {
             let e = &mut self.index.entries[id as usize].extra;
-            e.bounded = None;
+            let b = e.bounded.take();
             if !new {
                 e.file = true;
             }
+            b
+        };
+        if let Some(b) = detached {
+            let mut g = b.borrow_mut();
+            g.release();
         }
         self.bounded_total -= nbytes;
         let _ = self.leave_ram(id);
@@ -1462,6 +1497,27 @@ impl<'a> Store<'a> {
         Ok(())
     }
 
+    /// Settles a queued park job by its pending token, running the same
+    /// identity/mark validation as [`Store::settle_all`]. A zero, unknown,
+    /// already-settled or restore token refuses with
+    /// [`TierRestoreError::NotPending`] and leaves other pending jobs alone.
+    ///
+    /// # Errors
+    /// [`TierRestoreError`] from the park job's disk/page store work or its
+    /// pending-handle checks.
+    pub fn settle_park(&mut self, token: u32) -> Result<(), TierRestoreError> {
+        if token == 0 {
+            return Err(TierRestoreError::NotPending);
+        }
+        let index = self
+            .pending
+            .iter()
+            .position(|p| p.token == token && p.job.kind == JobKind::Park)
+            .ok_or(TierRestoreError::NotPending)?;
+        let pending = self.pending.remove(index);
+        self.settle_park_job(pending.job, pending.token)
+    }
+
     /// A chat is live while a slot maps its leaf's first page.
     ///
     /// Upstream: `store.zig:477  fn idleLeaf`.
@@ -1502,7 +1558,7 @@ impl<'a> Store<'a> {
                 anchor = self
                     .index
                     .node_at(b, f.head.first_page)
-                    .ok_or(crate::session_disk::Error::BadHeader)?;
+                    .ok_or(crate::session_disk::Error::BadChain)?;
             }
             let r = self.index.insert_from(
                 f.head.tag,
@@ -1675,9 +1731,9 @@ impl<'a> Store<'a> {
     ///
     /// # Errors
     /// The disk's or the bounded state's refusal while gathering the payload.
-    fn begin_park(&mut self, id: u32) -> Result<Option<u32>, crate::session_disk::Error> {
+    pub fn begin_park(&mut self, id: u32) -> Result<Option<u32>, crate::session_disk::Error> {
         let page = self.pool.book.page;
-        let (pos, key, tag, kind, origin, ram, busy) = {
+        let (pos, key, tag, kind, origin, ram, busy, file) = {
             let e = self.index.entry(id);
             (
                 e.pos,
@@ -1687,10 +1743,28 @@ impl<'a> Store<'a> {
                 e.extra.origin,
                 e.ram,
                 e.extra.job.is_some(),
+                e.extra.file,
             )
         };
         if !ram || busy {
-            return Err(crate::session_disk::Error::BadHeader);
+            return Err(crate::session_disk::Error::NotParkable);
+        }
+        // Already filed and on disk: no write and no park counted; the entry
+        // just leaves RAM (upstream `store.zig:276-279`).
+        if file && self.disk.as_ref().is_some_and(|d| d.get(key).is_some()) {
+            self.leave_ram(id).map_err(pool_error)?;
+            return Ok(None);
+        }
+        // Split-rank parking requires a logical charge, even before the delta
+        // base lookup or any job allocation (upstream `store.zig:280`).
+        if self.disk.as_ref().is_some_and(|d| d.opts.world > 1) {
+            let missing = match self.index.entries[id as usize].extra.bounded.as_ref() {
+                Some(b) => b.borrow().logical_bytes().is_none(),
+                None => true,
+            };
+            if missing {
+                return Err(crate::session_disk::Error::MissingLogicalCharge);
+            }
         }
         let mut ids = vec![0i32; pos as usize];
         self.index
@@ -3527,10 +3601,14 @@ mod tests {
         let other = [9i32, 10, 11, 12];
         let b = s.save(slot, Box::new(Fake), &other, 0, 0).unwrap().unwrap();
         assert_eq!(s.ram_count, 2);
+        // `more` repeats the delta key and is now filed: promotion + trim
+        // leaves RAM through the filed shortcut without a third park.
+        assert_eq!(a, delta);
         s.policy.ram_bytes = 0;
         s.trim_ram(b).unwrap();
         assert_eq!(s.ram_count, 1);
-        assert_eq!(s.stats.parks, 3);
+        assert_eq!(s.stats.parks, 2);
+        assert!(!s.index.entry(a).ram && s.index.entry(a).extra.file);
         let _ = (a, b);
         drop(s);
         std::fs::remove_dir_all(&root).unwrap();
@@ -4677,6 +4755,555 @@ mod tests {
         assert!(matches!(s.settle(stale), Err(TierRestoreError::NotPending)));
         drop(s);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    struct FenceToggleStore {
+        fail_fence: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    impl PageStore for FenceToggleStore {
+        fn read(&mut self, _: u32, _: &[u32], _: &mut [u8]) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn write(&mut self, _: u32, _: &[u32], _: &[u8]) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn copy_page(&mut self, _: u32, _: u32, _: u32) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn fence(&mut self) -> Result<u64, crate::session_pagestore::Error> {
+            if self.fail_fence.get() {
+                return Err(crate::session_pagestore::Error::Backend(
+                    "injected fence failure".to_string(),
+                ));
+            }
+            Ok(1)
+        }
+        fn wait_fence(&mut self, _: u64) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn publish(&mut self) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+    }
+
+    struct CountBounded {
+        nbytes: u64,
+        released: std::rc::Rc<std::cell::Cell<u32>>,
+    }
+
+    impl Bounded for CountBounded {
+        fn nbytes(&self) -> u64 {
+            self.nbytes
+        }
+        fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> {
+            Ok(Vec::new())
+        }
+        fn release(&mut self) {
+            self.released.set(self.released.get() + 1);
+        }
+    }
+
+    fn cleanup_tier_dir(root: &std::path::Path) {
+        drop(std::fs::remove_dir_all(root));
+    }
+
+    /// Mirrors upstream `store_ram.zig:43-64` / `store_failure_test.zig`
+    /// ownership rollback, adapted to a failing PageStore fence (no
+    /// FailingAllocator): a new publication whose `trim_ram` eviction fails
+    /// unpublishes itself, restores the previous LRU/budget state, releases
+    /// its bounded state (Rust owns the consumed Box), and decrements saves.
+    #[test]
+    fn save_rolls_back_new_publication_when_policy_trim_fails() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-save-rollback-trim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let fail = std::rc::Rc::new(std::cell::Cell::new(true));
+        let mut s = Store::new(pool, Policy { ram_bytes: 0, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(FenceToggleStore { fail_fence: std::rc::Rc::clone(&fail) }));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 8).unwrap();
+        let rel_a = std::rc::Rc::new(std::cell::Cell::new(0));
+        let rel_b = std::rc::Rc::new(std::cell::Cell::new(0));
+        let a = s
+            .save(
+                slot,
+                Box::new(CountBounded { nbytes: 4, released: std::rc::Rc::clone(&rel_a) }),
+                &[1, 2, 3, 4],
+                0,
+                1,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!((s.ram_count, s.bounded_total, s.stats.saves), (1, 4, 1));
+        let err = s
+            .save(
+                slot,
+                Box::new(CountBounded { nbytes: 4, released: std::rc::Rc::clone(&rel_b) }),
+                &[5, 6, 7, 8],
+                0,
+                1,
+            )
+            .unwrap_err();
+        assert!(matches!(err, SaveError::Disk(_)), "unexpected error: {err}");
+        assert_eq!((s.ram_count, s.bounded_total, s.stats.saves), (1, 4, 1));
+        assert_eq!((s.stats.parks, s.stats.delta_parks), (0, 0));
+        assert_eq!((s.oldest, s.newest), (a, a));
+        assert!(s.index.entry(a).live && s.index.entry(a).ram);
+        assert!(s.index.entry(a).extra.bounded.is_some());
+        assert_eq!(s.index.entries.iter().filter(|e| e.live).count(), 1);
+        assert!(s.pending.is_empty());
+        assert_eq!(s.stats.saves, 1);
+        assert_eq!(rel_a.get(), 0);
+        // The consumed publication's bounded state is released exactly once.
+        assert_eq!(rel_b.get(), 1);
+        assert!(s.disk.as_ref().unwrap().by_key.is_empty());
+        for (pg, (&refs, &slot_refs)) in s
+            .pool
+            .book
+            .refs
+            .iter()
+            .zip(s.pool.book.slot_refs.iter())
+            .enumerate()
+        {
+            if pg != s.pool.book.null_page as usize {
+                let entry_holds = u16::from(s.index.entry(a).extra.pages.contains(&(pg as u32)));
+                assert_eq!(refs, slot_refs + entry_holds, "page {pg}");
+            }
+        }
+        drop(s);
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors upstream `store_ram.zig:43-64` and `store_residency_test.zig`:
+    /// a failed promotion of an existing filed entry under RAM trim policy
+    /// restores its previous Extra identity and file flag from the Disk
+    /// registry, keeps the non-RAM entry alive, and leaves the failed
+    /// publication's new bounded state released.
+    #[test]
+    fn save_rolls_back_promotion_when_policy_trim_fails() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-save-rollback-promo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let fail = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut s = Store::new(pool, Policy::default())
+            .with_tier(disk)
+            .with_pages(Box::new(FenceToggleStore { fail_fence: std::rc::Rc::clone(&fail) }));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 8).unwrap();
+        let ids_e = [1i32, 2, 3, 4];
+        let e = s.save(slot, Box::new(TierBlob), &ids_e, 0, 7).unwrap().unwrap();
+        let key_e = s.index.entry(e).key;
+        s.evict(e).unwrap();
+        assert_eq!(s.stats.parks, 1);
+        assert!(s.disk.as_ref().unwrap().get(key_e).is_some());
+        let rec_e = s.disk.as_ref().unwrap().by_key.get(&key_e).copied().unwrap();
+        let disk_used = s.disk.as_ref().unwrap().used;
+        let prev_used = s.index.entry(e).extra.used;
+        let prev_kind = s.index.entry(e).extra.kind;
+        assert!(!s.index.entry(e).ram && s.index.entry(e).extra.file);
+        let olds = [9i32, 10, 11, 12];
+        let rel_old = std::rc::Rc::new(std::cell::Cell::new(0));
+        let old = s
+            .save(
+                slot,
+                Box::new(CountBounded { nbytes: 4, released: std::rc::Rc::clone(&rel_old) }),
+                &olds,
+                0,
+                1,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!((s.ram_count, s.bounded_total, s.stats.saves), (1, 4, 2));
+        fail.set(true);
+        s.policy.ram_bytes = 0;
+        let rel_new = std::rc::Rc::new(std::cell::Cell::new(0));
+        let err = s
+            .save(
+                slot,
+                Box::new(CountBounded { nbytes: 4, released: std::rc::Rc::clone(&rel_new) }),
+                &ids_e,
+                0,
+                23,
+            )
+            .unwrap_err();
+        assert!(matches!(err, SaveError::Disk(_)), "unexpected error: {err}");
+        assert_eq!((s.ram_count, s.bounded_total, s.stats.saves), (1, 4, 2));
+        assert_eq!((s.oldest, s.newest), (old, old));
+        assert_eq!(s.stats.parks, 1);
+        let ee = s.index.entry(e);
+        assert!(ee.live && !ee.ram && ee.extra.file);
+        assert_eq!(ee.key, key_e);
+        assert_eq!((ee.extra.kind, ee.extra.used), (prev_kind, prev_used));
+        assert!(ee.extra.pages.is_empty() && ee.extra.bounded.is_none());
+        let eo = s.index.entry(old);
+        assert!(eo.live && eo.ram && eo.extra.bounded.is_some());
+        assert_eq!(rel_old.get(), 0);
+        assert_eq!(rel_new.get(), 1);
+        assert!(s.pending.is_empty());
+        let d = s.disk.as_ref().unwrap();
+        assert_eq!(d.by_key.len(), 1);
+        assert_eq!(d.by_key.get(&key_e).copied(), Some(rec_e));
+        assert_eq!(d.used, disk_used);
+        assert_eq!(d.recs[rec_e as usize].refs, 0);
+        drop(s);
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors upstream `store_ram.zig:43-64` with a no-pages store and a
+    /// `chats` budget: the post-publication `enforce` evicts an idle chat,
+    /// its park fails before queueing (no page store), and the new publication
+    /// rolls back with its bounded state released.
+    #[test]
+    fn save_rolls_back_new_publication_when_chats_enforce_fails_without_pages() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-save-rollback-chats-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { chats: Some(0), ..Policy::default() })
+            .with_tier(disk);
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 8).unwrap();
+        let rel_a = std::rc::Rc::new(std::cell::Cell::new(0));
+        let rel_b = std::rc::Rc::new(std::cell::Cell::new(0));
+        let a = s
+            .save(
+                slot,
+                Box::new(CountBounded { nbytes: 4, released: std::rc::Rc::clone(&rel_a) }),
+                &[1, 2, 3, 4],
+                0,
+                1,
+            )
+            .unwrap()
+            .unwrap();
+        // Make the first entry an idle leaf (no slot maps its first page),
+        // then map a fresh slot page for the second publication.
+        s.pool.release_all(slot).unwrap();
+        s.pool.ensure(slot, 8).unwrap();
+        let err = s
+            .save(
+                slot,
+                Box::new(CountBounded { nbytes: 4, released: std::rc::Rc::clone(&rel_b) }),
+                &[5, 6, 7, 8],
+                0,
+                1,
+            )
+            .unwrap_err();
+        assert!(matches!(err, SaveError::Disk(_)), "unexpected error: {err}");
+        assert_eq!((s.ram_count, s.bounded_total, s.stats.saves), (1, 4, 1));
+        assert_eq!((s.stats.chat_evictions, s.stats.parks), (0, 0));
+        assert_eq!((s.oldest, s.newest), (a, a));
+        assert_eq!(s.index.entries.iter().filter(|e| e.live).count(), 1);
+        assert!(s.index.entry(a).live && s.index.entry(a).ram);
+        assert_eq!(rel_a.get(), 0);
+        assert_eq!(rel_b.get(), 1);
+        assert!(s.pending.is_empty());
+        assert!(s.disk.as_ref().unwrap().by_key.is_empty());
+        drop(s);
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors upstream `store_test.zig` split-parking refusal: in a split
+    /// world (>1) a park with no bounded logical charge refuses
+    /// `MissingLogicalCharge` before queueing or marking busy, stays in RAM,
+    /// and a later retry with a logical charge succeeds through begin_park +
+    /// settle_park (the public park handle).
+    #[test]
+    fn split_world_park_refuses_missing_logical_charge_then_retries() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            32,
+            2,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-missing-logical-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 2,
+            rank: 0,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy::default())
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 12).unwrap();
+        let ids = [1i32, 2, 3, 4, 5, 6, 7, 8, 9];
+        let id = s.save(slot, Box::new(TierBlob), &ids, 0, 1).unwrap().unwrap();
+        let err = s.begin_park(id).unwrap_err();
+        assert!(
+            matches!(err, crate::session_disk::Error::MissingLogicalCharge),
+            "unexpected error: {err}"
+        );
+        assert!(s.index.entry(id).ram);
+        assert_eq!(s.index.entry(id).extra.job, None);
+        assert!(s.pending.is_empty());
+        assert_eq!(s.stats.parks, 0);
+        assert!(s.disk.as_ref().unwrap().by_key.is_empty());
+        // Supply the split logical charge; while busy begin_park refuses
+        // NotParkable, then the public park handle settles it.
+        s.index.entries[id as usize].extra.bounded = Some(std::rc::Rc::new(
+            std::cell::RefCell::new(Box::new(SplitLogicalBounded { logical: Some(3000) }) as Box<dyn Bounded>),
+        ));
+        let token = s.begin_park(id).unwrap().unwrap();
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.index.entry(id).extra.job, Some(token));
+        assert!(matches!(
+            s.begin_park(id),
+            Err(crate::session_disk::Error::NotParkable)
+        ));
+        s.settle_park(token).unwrap();
+        assert!(s.pending.is_empty());
+        assert!(!s.index.entry(id).ram && s.index.entry(id).extra.file);
+        assert_eq!(s.index.entry(id).extra.job, None);
+        assert_eq!(s.stats.parks, 1);
+        assert!(matches!(
+            s.settle_park(token),
+            Err(TierRestoreError::NotPending)
+        ));
+        assert!(matches!(
+            s.settle_park(0),
+            Err(TierRestoreError::NotPending)
+        ));
+        assert!(matches!(
+            s.begin_park(id),
+            Err(crate::session_disk::Error::NotParkable)
+        ));
+        drop(s);
+        cleanup_tier_dir(&root);
+    }
+
+    struct SplitLogicalBounded {
+        logical: Option<u64>,
+    }
+
+    impl Bounded for SplitLogicalBounded {
+        fn nbytes(&self) -> u64 {
+            4
+        }
+        fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> {
+            Ok(Vec::new())
+        }
+        fn release(&mut self) {}
+        fn logical_bytes(&self) -> Option<u64> {
+            self.logical
+        }
+    }
+
+    /// Mirrors upstream `store.zig:276-279`: a re-saved entry whose file is
+    /// already registered leaves RAM without writing again, counting a park
+    /// or duplicating the Disk record; restore then re-save and evict keep one
+    /// by_key record, unchanged disk/entry `used`, unchanged park stats and
+    /// balanced refs.
+    #[test]
+    fn begin_park_shortcuts_an_entry_already_filed_on_disk() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-filed-shortcut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let ids = [1i32, 2, 3, 4];
+        let a = s.save(slot, Box::new(TierBlob), &ids, 0, 1).unwrap().unwrap();
+        let key_a = s.index.entry(a).key;
+        s.evict(a).unwrap();
+        s.settle_all().unwrap();
+        assert_eq!(s.stats.parks, 1);
+        assert!(s.pending.is_empty());
+        assert!(!s.index.entry(a).ram && s.index.entry(a).extra.file);
+        let (rec_a, disk_used, disk_writes) = {
+            let d = s.disk.as_ref().unwrap();
+            assert_eq!(d.by_key.len(), 1);
+            let rec = *d.by_key.get(&key_a).unwrap();
+            assert_eq!(d.recs[rec as usize].refs, 0);
+            (rec, d.used, d.stats.writes)
+        };
+        // Restore the parked entry into a slot, then re-save the same prompt.
+        let target = s.pool.new_slot(32).unwrap();
+        s.pool.reserve(target, Some(4));
+        let restore = s.begin_restore(a, target).unwrap();
+        let got = s.settle(restore).unwrap().unwrap();
+        assert_eq!(got.blobs.len(), 1);
+        assert_eq!(s.stats.hits_disk, 1);
+        assert_eq!(
+            s.pool.slot(target).origin,
+            Some(crate::session_pool::Origin { key: key_a, pages: 1 })
+        );
+        let again = s.save(target, Box::new(TierBlob), &ids, 0, 1).unwrap().unwrap();
+        assert_eq!(again, a);
+        assert!(s.index.entry(a).ram && s.index.entry(a).extra.file);
+        assert_eq!(s.index.entry(a).extra.job, None);
+        let entry_used = s.index.entry(a).extra.used;
+        // Evict must leave RAM through the filed shortcut: no new disk record,
+        // no write, no park counted.
+        s.evict(a).unwrap();
+        assert!(s.pending.is_empty());
+        let e = s.index.entry(a);
+        assert!(e.live && !e.ram && e.extra.file);
+        assert_eq!(e.extra.job, None);
+        assert_eq!(e.extra.used, entry_used);
+        assert_eq!(s.stats.parks, 1);
+        let d = s.disk.as_ref().unwrap();
+        assert_eq!(d.by_key.len(), 1);
+        assert_eq!(d.by_key.get(&key_a).copied(), Some(rec_a));
+        assert_eq!(d.recs[rec_a as usize].refs, 0);
+        assert_eq!(d.used, disk_used);
+        assert_eq!(d.stats.writes, disk_writes);
+        drop(s);
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors upstream `store.zig:141-145` (`store_failure_test.zig:156`):
+    /// `deinit` releases every live entry's bounded state exactly once and
+    /// drops its pool pages after pending jobs are discarded, and a repeated
+    /// `deinit` neither double-releases nor panics.
+    #[test]
+    fn deinit_releases_live_entries_bounded_state_once() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-deinit-release-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 8).unwrap();
+        let rel_a = std::rc::Rc::new(std::cell::Cell::new(0));
+        let rel_b = std::rc::Rc::new(std::cell::Cell::new(0));
+        let a = s
+            .save(
+                slot,
+                Box::new(CountBounded { nbytes: 4, released: std::rc::Rc::clone(&rel_a) }),
+                &[1, 2, 3, 4],
+                0,
+                1,
+            )
+            .unwrap()
+            .unwrap();
+        // One live entry holds a queued park when deinit runs.
+        s.evict(a).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        let b = s
+            .save(
+                slot,
+                Box::new(CountBounded { nbytes: 4, released: std::rc::Rc::clone(&rel_b) }),
+                &[5, 6, 7, 8],
+                0,
+                1,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.ram_count, 2);
+        assert_eq!(s.bounded_total, 8);
+        s.deinit();
+        assert!(s.pending.is_empty());
+        assert_eq!(rel_a.get(), 1);
+        assert_eq!(rel_b.get(), 1);
+        for id in [a, b] {
+            let e = s.index.entry(id);
+            assert!(e.extra.bounded.is_none());
+            assert!(e.extra.pages.is_empty());
+            assert_eq!(e.extra.job, None);
+        }
+        for (pg, (&refs, &slot_refs)) in s
+            .pool
+            .book
+            .refs
+            .iter()
+            .zip(s.pool.book.slot_refs.iter())
+            .enumerate()
+        {
+            if pg != s.pool.book.null_page as usize {
+                assert_eq!(refs, slot_refs, "page {pg}");
+            }
+        }
+        // A repeated deinit is idempotent: no double release or borrow panic.
+        s.deinit();
+        assert_eq!(rel_a.get(), 1);
+        assert_eq!(rel_b.get(), 1);
+        cleanup_tier_dir(&root);
     }
 
 }
