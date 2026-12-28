@@ -3445,3 +3445,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the host-side Open-Kernel transaction coordinator state, dispatch registration table, source inspection JSON and journal/witness bookkeeping, leaving device compilation and execution to the runtime.
 
 **Consequences:** Open-kernel registration and hot-path dispatch counters/choices, baseline-mode refusal, target reset, source JSON, shape/open lookups, compile-failure receipts, matmul journal capture and witness count flushing are gated in Rust.
+
+## ADR-372: Myelin widen row rule, block targeting, status and publish helpers are ported
+
+**Context:** T1711 added `myelin::widen`, the host subset of `zig/src/core/myelin/widen.zig` (164 lines): `WidenSlot` counters, `HostProjection`/`EngineSlotHost` host views of projection identity/rows and engine-slot state, `runs` (exact row gate plus pipeline-tracking fast block bit), `serve` (peak update, main_only bypass, evolved dispatch/witness counting), `won_at`, `install` (sets evolved projection and resets timed/fast/errors to the fast bit), `restored` (keeps peak rows and checked capacity while clearing timing/errors), `status_quo` (min(bench_rows, checked_rows) dispatch selection), `target` (baseline/pipeline/error-settle guards, 64 MiB scratch row cap, lowest untimed block within peak/capacity), `due_slots` (fast-idle quiet gate and target scan) and `publish_locked` (checked rows, served block bits, peak rows into ShapeRecord). Added a port-added test covering block bits, serve/witness gating, install/restore, target progression across 16/32/48/64 rows, error settle and dispatch movement, status quo, publish and due. core myelin::widen 1 passed; strict clippy clean. Gaps: device `step`/`advance` checks, A-B-B-A timing and `rt.Myelin` slot storage.
+
+**Decision:** Port the host row-dispatch rule, block-count targeting state machine and status-publish fields using host projection/engine-slot views over the exact gate and policy row plan.
+
+**Consequences:** Which rows a promoted variant may serve, witness accounting, next block-count checks, undo/restore timing reset, status-quo choice, idle due scans and published checked/served/peak fields are gated in Rust.
