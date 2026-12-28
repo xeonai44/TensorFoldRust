@@ -6,7 +6,10 @@
 //! message assembly over any [`Link`]) and `FollowerFamily`/`Follower`
 //! (follower dispatch framing over a family). The family-specific prefill,
 //! verify, keep, pages, snap and copy implementations live in the family
-//! workers and are a device/runtime gap here.
+//! workers and are a device/runtime gap here. Port adaptations: Rust's
+//! infallible `Vec`/`HashMap` replace allocator OOM returns, and out-of-range
+//! row/page counts return `ProtocolError::Family(...)` instead of trapping in
+//! `@intCast`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -86,7 +89,7 @@ impl std::fmt::Display for ProtocolError {
 impl std::error::Error for ProtocolError {}
 
 /// A message's step once it holds the words that step reads
-/// (`protocol.zig:11  pub fn step`).
+/// (`protocol.zig:10  pub fn step`).
 ///
 /// # Errors
 /// [`ProtocolError::LinkFailed`] for an empty/short/unknown message or a
@@ -106,7 +109,7 @@ pub fn step(m: &[u32]) -> Result<Op, ProtocolError> {
 }
 
 /// Rank 0's table from page `first` on: no gap past this rank's `held`
-/// pages, inside its `room`, ids in its pool (`protocol.zig:26  pub fn pagesFit`).
+/// pages, inside its `room`, ids in its pool (`protocol.zig:24  pub fn pagesFit`).
 #[must_use]
 pub fn pages_fit(first: usize, ids: &[u32], held: usize, room: usize, pool: usize) -> bool {
     if first > held || ids.len() > room || first > room - ids.len() {
@@ -116,25 +119,25 @@ pub fn pages_fit(first: usize, ids: &[u32], held: usize, room: usize, pool: usiz
 }
 
 /// A page rank 0 names, against this rank's pool of `pool` pages
-/// (`protocol.zig:32  pub fn pageFits`).
+/// (`protocol.zig:31  pub fn pageFits`).
 #[must_use]
 pub fn page_fits(page: u32, pool: usize) -> bool {
     (page as usize) < pool
 }
 
 /// A snapshot slot rank 0 names: one this rank holds, or the next one
-/// (`protocol.zig:37  pub fn slotFits`).
+/// (`protocol.zig:36  pub fn slotFits`).
 #[must_use]
 pub fn slot_fits(slot: u32, slots: usize) -> bool {
     u64::from(slot) <= slots as u64
 }
 
 /// The prefill message's snapshot slot when the pass starts from nothing
-/// (`protocol.zig:42  pub const no_snapshot`).
+/// (`protocol.zig:41  pub const no_snapshot`).
 pub const NO_SNAPSHOT: u32 = u32::MAX;
 
 /// Rank 0's side: the other ranks behind the link (none on a lone rank, where
-/// every send is a no-op) (`protocol.zig:45  pub const Sender`).
+/// every send is a no-op) (`protocol.zig:44  pub const Sender`).
 #[derive(Default)]
 pub struct Sender<'a> {
     pub link: Option<&'a dyn Link>,
@@ -163,7 +166,7 @@ impl<'a> Sender<'a> {
     }
 
     /// A message begun: `op` and its first words; `add` extends it, `finish`
-    /// sends it (`protocol.zig:64  pub fn begin`).
+    /// sends it (`protocol.zig:60  pub fn begin`).
     ///
     /// # Errors
     /// [`ProtocolError::GroupStopped`] when the family stopped the group.
@@ -203,7 +206,7 @@ impl<'a> Sender<'a> {
     }
 
     /// `op` with `parts` joined after it, as one message
-    /// (`protocol.zig:90  pub fn send`).
+    /// (`protocol.zig:79  pub fn send`).
     ///
     /// # Errors
     /// [`ProtocolError::GroupStopped`] or [`ProtocolError::LinkFailed`].
@@ -225,11 +228,17 @@ impl<'a> Sender<'a> {
     }
 
     /// The prompt pass of lane `id` runs to row `to`
-    /// (`protocol.zig:99  pub fn fill`).
+    /// (`protocol.zig:91  pub fn fill`).
     ///
     /// # Errors
     /// Sender refusal.
     pub fn fill(&mut self, id: u32, to: usize) -> Result<(), ProtocolError> {
+        if self.link.is_none() {
+            return Ok(());
+        }
+        if self.stopped.is_some_and(|b| b.load(Ordering::Acquire)) {
+            return Err(ProtocolError::GroupStopped);
+        }
         let to = u32::try_from(to).map_err(|_| ProtocolError::Family("RowCount".into()))?;
         self.send(Op::Fill, &[&[id, to]])
     }
@@ -241,18 +250,24 @@ impl<'a> Sender<'a> {
     }
 
     /// Lane `id`'s pages from page `first` on are `ids`
-    /// (`protocol.zig:107  pub fn pages`).
+    /// (`protocol.zig:100  pub fn pages`).
     ///
     /// # Errors
     /// Sender refusal.
     pub fn pages(&mut self, id: u32, first: usize, ids: &[u32]) -> Result<(), ProtocolError> {
+        if self.link.is_none() {
+            return Ok(());
+        }
+        if self.stopped.is_some_and(|b| b.load(Ordering::Acquire)) {
+            return Err(ProtocolError::GroupStopped);
+        }
         let first = u32::try_from(first).map_err(|_| ProtocolError::Family("PageCount".into()))?;
         let len = u32::try_from(ids.len()).map_err(|_| ProtocolError::Family("PageCount".into()))?;
         let head = [id, first, len];
         self.send(Op::Pages, &[&head, ids])
     }
 
-    /// Slot `slot` takes lane `id`'s state (`protocol.zig:112  pub fn snap`).
+    /// Slot `slot` takes lane `id`'s state (`protocol.zig:105  pub fn snap`).
     ///
     /// # Errors
     /// Sender refusal.
@@ -260,7 +275,7 @@ impl<'a> Sender<'a> {
         self.send(Op::Snap, &[&[id, slot]])
     }
 
-    /// Page `to` becomes a copy of page `from` (`protocol.zig:117  pub fn copy`).
+    /// Page `to` becomes a copy of page `from` (`protocol.zig:110  pub fn copy`).
     ///
     /// # Errors
     /// Sender refusal.
@@ -270,7 +285,7 @@ impl<'a> Sender<'a> {
 }
 
 /// One prompt pass in progress on a follower: the prompt rank 0 sent and the
-/// row it has reached (`protocol.zig:126  const Fill`).
+/// row it has reached (`protocol.zig:121  const Fill`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fill {
     pub prompt: Vec<u32>,
@@ -327,7 +342,7 @@ impl<L> FollowState<L> {
 
 /// A family applied by a [`Follower`]: rank 0's step words are read whole by
 /// the family's prefill/verify/keep, and its lanes are owned by the follower
-/// state (`protocol.zig:124  pub fn Follower`).
+/// state (`protocol.zig:116  pub fn Follower`).
 pub trait FollowerFamily: Sized {
     type Lane;
 
@@ -432,7 +447,7 @@ impl<F: FollowerFamily> Follower<F> {
     }
 
     /// Lane `id`'s current lane and prompt pass, if any, are gone (before a
-    /// new lane takes the id) (`protocol.zig:158  pub fn close`).
+    /// new lane takes the id) (`protocol.zig:150  pub fn close`).
     pub fn close(&mut self, id: u32) {
         self.state.drop_fill(id);
         if let Some(l) = self.state.lanes.remove(&id) {
@@ -441,7 +456,7 @@ impl<F: FollowerFamily> Follower<F> {
     }
 
     /// The next chunk of a prompt pass, to row `to`
-    /// (`protocol.zig:166  fn fill`).
+    /// (`protocol.zig:168  fn fill`).
     ///
     /// # Errors
     /// [`ProtocolError::UnknownStream`], `NoPromptPass`, `PositionMismatch`
@@ -464,7 +479,7 @@ impl<F: FollowerFamily> Follower<F> {
         Ok(())
     }
 
-    /// Runs rank 0's steps until it says stop (`protocol.zig:180  pub fn follow`).
+    /// Runs rank 0's steps until it says stop (`protocol.zig:178  pub fn follow`).
     ///
     /// # Errors
     /// Link, step-validation, lane/position or family refusals.
@@ -519,7 +534,7 @@ mod tests {
     use std::cell::RefCell;
 
     /// A link that keeps what rank 0 sent, for the tests
-    /// (`protocol.zig:213  const Recorder`).
+    /// (`protocol.zig:206  const Recorder`).
     #[derive(Default)]
     struct Recorder {
         sent: RefCell<Vec<Vec<u32>>>,
@@ -538,7 +553,7 @@ mod tests {
         }
     }
 
-    /// Mirrors `protocol.zig:256` test "a sender joins the op and its parts,
+    /// Mirrors `protocol.zig:230` test "a sender joins the op and its parts,
     /// and sends nothing on a lone rank".
     #[test]
     fn sender_joins_op_and_parts_and_lone_sends_nothing() {
@@ -559,7 +574,7 @@ mod tests {
         assert_eq!(&[Op::Stop as u32], sent[2].as_slice());
     }
 
-    /// Mirrors `protocol.zig:278` test "a sender sends nothing once its family
+    /// Mirrors `protocol.zig:253` test "a sender sends nothing once its family
     /// stopped the group".
     #[test]
     fn sender_stops_sending_once_group_stopped() {
@@ -577,7 +592,7 @@ mod tests {
         assert_eq!(1, r.sent.borrow().len());
     }
 
-    /// Mirrors `protocol.zig:293` test "security: a step from the link is
+    /// Mirrors `protocol.zig:270` test "security: a step from the link is
     /// refused unless its message holds the words it reads".
     #[test]
     fn step_refuses_messages_without_words_they_read() {
@@ -612,7 +627,7 @@ mod tests {
         );
     }
 
-    /// Mirrors `protocol.zig:316` test "security: rank 0's page and slot
+    /// Mirrors `protocol.zig:291` test "security: rank 0's page and slot
     /// indices are refused past this rank's own pool, table and slots".
     #[test]
     fn page_and_slot_indices_refuse_past_local_limits() {
@@ -773,6 +788,9 @@ mod tests {
         // two lanes dropped at teardown both close
         follower.begin(3, 3, &[1], 0).unwrap();
         follower.begin(4, 4, &[2], 0).unwrap();
-        drop(follower);
+        follower.deinit();
+        assert_eq!(3, follower.f.closed.len());
+        assert!(follower.f.closed.contains(&3) && follower.f.closed.contains(&4));
+        assert!(follower.state.lanes.is_empty());
     }
 }

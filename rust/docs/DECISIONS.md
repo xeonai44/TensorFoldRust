@@ -3269,3 +3269,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the shared TP protocol framing over `hip::collective::Link` with explicit errors and a safe generic family trait, keeping family workers and device lanes in family crates.
 
 **Consequences:** Rank-0 TP step word assembly, link/slot/page validation and follower step dispatch/teardown are gated in Rust across HIP families.
+
+## ADR-350: HIP serve_protocol audit hardening (anchors, stopped precedence, teardown assertion)
+
+**Context:** T1646 applied the serve_protocol audit: corrected all upstream `protocol.zig` function/test/const anchors; `Sender::fill`/`pages` check lone/stopped before converting row/page counts so `GroupStopped` keeps its precedence and documented the `Family(...)` conversion error adaptation plus infallible Rust collections replacing OOM returns; the port-added follower teardown test now calls `deinit` and asserts both remaining lanes (3 and 4) were closed and the lane map is empty. The audit confirmed Op/step validation, page/slot boundaries, Sender wire layout/lone/stopped behavior and Follower framing/dispatch semantics aligned. hip serve_protocol 5 passed; strict clippy clean.
+
+**Decision:** Align documentation anchors with upstream and tighten stopped-error ordering and teardown assertions per audit.
+
+**Consequences:** serve_protocol docs point at exact upstream lines, stopped groups refuse oversized sends with the right error, and follower teardown lane closing is asserted.

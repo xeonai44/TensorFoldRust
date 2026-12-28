@@ -10845,3 +10845,7 @@ T1641–T1642 were gated on `port-t1641-hip-stream-pick` with `RUST_TEST_THREADS
 ## Ported (Phase 3, three-thousand-three-hundred-and-second tranche of the synced census -- HIP tensor-parallel step protocol)
 
 HIP `serve_protocol` host port (Op/step, pagesFit/pageFits/slotFits, Sender message assembly, generic Follower/FollowerFamily framing) with all 4 upstream tests + port-added follower dispatch test; hip serve_protocol 5 passed (ADR-349). Gaps: family prefill/verify/keep/pages/snap/copy workers and device lanes.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-third tranche of the synced census -- HIP serve_protocol audit hardening)
+
+Corrected serve_protocol anchors, stopped-before-cast precedence, OOM/conversion adaptation docs and follower teardown close assertions (ADR-350). hip serve_protocol 5 passed.
