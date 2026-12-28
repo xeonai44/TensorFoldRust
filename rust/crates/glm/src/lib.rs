@@ -57,6 +57,8 @@ pub mod fit_reading;
 pub mod round_prof;
 pub mod affine;
 pub mod metal_dflash_source;
+pub mod dflash_config;
+pub mod dflash_head_depth;
 pub mod cuda_mxfp8;
 pub mod generated;
 pub mod mirror;

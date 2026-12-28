@@ -18,6 +18,26 @@ fn identity(i: &Image<'_>) -> Identity {
     Identity { at: i.at, tokens: i.tokens, gh: i.gh, gw: i.gw, hash: i.hash }
 }
 
+/// A request image as the stream/prompt-cache record (the two records
+/// mirror upstream's single `stream.Image`; the engine crate keeps a copy
+/// below lanes in the dependency graph).
+pub fn of_request<'a>(i: &tensorfold_engine::Image<'a>) -> Image<'a> {
+    Image {
+        pixels: i.pixels,
+        gh: i.gh,
+        gw: i.gw,
+        at: i.at,
+        tokens: i.tokens,
+        content_size: i.content_size,
+        hash: i.hash,
+    }
+}
+
+/// A request's images in the stream/prompt-cache record.
+pub fn from_request<'a>(images: &[tensorfold_engine::Image<'a>]) -> Vec<Image<'a>> {
+    images.iter().map(of_request).collect()
+}
+
 /// The identity of a stream image (upstream `cache_images.zig  identity`).
 pub fn identity_of(i: &Image<'_>) -> Identity {
     identity(i)

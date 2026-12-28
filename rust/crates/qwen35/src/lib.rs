@@ -56,6 +56,7 @@ pub mod loop_weights;
 pub mod looped_adapter;
 pub mod looped_config;
 pub mod looped_dims;
+pub mod looped_identity;
 pub mod looped_memory;
 pub mod looped_schedule;
 pub mod cuda_dspine_config;
