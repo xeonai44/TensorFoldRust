@@ -3245,3 +3245,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pure image-bound validation and span arithmetic over the shared config/limits and image token helper without pulling in the device tower.
 
 **Consequences:** LightOnOCR HIP image interval admission, chunk-seam row/feature offsets and validation refusals are gated in Rust.
+
+## ADR-347: DeepSeek V4.1 draft tree-branch resolver (chain-only targets) is ported
+
+**Context:** T1638 added `deepseekv41::draft_branches`, a port of `zig/src/families/deepseek_v41/draft/branches.zig` (132 lines): `MAX_ROWS`/`UNRUN`, `BranchError`, the safe `Chains` trait (`run`/`drop`/`scored`) with `ScoredSegment`/`Segment` host types, and `Resolver` implementing tree-window resolution over chain-only targets: child linked lists in row order, parent/draw/row validation, iterative chain runs with `drop` between runs, held-path stability (`BranchUnstable`), depth statistics, taps-row map, `keep` path resolution and `clear`. Ported host tests cover resolver choices versus a deterministic direct-tree oracle, chain/drop accounting, accepted path/keep/map, all error variants, logprob-row validation and the unsupported-scored path, plus a deep-branch then unstable re-run refusal. deepseekv41 draft_branches 2 passed; strict clippy clean. Gaps: CPU twin/lanes-engine integration (`branches_test.zig` twin oracle/lanes agreement tests), real scored backend, and the wider draft-lanes suite (lanes/twin/policy/drive/iface).
+
+**Decision:** Port the resolver core and its error/chain replay contract over a safe chain trait and host segment, using a deterministic oracle for the direct-tree equivalence and leaving the twin/lanes integration to the device/fake-target gap.
+
+**Consequences:** Lazy sibling-chain tree resolution, stable accepted-path maps and branch error handling are gated in Rust without requiring the unported lanes engine/twin.
