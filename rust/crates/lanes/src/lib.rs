@@ -285,6 +285,7 @@ pub mod proposal_head;
 pub mod proposal_score;
 pub mod proposer;
 pub mod sampling;
+pub mod serve_cancel;
 pub mod serve_sample;
 pub mod sampling_row;
 pub mod sampling_row_topk;
