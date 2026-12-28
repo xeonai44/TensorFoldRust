@@ -418,7 +418,7 @@ impl Ledger {
     }
 }
 
-fn write_json_string(out: &mut String, text: &[u8]) {
+pub(crate) fn write_json_string(out: &mut String, text: &[u8]) {
     out.push('"');
     for &ch in text {
         match ch {
