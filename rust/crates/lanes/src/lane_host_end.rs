@@ -157,6 +157,21 @@ pub fn drop_failed(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, message: &str) -> b
     drop_job(h, job, message)
 }
 
+/// `dropFailed` with the core error: a folded-memory prefix that failed to
+/// restore unfolds to the request's own prompt instead of failing
+/// (`lane_host_end.zig:58`).
+pub fn drop_failed_error(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, err: &crate::Error) -> bool {
+    let has_snap = job
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .memory_snap
+        .is_some();
+    if matches!(err, crate::Error::MemoryRestoreFailed) && has_snap {
+        return unfold(h, job);
+    }
+    drop_failed(h, job, &err.to_string())
+}
+
 /// Sends replies and finishes jobs only after the core has reaped terminal
 /// streams.
 ///
@@ -297,12 +312,22 @@ pub fn close_all(h: &Arc<LaneHost>) {
     }
 }
 
-/// A memory prefix its backend could not restore: back to the queue's front to
-/// run its own prompt, without memory. Folded memory weights have no Rust job
-/// fields yet, so the prefix teardown is a no-op and the job requeues.
+/// A memory prefix its backend could not restore: its snapshot is dropped and
+/// its owned placeholders cleared, then the job goes back to the queue's front
+/// to run its own prompt, without memory (`lane_host_end.zig:163`).
 ///
 /// Upstream: `lane_host_end.zig:163  pub fn unfold`.
 pub fn unfold(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
+    crate::lane_host_fill::unfill(h, job);
+    let snap = {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        j.memory_prompt.clear();
+        j.memory_refused = true;
+        j.memory_snap.take()
+    };
+    if let Some((saved, at)) = snap {
+        h.drop_snap_parts(saved, at);
+    }
     again(h, job, true)
 }
 
@@ -459,7 +484,7 @@ pub(crate) fn finish_job(
         }
     }
     h.release_lease(&mut j);
-    crate::lane_host::emit_finished(&mut j, reason, stats, message);
+    crate::lane_host::emit_finished(h, &mut j, reason, stats, message);
 }
 
 #[cfg(test)]

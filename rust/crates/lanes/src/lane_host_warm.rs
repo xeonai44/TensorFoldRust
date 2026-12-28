@@ -73,7 +73,7 @@ pub fn pass(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                 crate::lane_host_load::yielded(h);
                 lane_host_end::cancel(h, job)
             }
-            other => lane_host_end::drop_failed(h, job, &other.to_string()),
+            other => lane_host_end::drop_failed_error(h, job, &other),
         };
     }
     let began = job.lock().unwrap_or_else(|e| e.into_inner()).began;
