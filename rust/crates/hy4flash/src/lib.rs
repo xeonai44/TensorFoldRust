@@ -57,6 +57,7 @@ pub mod loader;
 pub mod mla_attention;
 pub mod mla_weights;
 pub mod model_weights;
+pub mod nvfp4_weights;
 pub mod rank_weights;
 pub mod rope;
 pub mod route_window;
