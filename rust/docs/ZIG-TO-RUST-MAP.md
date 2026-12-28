@@ -10993,3 +10993,7 @@ T1696–T1697 were gated on `port-t1696-myelin-block-graph` with `RUST_TEST_THRE
 ## Ported (Phase 3, three-thousand-three-hundred-and-twenty-second tranche of the synced census -- Myelin state host logic)
 
 Core `myelin::state` host subset (Mode/ShapeState/EventKind, ShapeRecord elites/lineage/heat, Event/SpeedPoint/PolicyState, State discovery/events/modes/live/speed/cache save+load/reset/eventsSince) with port-added discovery/modes/speed and elite/lineage/cache/reset tests; core state 2 passed (ADR-368). Gaps: json.zig renderStatusJson/copySourceJson/renderEventsSse and device runtime wiring.
+
+## Gate follow-up to the three-thousand-three-hundred-and-twenty-second tranche
+
+T1699–T1700 were gated on `port-t1699-myelin-state` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10081 passed / 0 failed / 19 ignored.
