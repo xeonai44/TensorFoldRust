@@ -1,8 +1,18 @@
-//! The prompt-session store: RAM entries and their NVMe park.
+//! The prompt-session store: RAM entries and its NVMe park.
 //!
 //! Port of `zig/src/sessions/store.zig` (579 lines) and the miss account of
 //! `store_miss.zig`: the index side, the tier park/restore flow and the
 //! pending job queue that `settle_all` drains in submission order.
+//!
+//! `Policy.async_io` is an *inline-deferred* queue (ADR-070/382/384): there is
+//! no background tier thread yet, so `begin_restore`/`evict` only enqueue and
+//! mark the entry busy (`Extra.job` carries the pending token) and the work
+//! runs at `settle`, `settle_all` or is discarded (with base holds, marks and
+//! mapped restore slots rolled back) by `deinit`. Async restore handles are
+//! validated against their queued payload on `settle` and a clone shares the
+//! token (first settle consumes it, later ones are `NotPending`). A discard
+//! leaves a pending restore's slot empty with no reservation held; a failed
+//! settle keeps the slot's reservation but truncates it to empty.
 
 use crate::prompt_radix::{self, Handed, Key, KeepState, Kept, Plan, Query, Radix, RadixError, Retained, State};
 use crate::session_disk::{OwnedBlob, NONE};
@@ -86,7 +96,9 @@ pub struct Extra {
     /// is redundant.
     pub covered_by: bool,
     pub kind: u32,
-    /// An unsettled park of it: the pending job's token.
+    /// An unsettled park or restore of it: the pending job's token. Also
+    /// marks the entry busy so drop/forget/evict/trim do not remove or reuse
+    /// its id while the job is queued.
     pub job: Option<u32>,
     pub older: u32,
     pub newer: u32,
@@ -166,10 +178,52 @@ fn pool_error(e: crate::session_pool::Error) -> crate::session_disk::Error {
 }
 
 /// A synchronous park settle refusal as the disk's error type (`evict`'s).
+///
+/// `evict` is an upstream-shaped API returning [`crate::session_disk::Error`],
+/// so only its `Disk` arm is preserved exactly; any non-disk
+/// [`TierRestoreError`] arm (a stale entry mark, a pool refusal, ...) has no
+/// matching disk variant and is carried as an `Io` error with its name/text.
+/// Callers needing the original variant use [`Store::settle_all`] or inspect
+/// the job state.
 fn settle_error_to_disk(e: TierRestoreError) -> crate::session_disk::Error {
     match e {
         TierRestoreError::Disk(d) => d,
         other => crate::session_disk::Error::Io(std::io::Error::other(other.to_string())),
+    }
+}
+
+/// [`Store::drop`]'s refusal: an entry held by an unsettled tier job or the
+/// pool's drop refusal.
+#[derive(Debug)]
+pub enum DropError {
+    /// A pending park or restore holds the entry; settle or deinit first.
+    Busy,
+    /// The pool refused to release the entry's pages.
+    Pool(crate::session_pool::Error),
+}
+
+impl std::fmt::Display for DropError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DropError::Busy => f.write_str("Busy"),
+            DropError::Pool(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for DropError {}
+
+impl From<crate::session_pool::Error> for DropError {
+    fn from(e: crate::session_pool::Error) -> Self {
+        DropError::Pool(e)
+    }
+}
+
+/// Maps a drop refusal onto the disk error `evict` returns.
+fn drop_error_to_disk(e: DropError) -> crate::session_disk::Error {
+    match e {
+        DropError::Pool(e) => pool_error(e),
+        DropError::Busy => crate::session_disk::Error::Io(std::io::Error::other("Busy")),
     }
 }
 
@@ -302,6 +356,15 @@ pub enum TierRestoreError {
     Disk(crate::session_disk::Error),
     /// A deferred restore was already drained by `settle_all` or `deinit`.
     NotPending,
+    /// The entry already has an unsettled tier job holding it.
+    Busy,
+    /// A pending job's entry id no longer names its live key/pos (stale or
+    /// reused id); the job is rolled back without touching that entry.
+    StaleEntry,
+    /// An async restore handle's fields no longer match the queued payload
+    /// (mutated handle, missing token under `async_io`, or another store's
+    /// handle); the queued job is left untouched.
+    HandleMismatch,
 }
 
 impl std::fmt::Display for TierRestoreError {
@@ -315,6 +378,9 @@ impl std::fmt::Display for TierRestoreError {
             TierRestoreError::Pages(e) => write!(f, "{e}"),
             TierRestoreError::Disk(e) => write!(f, "{e}"),
             TierRestoreError::NotPending => f.write_str("NotPending"),
+            TierRestoreError::Busy => f.write_str("Busy"),
+            TierRestoreError::StaleEntry => f.write_str("StaleEntry"),
+            TierRestoreError::HandleMismatch => f.write_str("HandleMismatch"),
         }
     }
 }
@@ -346,9 +412,18 @@ impl std::error::Error for ForgetError {}
 /// A started NVMe restore: the slot already maps the entry's pages, and
 /// [`Store::settle`] reads the extents into it and returns the bounded blobs.
 ///
-/// Upstream: the restore `Job` of `store.zig:217  pub fn beginRestore`. With
-/// `Policy.async_io` on it names a queued job (`token`), otherwise `token` is
-/// zero and `settle` runs the carried extents inline.
+/// Upstream: the restore `Job` of `store.zig:217  pub fn beginRestore`.
+///
+/// With `Policy.async_io` on, `token` is the queued job's handle: the queued
+/// [`RestoreTask`] owns the extents/lists, `settle` validates this handle's
+/// `entry`/`slot`/`extents`/`lists` against that payload (mismatch refuses
+/// with [`TierRestoreError::HandleMismatch`] and leaves the job queued) and
+/// consumes the token; a clone shares the token and only the first `settle`
+/// succeeds, later ones refuse with [`TierRestoreError::NotPending`].
+///
+/// With `async_io` off, `token` is zero: this handle itself carries the work
+/// and `settle` runs its fields inline (mutating them changes the inline
+/// restore; `entry`/`slot` are still checked before any mutation).
 #[derive(Clone, Debug)]
 pub struct RestoreJob {
     pub entry: u32,
@@ -543,42 +618,125 @@ impl<'a> Store<'a> {
         }
     }
 
-    /// Discards every queued job without running its I/O, releasing the base
-    /// holds and the entries' job marks (`store.zig:133  pub fn deinit`).
+    /// Discards every queued job without running its I/O, releasing base
+    /// holds and entry marks and resetting pending restores' mapped slots
+    /// (`store.zig:133  pub fn deinit`).
     fn cleanup_pending(&mut self) {
-        for pending in std::mem::take(&mut self.pending) {
-            if let Some(Task::Park(task)) = pending.job.task.as_ref() {
-                if let Some(base) = task.base {
-                    self.release_base_hold(base);
+        for mut pending in std::mem::take(&mut self.pending) {
+            let token = pending.token;
+            let entry = pending.job.entry;
+            let base_hold = pending.job.take_base_hold();
+            match pending.job.task.as_ref() {
+                Some(Task::Park(task)) => {
+                    self.release_base_hold_record(base_hold);
+                    self.clear_job_mark(task.entry, task.key, task.pos, token);
                 }
-                if let Some(e) = self.index.entries.get_mut(task.entry as usize)
-                    && e.extra.job == Some(pending.token)
-                {
-                    e.extra.job = None;
+                Some(Task::Restore(task)) => {
+                    self.release_base_hold_record(base_hold);
+                    // a discarded restore leaves an empty slot with no stale
+                    // origin and no reservation held
+                    let released = {
+                        let crate::session_pool::Pool { slots, book, .. } = &mut self.pool;
+                        match slots.get_mut(task.slot as usize) {
+                            Some(slot) => slot.release_all(book),
+                            None => Ok(0),
+                        }
+                    };
+                    if let Err(e) = released {
+                        crate::prompt_cache_note::note(format_args!(
+                            "discarding pending restore slot {} failed: {e}",
+                            task.slot
+                        ));
+                    }
+                    self.clear_job_mark(task.entry, task.key, task.pos, token);
+                }
+                None => {
+                    self.release_base_hold_record(base_hold);
+                    // an invariant-broken pending job still clears its own
+                    // mark so the entry cannot stay busy forever
+                    self.clear_token_mark_any(entry, token);
                 }
             }
         }
     }
 
-    /// Holds a delta base while a queued park has not reached its settle
-    /// (`store.zig:305  d.get(b).?.refs += 1`).
-    fn hold_base(&mut self, base: Digest) {
+    /// Holds the exact disk record `id` while a queued park writes a delta on
+    /// it; false if the record is not live.
+    fn hold_base_record(&mut self, id: u32) -> bool {
         if let Some(d) = self.disk.as_mut()
-            && let Some(&id) = d.by_key.get(&base)
+            && let Some(rec) = d.recs.get_mut(id as usize)
+            && rec.live
         {
-            d.recs[id as usize].refs += 1;
+            rec.refs += 1;
+            true
+        } else {
+            false
         }
     }
 
-    /// Lets a queued park's delta base hold go (`store.zig:328` on failure and
-    /// before `register` adds the dependent's own reference).
-    fn release_base_hold(&mut self, base: Digest) {
-        if let Some(d) = self.disk.as_mut()
-            && let Some(&id) = d.by_key.get(&base)
-            && d.recs[id as usize].refs > 0
+    /// Lets a queued park's delta-base hold go by exact record id (never by
+    /// re-looking up a key that could have moved to another record). The held
+    /// record is live and pinned by its `refs > 0`, so releasing by id is
+    /// exact even if a task digest was corrupted.
+    fn release_base_hold_record(&mut self, id: Option<u32>) {
+        if let Some(id) = id
+            && let Some(d) = self.disk.as_mut()
+            && let Some(rec) = d.recs.get_mut(id as usize)
+            && rec.live
+            && rec.refs > 0
         {
-            d.recs[id as usize].refs -= 1;
+            rec.refs -= 1;
         }
+    }
+
+    /// Whether `entry` is live and still names `key` at `pos`.
+    fn entry_matches(&self, entry: u32, key: Digest, pos: u64) -> bool {
+        self.index
+            .entries
+            .get(entry as usize)
+            .is_some_and(|e| e.live && e.key == key && e.pos == pos)
+    }
+
+    /// Clears the pending mark `token` if `entry` is still the live entry
+    /// `key`/`pos` carries; otherwise leaves a reused id alone.
+    fn clear_job_mark(&mut self, entry: u32, key: Digest, pos: u64, token: u32) {
+        if token == 0 {
+            return;
+        }
+        if let Some(e) = self.index.entries.get_mut(entry as usize)
+            && e.live
+            && e.key == key
+            && e.pos == pos
+            && e.extra.job == Some(token)
+        {
+            e.extra.job = None;
+        }
+    }
+
+    /// Clears `token` from `entry` without an identity check. Only used when
+    /// a pending job's own payload is invariant-broken: tokens are unique to a
+    /// pending job, so a matching mark is this job's and must not strand.
+    fn clear_token_mark_any(&mut self, entry: u32, token: u32) {
+        if token == 0 {
+            return;
+        }
+        if let Some(e) = self.index.entries.get_mut(entry as usize)
+            && e.live
+            && e.extra.job == Some(token)
+        {
+            e.extra.job = None;
+        }
+    }
+
+    /// Truncates a restore's slot to empty and clears its origin; the slot's
+    /// reservation stays. Errors from the pool propagate.
+    fn truncate_restore_slot(&mut self, slot: u32) -> Result<(), crate::session_pool::Error> {
+        let crate::session_pool::Pool { slots, book, .. } = &mut self.pool;
+        if let Some(slot) = slots.get_mut(slot as usize) {
+            slot.origin = None;
+            slot.truncate(book, 0)?;
+        }
+        Ok(())
     }
 
     /// Queues an owned job and returns its token.
@@ -773,13 +931,25 @@ impl<'a> Store<'a> {
         Ok(())
     }
 
-    /// Drops an entry from RAM without writing it.
+    /// Drops an entry from RAM without writing it. An entry held by an
+    /// unsettled park or restore refuses with [`DropError::Busy`] (like
+    /// `forget` and no-op `evict`), so its id cannot be removed or reused
+    /// under a pending job.
     ///
     /// Upstream: `store.zig:418  pub fn drop`.
     ///
     /// # Errors
-    /// The pool's refusal.
-    pub fn drop(&mut self, id: u32) -> Result<(), crate::session_pool::Error> {
+    /// [`DropError::Busy`] when a tier job holds the entry, or
+    /// [`DropError::Pool`] when the pool refuses.
+    pub fn drop(&mut self, id: u32) -> Result<(), DropError> {
+        if self
+            .index
+            .entries
+            .get(id as usize)
+            .is_some_and(|e| e.live && e.extra.job.is_some())
+        {
+            return Err(DropError::Busy);
+        }
         self.leave_ram(id)?;
         self.stats.drops += 1;
         Ok(())
@@ -997,26 +1167,38 @@ impl<'a> Store<'a> {
     /// Starts an NVMe restore into an empty slot: the slot's pages are mapped
     /// now and [`Store::settle`] fills them. Settle before the slot runs.
     ///
-    /// With `Policy.async_io` on, the restore job is queued in `pending` and
+    /// With `Policy.async_io` on, the restore job is queued in `pending` (its
+    /// token marks the entry busy and is the returned handle's `token`), and
     /// waits for [`Store::settle`] or [`Store::settle_all`]; with it off, the
-    /// returned [`RestoreJob`] carries the work and `settle` runs it inline.
+    /// returned [`RestoreJob`] carries the work inline.
+    ///
+    /// The page store is required before any mapping: a store without pages
+    /// refuses with [`TierRestoreError::NoPages`] and leaves the slot empty.
     ///
     /// Upstream: `store.zig:217  pub fn beginRestore`.
     ///
     /// # Errors
     /// [`TierRestoreError`] when no disk is attached, the entry has no file,
-    /// the slot is not empty, or the extent list or pool refuses.
+    /// the entry is busy, the slot is not empty, the store has no page store,
+    /// or the extent list or pool refuses. Every refusal happens before the
+    /// slot is mapped.
     pub fn begin_restore(&mut self, id: u32, slot: u32) -> Result<RestoreJob, TierRestoreError> {
-        let (pos, key, file) = {
-            let e = self.index.entry(id);
-            (e.pos, e.key, e.extra.file)
+        let (pos, key, file, busy) = match self.index.entries.get(id as usize) {
+            Some(e) if e.live => (e.pos, e.key, e.extra.file, e.extra.job.is_some()),
+            _ => return Err(TierRestoreError::NotOnDisk),
         };
         let d = self.disk.as_ref().ok_or(TierRestoreError::NoDisk)?;
         if !file {
             return Err(TierRestoreError::NotOnDisk);
         }
+        if busy {
+            return Err(TierRestoreError::Busy);
+        }
         if self.pool.slots[slot as usize].len != 0 {
             return Err(TierRestoreError::SlotNotEmpty);
+        }
+        if self.pages.is_none() {
+            return Err(TierRestoreError::NoPages);
         }
         let extents = d.extents(key).map_err(TierRestoreError::Disk)?;
         self.pool.slots[slot as usize]
@@ -1036,6 +1218,8 @@ impl<'a> Store<'a> {
             let task = RestoreTask {
                 entry: id,
                 slot,
+                key,
+                pos,
                 extents: restore.extents.clone(),
                 lists: restore.lists.clone(),
             };
@@ -1047,40 +1231,86 @@ impl<'a> Store<'a> {
                 task: Some(Task::Restore(task)),
                 ..Job::default()
             };
-            restore.token = self.enqueue_job(job);
+            let token = self.enqueue_job(job);
+            if let Some(e) = self.index.entries.get_mut(id as usize) {
+                e.extra.job = Some(token);
+            }
+            restore.token = token;
         }
         Ok(restore)
     }
 
     /// Settles a restore at the plan's point: reads each extent into the
     /// slot's pages, returns the last file's blobs, updates origin/LRU/counters;
-    /// on failure truncates the slot to empty and keeps its reservation.
+    /// on failure truncates the slot to empty (clearing its origin) and keeps
+    /// its reservation, and clears the entry's pending mark.
     ///
-    /// A queued restore (`token` non-zero) is removed from `pending` and run
-    /// here; one already drained by `settle_all`/`deinit` refuses with
-    /// [`TierRestoreError::NotPending`].
+    /// A queued restore (`token` non-zero under `Policy.async_io`) must match
+    /// the queued payload field for field (`entry`, `slot`, `extents`,
+    /// `lists`); a mutated/missing token handle refuses with
+    /// [`TierRestoreError::HandleMismatch`] and leaves the queued job pending.
+    /// A matching handle is removed from `pending` and run here; one already
+    /// drained by `settle_all`/`deinit` (including a clone's second settle)
+    /// refuses with [`TierRestoreError::NotPending`]. With `async_io` off the
+    /// carried fields are the inline work (token zero).
     ///
     /// Upstream: `store.zig:316  pub fn settle`.
     ///
     /// # Errors
-    /// [`TierRestoreError`] from the disk, page store, missing tier/pages or a
-    /// stale queued handle.
+    /// [`TierRestoreError`] from the disk, page store, missing tier/pages, a
+    /// stale entry id, a mismatched/stale queued handle, or a slot-truncate
+    /// pool refusal.
     pub fn settle(
         &mut self,
         job: RestoreJob,
     ) -> Result<Option<crate::session_disk::Restored>, TierRestoreError> {
         if job.token != 0 {
-            let pending = self
+            let index = self
                 .pending
                 .iter()
                 .position(|p| p.token == job.token && p.job.kind == JobKind::Restore)
-                .map(|i| self.pending.remove(i))
                 .ok_or(TierRestoreError::NotPending)?;
-            return self.settle_restore_job(pending.job);
+            let matches = match self.pending[index].job.task.as_ref() {
+                Some(Task::Restore(task)) => {
+                    task.entry == job.entry
+                        && task.slot == job.slot
+                        && task.extents == job.extents
+                        && task.lists == job.lists
+                }
+                _ => false,
+            };
+            if !matches {
+                return Err(TierRestoreError::HandleMismatch);
+            }
+            let pending = self.pending.remove(index);
+            return self.settle_restore_job(pending.job, pending.token);
         }
+        if self.policy.async_io {
+            // every async restore has a token; a zeroed handle would bypass
+            // the queued payload and leave it to settle twice
+            return Err(TierRestoreError::HandleMismatch);
+        }
+        if job.slot as usize >= self.pool.slots.len() {
+            return Err(TierRestoreError::StaleEntry);
+        }
+        let Some((key, pos)) = self
+            .index
+            .entries
+            .get(job.entry as usize)
+            .filter(|e| e.live)
+            .map(|e| (e.key, e.pos))
+        else {
+            let cleaned = self.truncate_restore_slot(job.slot);
+            return match cleaned {
+                Ok(()) => Err(TierRestoreError::StaleEntry),
+                Err(e) => Err(TierRestoreError::Pool(e)),
+            };
+        };
         let task = RestoreTask {
             entry: job.entry,
             slot: job.slot,
+            key,
+            pos,
             extents: job.extents,
             lists: job.lists,
         };
@@ -1092,56 +1322,120 @@ impl<'a> Store<'a> {
             task: Some(Task::Restore(task)),
             ..Job::default()
         };
-        self.settle_restore_job(job)
+        self.settle_restore_job(job, 0)
     }
 
     /// Runs and settles one restore job (owned payload already taken out of
-    /// `pending`). On any read or publish failure the slot is truncated back to
-    /// empty while its reservation stays.
+    /// `pending`). On any failure the slot is truncated back to empty (origin
+    /// cleared) while its reservation stays, the pending mark is cleared and a
+    /// truncate pool error is propagated instead of being dropped. A stale
+    /// entry id never mutates index or stats.
     ///
     /// Upstream: `store.zig:347  settle`'s restore arm and `jobs.zig:69  restore`.
     fn settle_restore_job(
         &mut self,
         mut job: Job<'static>,
+        token: u32,
     ) -> Result<Option<crate::session_disk::Restored>, TierRestoreError> {
-        let (entry, slot, empty) = match job.task.as_ref() {
-            Some(Task::Restore(task)) => (task.entry, task.slot, task.extents.is_empty()),
-            _ => return Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader)),
+        let (entry, slot, key, pos, empty) = match job.task.as_ref() {
+            Some(Task::Restore(task)) => {
+                (task.entry, task.slot, task.key, task.pos, task.extents.is_empty())
+            }
+            _ => {
+                // invariant-broken pending job: still release its slot and mark
+                let cleaned = self.truncate_restore_slot(job.slot);
+                self.clear_token_mark_any(job.entry, token);
+                return match cleaned {
+                    Ok(()) => Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader)),
+                    Err(e) => Err(TierRestoreError::Pool(e)),
+                };
+            }
         };
+        let identity = self.entry_matches(entry, key, pos);
+        let mark_ok = token == 0
+            || self
+                .index
+                .entries
+                .get(entry as usize)
+                .is_some_and(|e| e.extra.job == Some(token));
+        if !identity || !mark_ok || slot as usize >= self.pool.slots.len() {
+            // stale/reused entry id or mismatched mark: do not mutate index or
+            // stats, but still free the mapped slot and clear our own token
+            // mark (a reused id with another job's token is not touched)
+            let cleaned = self.truncate_restore_slot(slot);
+            self.clear_token_mark_any(entry, token);
+            return match cleaned {
+                Ok(()) => Err(TierRestoreError::StaleEntry),
+                Err(e) => Err(TierRestoreError::Pool(e)),
+            };
+        }
         if empty {
-            return Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader));
+            let cleaned = self.truncate_restore_slot(slot);
+            self.clear_job_mark(entry, key, pos, token);
+            return match cleaned {
+                Ok(()) => Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader)),
+                Err(e) => Err(TierRestoreError::Pool(e)),
+            };
         }
         let outcome = {
             let Store {
                 pool, disk, pages, ..
             } = self;
-            let d = disk.as_mut().ok_or(TierRestoreError::NoDisk)?;
-            let store = pages.as_deref_mut().ok_or(TierRestoreError::NoPages)?;
-            let page = pool.book.page;
-            let world = pool.book.world;
-            let rank = pool.book.rank;
-            job.run_task(d, store, pool.layout.families, page, world, rank)
+            match (disk.as_mut(), pages.as_deref_mut()) {
+                (Some(d), Some(store)) => Some(job.run_task(
+                    d,
+                    store,
+                    pool.layout.families,
+                    pool.book.page,
+                    pool.book.world,
+                    pool.book.rank,
+                )),
+                _ => None,
+            }
         };
-        if let Err(e) = outcome {
-            // the slot as before the restore: empty, its reservation kept
-            let _ = self.pool.slots[slot as usize].truncate(&mut self.pool.book, 0);
-            return Err(TierRestoreError::Disk(e));
+        let failure = match outcome {
+            Some(Ok(())) => None,
+            Some(Err(e)) => Some(TierRestoreError::Disk(e)),
+            None if self.disk.is_none() => Some(TierRestoreError::NoDisk),
+            None => Some(TierRestoreError::NoPages),
+        };
+        if let Some(primary) = failure {
+            let cleaned = self.truncate_restore_slot(slot);
+            self.clear_job_mark(entry, key, pos, token);
+            if let Err(e) = cleaned {
+                crate::prompt_cache_note::note(format_args!(
+                    "restore failure rollback of slot {slot} failed: {e} (primary: {primary})"
+                ));
+                return Err(TierRestoreError::Pool(e));
+            }
+            return Err(primary);
         }
-        let (key, pos) = {
+        // verify the entry id still names the live key/pos before any
+        // index/stat/origin mutation
+        if !self.entry_matches(entry, key, pos) {
+            let cleaned = self.truncate_restore_slot(slot);
+            self.clear_token_mark_any(entry, token);
+            return match cleaned {
+                Ok(()) => Err(TierRestoreError::StaleEntry),
+                Err(e) => Err(TierRestoreError::Pool(e)),
+            };
+        }
+        let (key_now, pos_now) = {
             let e = self.index.entry(entry);
             (e.key, e.pos)
         };
         if let Some(d) = self.disk.as_mut() {
-            d.touch(key);
+            d.touch(key_now);
         }
         self.touch(entry);
         let page = self.pool.book.page;
         self.pool.slots[slot as usize].origin = Some(crate::session_pool::Origin {
-            key,
-            pages: (pos / u64::from(page)) as u32,
+            key: key_now,
+            pages: (pos_now / u64::from(page)) as u32,
         });
         self.stats.hits_disk += 1;
         self.stats.restore_ns += job.state.elapsed_ns();
+        self.clear_job_mark(entry, key, pos, token);
         Ok(job.restored.take())
     }
 
@@ -1161,7 +1455,7 @@ impl<'a> Store<'a> {
             match pending.job.kind {
                 JobKind::Park => self.settle_park_job(pending.job, pending.token)?,
                 JobKind::Restore => {
-                    let _ = self.settle_restore_job(pending.job)?;
+                    let _ = self.settle_restore_job(pending.job, pending.token)?;
                 }
             }
         }
@@ -1275,7 +1569,7 @@ impl<'a> Store<'a> {
                 if pol.park_prefixes {
                     self.evict(*m)?;
                 } else {
-                    self.drop(*m).map_err(pool_error)?;
+                    self.drop(*m).map_err(drop_error_to_disk)?;
                 }
             }
             idle -= 1;
@@ -1326,6 +1620,11 @@ impl<'a> Store<'a> {
     /// Lets go of a RAM entry: dropped when covered, parked if the tier takes
     /// it, else dropped.
     ///
+    /// With `Policy.async_io` off the park is settled inline; `evict`'s error
+    /// type is the disk's, so a settle refusal keeps its `Disk` variant
+    /// exactly and wraps any non-disk [`TierRestoreError`] arm as an `Io`
+    /// error with the same text (see [`settle_error_to_disk`]).
+    ///
     /// Upstream: `store.zig:424  pub fn evict`.
     ///
     /// # Errors
@@ -1344,7 +1643,7 @@ impl<'a> Store<'a> {
             return Ok(());
         }
         if self.policy.skip_covered && covered {
-            self.drop(id).map_err(pool_error)?;
+            self.drop(id).map_err(drop_error_to_disk)?;
             self.note(pos, key, Reason::NotKept);
             self.stats.covered_drops += 1;
             return Ok(());
@@ -1365,7 +1664,7 @@ impl<'a> Store<'a> {
             }
             return Ok(());
         }
-        self.drop(id).map_err(pool_error)
+        self.drop(id).map_err(drop_error_to_disk)
     }
 
     /// Builds a RAM entry's owned park task and queues it, marking the entry
@@ -1378,10 +1677,21 @@ impl<'a> Store<'a> {
     /// The disk's or the bounded state's refusal while gathering the payload.
     fn begin_park(&mut self, id: u32) -> Result<Option<u32>, crate::session_disk::Error> {
         let page = self.pool.book.page;
-        let (pos, key, tag, kind, origin) = {
+        let (pos, key, tag, kind, origin, ram, busy) = {
             let e = self.index.entry(id);
-            (e.pos, e.key, e.tag, e.extra.kind, e.extra.origin)
+            (
+                e.pos,
+                e.key,
+                e.tag,
+                e.extra.kind,
+                e.extra.origin,
+                e.ram,
+                e.extra.job.is_some(),
+            )
         };
+        if !ram || busy {
+            return Err(crate::session_disk::Error::BadHeader);
+        }
         let mut ids = vec![0i32; pos as usize];
         self.index
             .ids_of(id, &mut ids)
@@ -1390,28 +1700,36 @@ impl<'a> Store<'a> {
         // the delta base: the origin's file, or its nearest ancestor that starts
         // before the pages this entry leads with, under max_chain
         let mut base: Option<Digest> = None;
+        let mut base_rec: Option<u32> = None;
         let mut first: u32 = 0;
         if self.policy.delta
             && let Some(o) = origin
             && o.pages > 0
             && let Some(d) = self.disk.as_ref()
         {
-            let mut r = d.get(o.key);
-            while let Some(rec) = r {
+            let mut r = d.by_key.get(&o.key).copied();
+            while let Some(rid) = r {
+                let rec = &d.recs[rid as usize];
+                if !rec.live {
+                    r = None;
+                    break;
+                }
                 if rec.first_page < o.pages {
                     break;
                 }
                 r = if rec.base == crate::session_disk::NONE {
                     None
                 } else {
-                    d.recs.get(rec.base as usize)
+                    Some(rec.base)
                 };
             }
-            if let Some(rec) = r
-                && rec.depth < d.opts.max_chain
-            {
-                base = Some(rec.key);
-                first = o.pages;
+            if let Some(rid) = r {
+                let rec = &d.recs[rid as usize];
+                if rec.depth < d.opts.max_chain {
+                    base = Some(rec.key);
+                    base_rec = Some(rid);
+                    first = o.pages;
+                }
             }
         }
         let lists = {
@@ -1440,10 +1758,20 @@ impl<'a> Store<'a> {
                 .fence()
                 .map_err(|e| crate::session_disk::Error::Io(std::io::Error::other(e)))?
         };
+        let base_hold = match base_rec {
+            Some(rid) => {
+                if !self.hold_base_record(rid) {
+                    return Err(crate::session_disk::Error::NoBase);
+                }
+                Some(rid)
+            }
+            None => None,
+        };
         let task = ParkTask {
             entry: id,
             key,
             base,
+            base_hold,
             tag,
             kind,
             page,
@@ -1461,11 +1789,9 @@ impl<'a> Store<'a> {
             kind: JobKind::Park,
             entry: id,
             task: Some(Task::Park(task)),
+            base_hold,
             ..Job::default()
         };
-        if let Some(b) = base {
-            self.hold_base(b);
-        }
         let token = self.enqueue_job(job);
         if let Some(e) = self.index.entries.get_mut(id as usize) {
             e.extra.job = Some(token);
@@ -1476,7 +1802,11 @@ impl<'a> Store<'a> {
     /// Runs and settles one park job (owned payload already taken out of
     /// `pending`): its file written and registered, the entry marked filed,
     /// stats updated, covered members marked, the entry out of RAM and the
-    /// disk trimmed. On failure the entry stays in RAM and the base hold goes.
+    /// disk trimmed. The entry's identity (`live`, `key`, `pos`, RAM) and mark
+    /// are validated before any I/O or mutation; on any path (including a
+    /// task-mismatch or stale-entry refusal) the exact held base record is
+    /// released once and the job's own mark is cleared, so nothing strands.
+    /// On a write/register failure the entry stays in RAM for retry.
     ///
     /// Upstream: `store.zig:327  settle`'s park arm.
     fn settle_park_job(
@@ -1484,10 +1814,28 @@ impl<'a> Store<'a> {
         mut job: Job<'static>,
         token: u32,
     ) -> Result<(), TierRestoreError> {
-        let (entry, base) = match job.task.as_ref() {
-            Some(Task::Park(task)) => (task.entry, task.base),
-            _ => return Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader)),
+        // release the exact held base record even when the task payload is
+        // invariant-broken
+        let base_hold = job.take_base_hold();
+        let (entry, key, pos, base) = match job.task.as_ref() {
+            Some(Task::Park(task)) => (task.entry, task.key, task.pos, task.base),
+            _ => {
+                self.release_base_hold_record(base_hold);
+                self.clear_token_mark_any(job.entry, token);
+                return Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader));
+            }
         };
+        let valid = self.index.entries.get(entry as usize).is_some_and(|e| {
+            e.live && e.key == key && e.pos == pos && e.ram && e.extra.job == Some(token)
+        });
+        if !valid {
+            self.release_base_hold_record(base_hold);
+            // clear only our own token mark; a reused id carrying another
+            // job's token is left alone, and a corrupted key/pos cannot
+            // strand ours
+            self.clear_token_mark_any(entry, token);
+            return Err(TierRestoreError::StaleEntry);
+        }
         let outcome = {
             let Store {
                 pool, disk, pages, ..
@@ -1510,14 +1858,8 @@ impl<'a> Store<'a> {
             }
         };
         // the delta base hold goes before register adds the dependent's ref
-        if let Some(b) = base {
-            self.release_base_hold(b);
-        }
-        if let Some(e) = self.index.entries.get_mut(entry as usize)
-            && e.extra.job == Some(token)
-        {
-            e.extra.job = None;
-        }
+        self.release_base_hold_record(base_hold);
+        self.clear_job_mark(entry, key, pos, token);
         outcome.map_err(TierRestoreError::Disk)?;
         let registered = {
             let Store {
@@ -1537,6 +1879,9 @@ impl<'a> Store<'a> {
             }
         };
         registered.map_err(TierRestoreError::Disk)?;
+        if !self.entry_matches(entry, key, pos) {
+            return Err(TierRestoreError::StaleEntry);
+        }
         if let Some(e) = self.index.entries.get_mut(entry as usize) {
             e.extra.file = true;
         }
@@ -3780,12 +4125,557 @@ mod tests {
         s.evict(a).unwrap();
         s.settle_all().unwrap();
         let target = s.pool.new_slot(16).unwrap();
+        s.pool.reserve(target, Some(4));
         let restore = s.begin_restore(a, target).unwrap();
         assert_ne!(restore.token, 0);
         assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.index.entry(a).extra.job, Some(restore.token));
+        assert_eq!(s.pool.slot(target).len, 1);
         s.deinit();
         assert!(s.pending.is_empty());
         assert!(s.index.entry(a).extra.file);
+        assert_eq!(s.index.entry(a).extra.job, None);
+        let sl = s.pool.slot(target);
+        assert_eq!(sl.len, 0);
+        assert_eq!(sl.capacity, 16);
+        assert_eq!(sl.origin, None);
+        assert_eq!(sl.quota, None);
+        assert!(sl.mapped().is_empty());
+        assert_eq!(s.stats.hits_disk, 0);
+        assert!(s.pool.book.reserved.iter().all(|&r| r == 0));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: `begin_restore` refuses a store without a
+    /// page store before mapping or reserving anything in the slot.
+    #[test]
+    fn begin_restore_without_pages_refuses_before_mapping_the_slot() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-no-pages-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        s.evict(a).unwrap();
+        s.settle_all().unwrap();
+        assert!(s.index.entry(a).extra.file && !s.index.entry(a).ram);
+        assert!(s.index.entry(a).extra.job.is_none());
+
+        let target = s.pool.new_slot(16).unwrap();
+        s.pool.reserve(target, Some(4));
+        s.pages = None;
+        let err = s.begin_restore(a, target).unwrap_err();
+        assert!(matches!(err, TierRestoreError::NoPages), "unexpected error: {err}");
+        let sl = s.pool.slot(target);
+        assert_eq!(sl.len, 0);
+        assert_eq!(sl.capacity, 16);
+        assert_eq!(sl.origin, None);
+        assert_eq!(sl.quota, Some(4));
+        assert!(sl.mapped().is_empty());
+        assert!(s.pending.is_empty());
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.stats.hits_disk, 0);
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: early restore settle failures (empty extents,
+    /// missing page store, missing disk) truncate the mapped slot back to
+    /// empty with its reservation kept, clear the entry mark and leave no
+    /// partial stats; a later retry succeeds.
+    #[test]
+    fn early_restore_settle_failures_truncate_slot_clear_mark_and_keep_reservation() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-early-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        let key_a = s.index.entry(a).key;
+        s.evict(a).unwrap();
+        s.settle_all().unwrap();
+        assert_eq!(s.stats.parks, 1);
+        assert_eq!(s.stats.hits_disk, 0);
+
+        // empty extents: invariant-free rollback still frees the slot
+        let t1 = s.pool.new_slot(16).unwrap();
+        s.pool.reserve(t1, Some(4));
+        let j1 = s.begin_restore(a, t1).unwrap();
+        assert_ne!(j1.token, 0);
+        assert_eq!(s.pool.slot(t1).len, 1);
+        assert_eq!(s.index.entry(a).extra.job, Some(j1.token));
+        match s.pending[0].job.task.as_mut() {
+            Some(Task::Restore(task)) => task.extents.clear(),
+            _ => panic!("pending restore task"),
+        }
+        let err = s.settle_all().unwrap_err();
+        assert!(
+            matches!(err, TierRestoreError::Disk(crate::session_disk::Error::BadHeader)),
+            "unexpected error: {err}"
+        );
+        let sl = s.pool.slot(t1);
+        assert_eq!((sl.len, sl.capacity, sl.quota, sl.origin), (0, 16, Some(4), None));
+        assert!(sl.mapped().is_empty());
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.stats.hits_disk, 0);
+        assert!(s.pending.is_empty());
+        assert!(matches!(s.settle(j1), Err(TierRestoreError::NotPending)));
+
+        // missing page store: slot truncated, mark cleared, reservation kept
+        let t2 = s.pool.new_slot(16).unwrap();
+        s.pool.reserve(t2, Some(4));
+        let j2 = s.begin_restore(a, t2).unwrap();
+        assert_eq!(s.pool.slot(t2).len, 1);
+        assert_eq!(s.index.entry(a).extra.job, Some(j2.token));
+        let pages = s.pages.take();
+        let err = s.settle_all().unwrap_err();
+        assert!(matches!(err, TierRestoreError::NoPages), "unexpected error: {err}");
+        s.pages = pages;
+        let sl = s.pool.slot(t2);
+        assert_eq!((sl.len, sl.capacity, sl.quota, sl.origin), (0, 16, Some(4), None));
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.stats.hits_disk, 0);
+        assert!(s.pending.is_empty());
+
+        // missing disk: slot truncated, mark cleared
+        let t3 = s.pool.new_slot(16).unwrap();
+        s.pool.reserve(t3, Some(4));
+        let j3 = s.begin_restore(a, t3).unwrap();
+        assert_eq!(s.pool.slot(t3).len, 1);
+        assert_eq!(s.index.entry(a).extra.job, Some(j3.token));
+        let disk = s.disk.take();
+        let err = s.settle_all().unwrap_err();
+        assert!(matches!(err, TierRestoreError::NoDisk), "unexpected error: {err}");
+        s.disk = disk;
+        let sl = s.pool.slot(t3);
+        assert_eq!((sl.len, sl.capacity, sl.quota, sl.origin), (0, 16, Some(4), None));
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.stats.hits_disk, 0);
+        assert!(s.pending.is_empty());
+
+        // after the rollbacks the same entry and slot restore cleanly
+        let j4 = s.begin_restore(a, t3).unwrap();
+        assert_ne!(j4.token, 0);
+        s.settle_all().unwrap();
+        assert_eq!(s.pool.slot(t3).len, 1);
+        assert_eq!(s.pool.slot(t3).origin, Some(crate::session_pool::Origin { key: key_a, pages: 1 }));
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.stats.hits_disk, 1);
+        assert!(matches!(s.settle(j4), Err(TierRestoreError::NotPending)));
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: a queued park and a queued restore both mark
+    /// the entry busy and drop/forget refuse with Busy without removing,
+    /// reusing or mutating it; settling clears the mark and succeeds.
+    #[test]
+    fn drop_and_forget_refuse_entries_busy_with_queued_park_or_restore() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-busy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        let key_a = s.index.entry(a).key;
+        s.evict(a).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        let park_token = s.pending[0].token;
+        assert_eq!(s.index.entry(a).extra.job, Some(park_token));
+        assert!(matches!(s.drop(a), Err(DropError::Busy)));
+        assert!(matches!(s.forget(a), Err(ForgetError::Busy)));
+        assert_eq!(s.stats.drops, 0);
+        assert_eq!(s.disk.as_ref().unwrap().stats.bad, 0);
+        assert_eq!(s.index.entry(a).extra.job, Some(park_token));
+        assert!(s.index.entry(a).ram && s.index.entry(a).live);
+        assert_eq!(s.pending.len(), 1);
+        // evict is a no-op on a busy entry too
+        s.evict(a).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        s.settle_all().unwrap();
+        assert!(s.index.entry(a).live && !s.index.entry(a).ram && s.index.entry(a).extra.file);
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.stats.parks, 1);
+
+        // queued restore of the filed entry marks it busy as well
+        let target = s.pool.new_slot(16).unwrap();
+        s.pool.reserve(target, Some(4));
+        let restore = s.begin_restore(a, target).unwrap();
+        assert_ne!(restore.token, 0);
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.index.entry(a).extra.job, Some(restore.token));
+        assert!(matches!(s.drop(a), Err(DropError::Busy)));
+        assert!(matches!(s.forget(a), Err(ForgetError::Busy)));
+        assert_eq!(s.stats.drops, 0);
+        assert_eq!(s.disk.as_ref().unwrap().stats.bad, 0);
+        assert_eq!(s.index.entry(a).extra.job, Some(restore.token));
+        assert!(s.index.entry(a).live && s.index.entry(a).extra.file);
+        assert_eq!(s.index.entry(a).key, key_a);
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.pool.slot(target).len, 1);
+        s.settle_all().unwrap();
+        assert!(s.pending.is_empty());
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.stats.hits_disk, 1);
+        assert_eq!(s.pool.slot(target).len, 1);
+        assert_eq!(s.pool.slot(target).origin, Some(crate::session_pool::Origin { key: key_a, pages: 1 }));
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: a queued delta park holds the exact base disk
+    /// record id, releases that record even when the key no longer maps to it
+    /// on failure, and a retry re-holds/releases/re-registers with balanced
+    /// refs (no double release or leak).
+    #[test]
+    fn base_hold_releases_the_exact_record_once_and_retries_balanced() {
+        let fams = [crate::session_pool::Family { name: "comp", ratio: 1, row_bytes: 4, split: false }];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            32,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-base-hold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let fail = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(ToggleStore { fail_read: std::rc::Rc::clone(&fail) }));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        let key_a = s.index.entry(a).key;
+        s.evict(a).unwrap();
+        s.settle_all().unwrap();
+        assert_eq!(s.disk.as_ref().unwrap().get(key_a).unwrap().refs, 0);
+        let rec_a = s.disk.as_ref().unwrap().by_key.get(&key_a).copied().unwrap();
+
+        s.pool.ensure(slot, 8).unwrap();
+        s.pool.slots[slot as usize].origin = Some(crate::session_pool::Origin { key: key_a, pages: 1 });
+        let b = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4, 5, 6, 7, 8], 0, 1).unwrap().unwrap();
+        let key_b = s.index.entry(b).key;
+        s.evict(b).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        let token = s.pending[0].token;
+        assert_eq!(s.index.entry(b).extra.job, Some(token));
+        assert_eq!(s.pending[0].job.base_hold, Some(rec_a));
+        match s.pending[0].job.task.as_ref() {
+            Some(Task::Park(task)) => {
+                assert_eq!(task.base, Some(key_a));
+                assert_eq!(task.base_hold, Some(rec_a));
+            }
+            _ => panic!("pending park task"),
+        }
+        assert_eq!(s.disk.as_ref().unwrap().recs[rec_a as usize].refs, 1);
+
+        // simulate a stale key lookup: the held record is still live by id
+        let removed = s.disk.as_mut().unwrap().by_key.remove(&key_a);
+        assert_eq!(removed, Some(rec_a));
+        assert!(s.disk.as_ref().unwrap().get(key_a).is_none());
+        fail.set(true);
+        let err = s.settle_all().unwrap_err();
+        assert!(matches!(err, TierRestoreError::Disk(_)), "unexpected error: {err}");
+        assert_eq!(s.disk.as_ref().unwrap().recs[rec_a as usize].refs, 0);
+        assert!(s.disk.as_ref().unwrap().recs[rec_a as usize].live);
+        assert_eq!(s.index.entry(b).extra.job, None);
+        assert!(s.index.entry(b).ram && !s.index.entry(b).extra.file);
+        assert_eq!(s.stats.parks, 1);
+        assert_eq!(s.stats.delta_parks, 0);
+        assert!(s.pending.is_empty());
+        assert!(!s.disk.as_ref().unwrap().by_key.contains_key(&key_b));
+
+        // restore the key mapping and retry: one hold, one release, one ref
+        s.disk.as_mut().unwrap().by_key.insert(key_a, rec_a);
+        fail.set(false);
+        s.evict(b).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.disk.as_ref().unwrap().recs[rec_a as usize].refs, 1);
+        assert_eq!(s.index.entry(b).extra.job, Some(s.pending[0].token));
+        s.settle_all().unwrap();
+        assert!(s.pending.is_empty());
+        assert_eq!(s.stats.parks, 2);
+        assert_eq!(s.stats.delta_parks, 1);
+        assert_eq!(s.index.entry(b).extra.job, None);
+        assert!(!s.index.entry(b).ram && s.index.entry(b).extra.file);
+        let d = s.disk.as_ref().unwrap();
+        assert_eq!(d.recs[rec_a as usize].refs, 1);
+        let rb = d.get(key_b).unwrap();
+        assert_ne!(rb.base, crate::session_disk::NONE);
+        assert_eq!(rb.first_page, 1);
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: a pending park/restore whose task payload is
+    /// invariant-broken (task removed or entry identity corrupted) refuses
+    /// with a clear error but still releases its exact base hold, clears its
+    /// entry mark and truncates a restore's mapped slot, so retries work.
+    #[test]
+    fn task_mismatch_does_not_strand_marks_holds_or_mapped_slots() {
+        let fams = [crate::session_pool::Family { name: "comp", ratio: 1, row_bytes: 4, split: false }];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            32,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-mismatch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        let key_a = s.index.entry(a).key;
+        s.evict(a).unwrap();
+        s.settle_all().unwrap();
+        let rec_a = s.disk.as_ref().unwrap().by_key.get(&key_a).copied().unwrap();
+
+        // a delta park whose task is lost: job-level base hold still releases
+        s.pool.ensure(slot, 8).unwrap();
+        s.pool.slots[slot as usize].origin = Some(crate::session_pool::Origin { key: key_a, pages: 1 });
+        let b = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4, 5, 6, 7, 8], 0, 1).unwrap().unwrap();
+        let key_b = s.index.entry(b).key;
+        s.evict(b).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        let token = s.pending[0].token;
+        assert_eq!(s.index.entry(b).extra.job, Some(token));
+        assert_eq!(s.disk.as_ref().unwrap().recs[rec_a as usize].refs, 1);
+        s.pending[0].job.task = None;
+        let err = s.settle_all().unwrap_err();
+        assert!(
+            matches!(err, TierRestoreError::Disk(crate::session_disk::Error::BadHeader)),
+            "unexpected error: {err}"
+        );
+        assert!(s.pending.is_empty());
+        assert_eq!(s.index.entry(b).extra.job, None);
+        assert!(s.index.entry(b).live && s.index.entry(b).ram && !s.index.entry(b).extra.file);
+        assert_eq!(s.disk.as_ref().unwrap().recs[rec_a as usize].refs, 0);
+        assert_eq!(s.stats.parks, 1);
+        assert!(!s.disk.as_ref().unwrap().by_key.contains_key(&key_b));
+
+        // a corrupted key/pos in a queued park task also clears its own mark
+        s.evict(b).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.disk.as_ref().unwrap().recs[rec_a as usize].refs, 1);
+        match s.pending[0].job.task.as_mut() {
+            Some(Task::Park(task)) => task.key = [0x5a; 16],
+            _ => panic!("pending park task"),
+        }
+        let err = s.settle_all().unwrap_err();
+        assert!(matches!(err, TierRestoreError::StaleEntry), "unexpected error: {err}");
+        assert!(s.pending.is_empty());
+        assert_eq!(s.index.entry(b).extra.job, None);
+        assert!(s.index.entry(b).live && s.index.entry(b).ram);
+        assert_eq!(s.disk.as_ref().unwrap().recs[rec_a as usize].refs, 0);
+        assert_eq!(s.stats.parks, 1);
+
+        // retry parks B as A's delta cleanly
+        s.evict(b).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        s.settle_all().unwrap();
+        assert_eq!(s.stats.parks, 2);
+        assert_eq!(s.stats.delta_parks, 1);
+        let d = s.disk.as_ref().unwrap();
+        assert_eq!(d.recs[rec_a as usize].refs, 1);
+        assert_eq!(d.get(key_b).unwrap().first_page, 1);
+        assert_eq!(s.index.entry(b).extra.job, None);
+
+        // a restore with a broken task truncates its slot and clears the mark
+        let target = s.pool.new_slot(16).unwrap();
+        s.pool.reserve(target, Some(4));
+        let restore = s.begin_restore(a, target).unwrap();
+        assert_ne!(restore.token, 0);
+        assert_eq!(s.pool.slot(target).len, 1);
+        assert_eq!(s.index.entry(a).extra.job, Some(restore.token));
+        s.pending[0].job.task = None;
+        let err = s.settle_all().unwrap_err();
+        assert!(
+            matches!(err, TierRestoreError::Disk(crate::session_disk::Error::BadHeader)),
+            "unexpected error: {err}"
+        );
+        assert!(s.pending.is_empty());
+        let sl = s.pool.slot(target);
+        assert_eq!((sl.len, sl.quota, sl.origin), (0, Some(4), None));
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.stats.hits_disk, 0);
+        assert!(s.index.entry(a).live && s.index.entry(a).extra.file);
+
+        // retry the restore cleanly
+        let retry = s.begin_restore(a, target).unwrap();
+        assert_ne!(retry.token, 0);
+        s.settle_all().unwrap();
+        assert_eq!(s.pool.slot(target).len, 1);
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.stats.hits_disk, 1);
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: under `async_io` a restore handle is
+    /// validated against the queued payload on settle; mutated fields or a
+    /// zeroed token refuse with HandleMismatch and leave the job pending,
+    /// cloning shares the token and only the first settle consumes it, and a
+    /// stale entry/key is refused without touching stats.
+    #[test]
+    fn async_restore_handle_mutation_and_clones_are_validated() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-handle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        let key_a = s.index.entry(a).key;
+        s.evict(a).unwrap();
+        s.settle_all().unwrap();
+        let target = s.pool.new_slot(16).unwrap();
+        s.pool.reserve(target, Some(4));
+        let handle = s.begin_restore(a, target).unwrap();
+        assert_ne!(handle.token, 0);
+        assert_eq!(s.pending.len(), 1);
+
+        // each handle-visible field mismatch refuses and leaves the job queued
+        let mut wrong_slot = handle.clone();
+        wrong_slot.slot = s.pool.new_slot(16).unwrap();
+        assert!(matches!(s.settle(wrong_slot), Err(TierRestoreError::HandleMismatch)));
+        let mut wrong_entry = handle.clone();
+        wrong_entry.entry = a + 1;
+        assert!(matches!(s.settle(wrong_entry), Err(TierRestoreError::HandleMismatch)));
+        let mut wrong_extents = handle.clone();
+        wrong_extents.extents[0].hi += 1;
+        assert!(matches!(s.settle(wrong_extents), Err(TierRestoreError::HandleMismatch)));
+        let mut wrong_lists = handle.clone();
+        wrong_lists.lists.push(Vec::new());
+        assert!(matches!(s.settle(wrong_lists), Err(TierRestoreError::HandleMismatch)));
+        let mut no_token = handle.clone();
+        no_token.token = 0;
+        assert!(matches!(s.settle(no_token), Err(TierRestoreError::HandleMismatch)));
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.stats.hits_disk, 0);
+        assert_eq!(s.index.entry(a).extra.job, Some(handle.token));
+        assert_eq!(s.pool.slot(target).len, 1);
+
+        // a clone shares the token; the first settle consumes it, the second
+        // refuses as not pending
+        let clone = handle.clone();
+        let got = s.settle(clone).unwrap().unwrap();
+        assert_eq!(got.blobs, vec![OwnedBlob { name: "taps".into(), bytes: vec![9, 8, 7, 6] }]);
+        assert!(s.pending.is_empty());
+        assert_eq!(s.pool.slot(target).len, 1);
+        assert_eq!(s.stats.hits_disk, 1);
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert_eq!(s.pool.slot(target).origin, Some(crate::session_pool::Origin { key: key_a, pages: 1 }));
+        assert!(matches!(s.settle(handle), Err(TierRestoreError::NotPending)));
+
+        // a queued restore of a stale entry id refuses without stats/slot
+        // mutation beyond freeing the slot and clearing its own mark
+        let target2 = s.pool.new_slot(16).unwrap();
+        let stale = s.begin_restore(a, target2).unwrap();
+        assert_ne!(stale.token, 0);
+        // simulate the id becoming stale by changing the entry's key under it
+        let old_key = s.index.entries[a as usize].key;
+        s.index.entries[a as usize].key = [0x33; 16];
+        let err = s.settle_all().unwrap_err();
+        assert!(matches!(err, TierRestoreError::StaleEntry), "unexpected error: {err}");
+        assert_eq!(s.stats.hits_disk, 1);
+        assert_eq!(s.pool.slot(target2).len, 0);
+        assert_eq!(s.pool.slot(target2).origin, None);
+        assert_eq!(s.index.entry(a).extra.job, None);
+        s.index.entries[a as usize].key = old_key;
+        assert!(matches!(s.settle(stale), Err(TierRestoreError::NotPending)));
+        drop(s);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
