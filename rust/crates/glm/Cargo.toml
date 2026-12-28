@@ -11,6 +11,8 @@ rust-version.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tensorfold-lanes = { path = "../lanes" }
+# incoai's five-tap GLM DFlash2 drafter config is the shared draft Config
+tensorfold-dflash = { path = "../dflash" }
 # the expert-parallel pair's control protocol rides the Rdma trait and
 # the fake fabric's tests (ep_control.zig over fabric/)
 tensorfold-fabric = { path = "../fabric" }
