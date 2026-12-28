@@ -10909,3 +10909,11 @@ Core tokenizer `fast_split` (O200K_PATTERN/detect, flags/classify, contractions,
 ## Gate follow-up to the three-thousand-three-hundred-and-eleventh tranche
 
 T1666–T1667 were gated on `port-t1666-tokenizer-fast-split` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10055 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-twelfth tranche of the synced census -- Myelin receipts hash-chained ledger)
+
+Core `myelin::receipts` (Action/TargetKind/Receipt/EntryInput, sha256_hex, compute_chain_hash, Ledger ring append/verifyChain/renderJson/JSONL, JSON escaping/truncation) with upstream tamper test + port-added ring-wrap/escaping/truncation/disk test; core receipts 2 passed (ADR-358). Gaps: none for host ledger; Myelin tuner/policy integration stays runtime/device work.
+
+## Gate follow-up to the three-thousand-three-hundred-and-twelfth tranche
+
+T1669–T1670 were gated on `port-t1669-myelin-receipts` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10057 passed / 0 failed / 19 ignored.
