@@ -10957,3 +10957,11 @@ Core `myelin::codegen` (EmitError, emit_reg_kernel defines/attrs/tf_tile/common 
 ## Gate follow-up to the three-thousand-three-hundred-and-seventeenth tranche
 
 T1684–T1685 were gated on `port-t1684-myelin-codegen` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10067 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-eighteenth tranche of the synced census -- Myelin bench host logic)
+
+Core `myelin::bench` host subset (WeightSet, YieldHook, EvalOutcome, Compiled, layoutFor ranges/cuts/rows, RowCheck, Timing) with port-added layout/result/hook test; core bench 1 passed (ADR-364). Gaps: compileCandidate/checkRows/timePair/verifyAndBench/evaluate/runChunked device loops.
+
+## Gate follow-up to the three-thousand-three-hundred-and-eighteenth tranche
+
+T1687–T1688 were gated on `port-t1687-myelin-bench` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10068 passed / 0 failed / 19 ignored.

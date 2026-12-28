@@ -3381,3 +3381,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the full deterministic source synthesizer over the existing layout validation and kernel template constants, preserving upstream declaration ordering and byte-exact helper sources.
 
 **Consequences:** Every Myelin register-kernel genome can be rendered to Metal source and checked structurally in Rust, with template selection and layout/regime defines gated against upstream output.
+
+## ADR-364: Myelin bench layout mapping and evaluation record types are ported
+
+**Context:** T1687 added `myelin::bench`, the host subset of `zig/src/core/myelin/bench.zig` (342 lines): `WeightSet` refs, `YieldHook`/`should_yield` (Rust closure reference standing in for upstream's `anyopaque` context + fn pointer), `EvalOutcome` (defaults plus `vs_main = true` constructor, projection slot), `Compiled`, `layout_for` (writes the skip half-ranges into the caller's two-entry buffer and references them only when `skip > 0`, effective split-K, pf default 1, cut groups, f32/bf16 output, inline sums, reg with 128-row or long-dispatch 2048-row capacity), `RowCheck` (`Equal`/`Yielded`/`Differ(f32)`) and `Timing`. Added a port-added test covering layout fields/ranges/cuts/long dispatch, outcome/timing defaults and yield-hook evaluation. core myelin::bench 1 passed; strict clippy clean. Gaps: `compileCandidate`, `checkRows`, `timePair`, `verifyAndBench`, `evaluate`, `runChunked` and the timing/encode loops over Metal queues and buffers.
+
+**Decision:** Port the pure layout construction and host-side evaluation/timing/result records over the existing lane layout and genome types.
+
+**Consequences:** The exact compilation layout chosen for any Myelin genome (ranges, split-K, groups, row capacity) and evaluation result bookkeeping are gated in Rust; GPU candidate compilation, bit checks and timing loops remain device work.
