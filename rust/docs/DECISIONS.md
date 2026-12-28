@@ -3349,3 +3349,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the host-side sandbox validation, zero-recompile journal stack, result shapes and JSON audit renderers over the receipts JSON helper and std::fs.
 
 **Consequences:** Custom kernel source admission, journal stack ordering/eviction, result serialization and custom `.metal` persistence are gated in Rust; Metal compilation and pipeline mutation remain device work.
+
+## ADR-360: Myelin policy regime, Hall-of-Fame, commit tuner and row planning are ported
+
+**Context:** T1675 added `myelin::policy`, the host subset of `zig/src/core/myelin/policy.zig` (368 lines): limits and commit sweep tables (`COMMIT_CANDIDATES` `[4,8,16,32,0]`, mirrored `COMMIT_ORDER`, 3 samples per slot, 8 warmup rounds), `Regime`/`JobOrigin` verb and compile-prefix wording, `regime_for`, `HallOfFame` (per-regime 6-entry best schedule memory with update on higher gain, append, replace-worst at capacity, slice/reset), `CommitTuner` (warmup, mirrored slot sweep, median of middle samples, best-gain `>=1.5%` selection else default 4), `RowPlan`/`compute_rows` (64 MiB scratch cap, decode vs prefill dispatch caps), JSON string escaping and truncating copy helpers, Apple chip bandwidth/compute estimates and `infer_role` shape classification. Mirrored the upstream tuner/Hall test plus a port-added job/regime/rows/Hall-eviction/JSON/estimate/role test. core myelin::policy 2 passed; strict clippy clean. Gaps: Metal `Scratch` buffers/`fillInputs` and `WeightPools`/`bench.WeightSet` resident weight registration (device/bench types).
+
+**Decision:** Port the deterministic Myelin policy/tuning/planning decisions and formatting helpers over the existing genome types and receipts JSON helper.
+
+**Consequences:** Regime selection, Hall-of-Fame transfer records, online commit tuner behavior, row planning, chip roofline estimates and projection role inference are gated in Rust; Metal scratch buffer ownership and resident weight pools remain device work.
