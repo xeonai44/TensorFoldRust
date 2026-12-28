@@ -45,6 +45,7 @@ pub mod cuda_reuse;
 pub mod cuda_disk;
 pub mod cuda_native;
 pub mod cuda_native_moe;
+pub mod cuda_native_mtp_state;
 pub mod cuda_modelopt;
 pub mod cuda_mt2;
 pub mod loader;

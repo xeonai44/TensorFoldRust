@@ -107,7 +107,7 @@ pub fn cancel(s: &mut Stream<'_>, f: Option<Fill>) {
     if let Some(x) = f {
         let sp: *mut Stream<'_> = s;
         if let Some(hook) = s.reuse.hook.as_mut() {
-            hook(sp, u32::try_from(x.at).unwrap_or(u32::MAX));
+            hook.at(sp, u32::try_from(x.at).unwrap_or(u32::MAX));
         }
     }
 }
@@ -322,9 +322,11 @@ mod tests {
         spec.chunks = &CHUNKS;
         spec.reuse = Reuse {
             marks: &MARKS,
-            hook: Some(Box::new(move |_s: *mut Stream<'_>, row: u32| {
-                hook_kept.set(Some(row));
-            })),
+            hook: Some(tensorfold_lanes::stream::MarkHook::new(
+                move |_s: *mut Stream<'_>, row: u32| {
+                    hook_kept.set(Some(row));
+                },
+            )),
             ..Reuse::default()
         };
         let mut s = Stream::init(spec);

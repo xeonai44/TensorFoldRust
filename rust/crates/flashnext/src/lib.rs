@@ -184,6 +184,7 @@ pub mod think_check;
 pub mod tp;
 pub mod tp_host_wait;
 pub mod tree;
+pub mod vision_bounds;
 pub mod vision_contract;
 pub mod xpu_engine;
 pub mod xpu_ple;

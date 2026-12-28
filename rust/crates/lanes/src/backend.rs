@@ -75,6 +75,17 @@ pub struct Verified<'a> {
     pub rows: &'a mut [LogprobRow],
 }
 
+/// A short-lived normalized row view; keep its bytes valid until reads are queued
+/// on the same ordered stream. Upstream: `backend.zig:38  Features.Normalized`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Normalized {
+    pub buffer: u64,
+    pub byte_offset: u64,
+    pub start: u64,
+    pub rows: u32,
+    pub row_bytes: u32,
+}
+
 /// Tapped cache rows for a drafter: the prompt's until the first verify, then each
 /// verify's kept rows until the next. Upstream: `backend.zig:33  Features`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +104,8 @@ pub struct Features {
     pub device: i32,
     /// The fence to wait on before reading (None: written).
     pub ready: Option<u64>,
+    /// Optional already-normalized view of some or all rows in this request.
+    pub normalized: Option<Normalized>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

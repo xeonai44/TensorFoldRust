@@ -223,6 +223,7 @@ mod tests {
             row_bytes,
             device: 0,
             ready: None,
+            normalized: None,
         }
     }
 

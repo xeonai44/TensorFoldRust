@@ -604,7 +604,7 @@ impl Backend for Metal<'_> {
             unsafe {
                 if let Some(mut hk) = (*s).reuse.hook.take() {
                     if (*s).reuse.marks.contains(&(at as u32)) {
-                        hk(s, at as u32);
+                        hk.at(s, at as u32);
                     }
                     (*s).reuse.hook = Some(hk);
                 }
