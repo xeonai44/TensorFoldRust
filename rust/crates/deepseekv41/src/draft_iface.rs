@@ -16,8 +16,9 @@
 use crate::draft_dspark::Markov;
 use tensorfold_core::session_store::{Miss, Reason as StoreReason};
 use tensorfold_lanes::stream::Image;
+use tensorfold_lanes::sampling::Sampling;
 use tensorfold_lanes::why::{Reason as WhyReason, Why};
-use tensorfold_lanes::{Error, LogprobRow, Sampling};
+use tensorfold_lanes::{Error, LogprobRow};
 
 /// One slot's verify rows: row 0 the pending token at `start`; row r attends
 /// cache + `parents`, keyed at `draws[r]`
@@ -36,11 +37,13 @@ pub struct Segment<'a> {
     pub logrows: &'a mut [LogprobRow],
 }
 
-/// A slot's last rows' taps (bf16 [rows, 3 x hidden] at `address`); `map`:
-/// tree window row -> taps row (`iface.zig:21  pub const Taps`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// A slot's last rows' taps (floats, row r at `r*stride ..`); `map`:
+/// tree window row -> taps row (`iface.zig:21  pub const Taps`). The
+/// upstream raw `address: u64` plus unbounded pointer reads become a borrowed
+/// `data` slice so host targets and the twin stay memory-safe.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Taps<'a> {
-    pub address: u64,
+    pub data: &'a [f32],
     pub rows: u32,
     pub stride: u32,
     pub map: Option<&'a [u32]>,
@@ -592,9 +595,9 @@ mod tests {
         }
         fn taps(&self, _slot: u32) -> Taps<'_> {
             Taps {
-                address: 0x1000,
+                data: &[0.0, 1.0, 2.0, 3.0],
                 rows: 2,
-                stride: 8,
+                stride: 2,
                 map: None,
             }
         }
@@ -761,9 +764,9 @@ mod tests {
         fn has_history(&self) -> bool {
             true
         }
-        fn history(&self, _slot: u32, start: u64, rows: u32) -> Option<Taps<'_>> {
+        fn history(&self, _slot: u32, _start: u64, rows: u32) -> Option<Taps<'_>> {
             Some(Taps {
-                address: start,
+                data: &[],
                 rows,
                 stride: 4,
                 map: None,
@@ -832,9 +835,9 @@ mod tests {
         t.release_checked(2).unwrap();
         assert_eq!(vec![2], t.released);
         let taps = t.taps(0);
-        assert_eq!(0x1000, taps.address);
+        assert_eq!(4, taps.data.len());
         assert_eq!(2, taps.rows);
-        assert_eq!(8, taps.stride);
+        assert_eq!(2, taps.stride);
 
         // window/logrows mutable slices work together
         let tok = [5u32, 6];
