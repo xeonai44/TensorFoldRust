@@ -197,12 +197,33 @@ pub fn fail_round(h: &Arc<LaneHost>, message: &str) {
 }
 
 /// Whether the plan carried the prompt to its end: its final is listed, or a
-/// piece ends at the prompt's last row. The port has no round planner's
-/// `pieces`/`finals` lists yet (lane_rounds.zig), so no job is planned to end.
+/// piece ends at the prompt's last row.
 ///
 /// Upstream: `lane_host_end.zig:110  fn plannedToEnd`.
-fn planned_to_end(_h: &LaneHost, _job: &Arc<Mutex<Job>>) -> bool {
-    false
+fn planned_to_end(h: &LaneHost, job: &Arc<Mutex<Job>>) -> bool {
+    let key = Arc::as_ptr(job) as usize;
+    if h.finals
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&key)
+    {
+        return true;
+    }
+    let prompt_len = job
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .request
+        .prompt
+        .len();
+    let end = prompt_len.saturating_sub(1) as u64;
+    if end == 0 {
+        return false;
+    }
+    h.pieces
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|piece| piece.key == key && piece.end == end)
 }
 
 /// A failed round ends every job it admitted, with the backend's error; the
@@ -379,6 +400,9 @@ pub(crate) fn finish_job(
     message: &str,
     discard: bool,
 ) {
+    // The planner hears every job leave before its terminal events
+    // (upstream lane_host.zig:319  finish).
+    h.planner_left(Arc::as_ptr(job) as usize);
     let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
     crate::lane_host::finish_reported(h, &mut j);
     let started = j.started;
