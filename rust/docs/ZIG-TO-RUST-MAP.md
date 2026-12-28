@@ -11142,3 +11142,7 @@ T1752–T1753 were gated on `port-t1752-draft-integration` with `RUST_TEST_THREA
 ## Ported (Phase 3, three-thousand-three-hundred-and-forty-first tranche of the synced census -- Draft lanes/policy/drive audit hardening)
 
 Draft `draft_lanes`/`draft_drive` audit fixes (quarantined wide count, by_slot retire ordering + recover wedge cleanup, copy_match=8, explicit SpecDraftUnsupported, post-loop report_spec, empty warm, single markov query, settle-before-limits, unsafe doc; audit test) with draft_lanes 26 / draft_* 28 passed (ADR-387). Gaps: spec launch, images hook, remaining integration walks.
+
+## Gate follow-up to the three-thousand-three-hundred-and-forty-first tranche
+
+T1754–T1755 were gated on `port-t1754-draft-lanes-audit` together with the merged draft integration tests with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10144 passed / 0 failed / 19 ignored.
