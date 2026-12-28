@@ -11138,3 +11138,7 @@ T1752–T1753 mirrored the remaining host-portable DeepSeek V4.1 draft-lanes int
 ## Gate follow-up to the three-thousand-three-hundred-and-fortieth tranche
 
 T1752–T1753 were gated on `port-t1752-draft-integration` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10143 passed / 0 failed / 19 ignored (corrected from a mis-summed 10145 in the initial follow-up).
+
+## Ported (Phase 3, three-thousand-three-hundred-and-forty-first tranche of the synced census -- Draft lanes/policy/drive audit hardening)
+
+Draft `draft_lanes`/`draft_drive` audit fixes (quarantined wide count, by_slot retire ordering + recover wedge cleanup, copy_match=8, explicit SpecDraftUnsupported, post-loop report_spec, empty warm, single markov query, settle-before-limits, unsafe doc; audit test) with draft_lanes 26 / draft_* 28 passed (ADR-387). Gaps: spec launch, images hook, remaining integration walks.
