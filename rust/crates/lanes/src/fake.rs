@@ -176,6 +176,9 @@ pub struct Fake {
     pub pieces_run: usize,
     /// Prompts whose last token joined a round (`joinBackend`).
     pub joins: usize,
+    /// Head drafts a round right before one wrong (`None`: one in five
+    /// wrong). Upstream `fake.zig:97  head_accepts`.
+    pub head_accepts: Option<usize>,
     /// `draft` calls, and the most requests one took.
     pub drafts_calls: usize,
     pub drafts_most: usize,
@@ -303,6 +306,7 @@ impl Default for Fake {
             last_sampled: false,
             pieces_run: 0,
             joins: 0,
+            head_accepts: None,
             drafts_calls: 0,
             drafts_most: 0,
             keep_calls: 0,
@@ -1032,6 +1036,7 @@ impl Backend for Fake {
                 probe_prompt,
                 pattern,
                 answer_cycles,
+                head_accepts,
                 ..
             } = self;
             let lane = lanes.entry(r.stream as usize).or_default();
@@ -1061,7 +1066,13 @@ impl Backend for Fake {
                     sampling,
                     at,
                 );
-                if (at.wrapping_mul(2654435761).wrapping_add(j as u64) % 5) == 0 {
+                let wrong = match *head_accepts {
+                    Some(k) => j as usize == k,
+                    None => {
+                        (at.wrapping_mul(2654435761).wrapping_add(j as u64) % 5) == 0
+                    }
+                };
+                if wrong {
                     t = (t + 1) % VOCAB; // a wrong guess now and then
                 }
                 lane.held.push(t);

@@ -571,7 +571,9 @@ fn fill_at(h: &Arc<LaneHost>, at: usize) {
                     ),
                     None => (0, 0, 0),
                 };
-                crate::lane_host_progress::chunk(&mut j, filled, total, cached);
+                if h.reports_fill() {
+                    crate::lane_host_progress::chunk(&mut j, filled, total, cached);
+                }
                 drop(j);
                 if let (Some(t), Some(e)) = (&trace, line.as_mut()) {
                     t.end(e);

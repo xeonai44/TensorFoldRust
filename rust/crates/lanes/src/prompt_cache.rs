@@ -299,6 +299,18 @@ pub struct Entry {
     pub gone: crate::why::Reason,
 }
 
+impl tensorfold_core::prompt_cache_fork::ForkEntry for Entry {
+    fn expired(&self) -> bool {
+        self.expired
+    }
+    fn salt(&self) -> Option<u64> {
+        self.salt
+    }
+    fn last(&self) -> &[u32] {
+        &self.last
+    }
+}
+
 /// An entry's wall-clock times and resumes: shown on the dashboard, never read
 /// by eviction.
 ///
@@ -388,6 +400,9 @@ pub struct Counts {
 pub struct Plan {
     pub from: u32,
     pub marks: Vec<u32>,
+    /// The lookup's miss reason, diagnostics only (upstream `miss`,
+    /// prompt_cache.zig:115).
+    pub miss: Option<crate::prompt_cache_miss::Miss>,
     /// Why the lookup resumed no deeper (upstream `why`, #3686).
     pub why: crate::why::Why,
 }
@@ -398,6 +413,9 @@ pub struct Plan {
 pub struct Lookup {
     pub entry: Option<u64>,
     pub marks: Vec<u32>,
+    /// The lookup's miss reason, diagnostics only (upstream `miss`,
+    /// prompt_cache.zig:117).
+    pub miss: Option<crate::prompt_cache_miss::Miss>,
     /// Why the lookup resumed no deeper (upstream `why`, #3686).
     pub why: crate::why::Why,
 }
@@ -993,6 +1011,7 @@ impl<F: Snapshots> Store<F> {
         // The first lookup's marks, kept for the pass from the start if no
         // shorter kept state resumes.
         let mut fresh_marks: Option<Vec<u32>> = None;
+        let mut refused_restore = false;
         while let Some(id) = l.entry {
             let saved = self
                 .entries
@@ -1012,6 +1031,7 @@ impl<F: Snapshots> Store<F> {
                     return Plan {
                         from: at,
                         marks: l.marks,
+                        miss: l.miss,
                         why: l.why,
                     };
                 }
@@ -1022,6 +1042,7 @@ impl<F: Snapshots> Store<F> {
                         fresh_marks = Some(std::mem::take(&mut l.marks));
                     }
                     self.resumed_with_reason(id, prompt, Some(err));
+                    refused_restore = true;
                     l = self.lookup_user_at(
                         prompt, born, history_len, rewind_len, user_end, shared, starts, spans,
                         false,
@@ -1030,12 +1051,19 @@ impl<F: Snapshots> Store<F> {
             }
         }
         let marks_ = fresh_marks.unwrap_or(l.marks);
+        if refused_restore
+            && let Some(m) = l.miss.as_mut()
+        {
+            // a state was chosen and its restore refused
+            m.reason = crate::prompt_cache_miss::Reason::RestoreFailed;
+        }
         let endpoint =
             crate::prompt_cache_reserve::endpoint_for(self, prompt, 0, history_len, starts, spans);
         self.reserve(prompt, prompt.len() as u32, None, &marks_, spans, endpoint);
         Plan {
             from: 0,
             marks: marks_,
+            miss: l.miss,
             why: l.why,
         }
     }
@@ -1236,6 +1264,22 @@ impl<F: Snapshots> Store<F> {
             spans,
             e.map(|id| self.entry(id)),
         );
+        if e.is_none() {
+            self.counts.misses += 1;
+        }
+        // The lookup's miss reason, read-only, after the store chose the
+        // entry (upstream lookupUserAt's `miss.derive`).
+        let miss = self.derive_miss_ids(
+            prompt,
+            starts,
+            spans,
+            e,
+            self.image_query.as_deref().unwrap_or(&[]),
+            self.image_frame,
+        );
+        if miss.reason != crate::prompt_cache_miss::Reason::None {
+            self.miss_counts[miss.reason.index()] += 1;
+        }
         // Why the lookup resumed no deeper, read before marks or reserve
         // change the store (upstream lookupUserAt's `why.diagnose`).
         let why = crate::prompt_cache_why::diagnose(
@@ -1245,12 +1289,13 @@ impl<F: Snapshots> Store<F> {
             spans,
             e.map(|id| self.entry(id)),
         );
-        if e.is_none() {
-            self.counts.misses += 1;
-        }
         let from = e.map(|id| self.entry(id).at).unwrap_or(0);
         let previous: Vec<u32> = match e {
             Some(id) => self.entry(id).last.clone(),
+            None if self.rules.fork => {
+                let refs: Vec<&Entry> = self.entries.iter().collect();
+                tensorfold_core::prompt_cache_fork::longest_shared(&refs, prompt, self.salt).to_vec()
+            }
             None => Vec::new(),
         };
         let ordinary = if self.active_rewind_at == 0 {
@@ -1355,6 +1400,7 @@ impl<F: Snapshots> Store<F> {
         Lookup {
             entry: e,
             marks: marks_,
+            miss: Some(miss),
             why,
         }
     }
@@ -1762,18 +1808,48 @@ impl<F: Snapshots> Store<F> {
         if rewind > 0 && self.active_rewind_at == rewind {
             want.push(rewind);
         }
-        if !previous.is_empty() {
-            let stable = previous
-                .iter()
+        // the prompt this one parts from: the one it resumed, or (fork rule)
+        // on a miss the kept one sharing the most (prompt_cache.zig:499-500)
+        let kept: Vec<u32> = if previous.is_empty() && self.rules.fork {
+            let refs: Vec<&Entry> = self.entries.iter().collect();
+            tensorfold_core::prompt_cache_fork::longest_shared(&refs, prompt, self.salt).to_vec()
+        } else {
+            previous.to_vec()
+        };
+        let part: u32 = if kept.is_empty() {
+            0
+        } else {
+            kept.iter()
                 .zip(prompt)
                 .position(|(a, b)| a != b)
-                .unwrap_or(previous.len().min(prompt.len()));
-            let stable = stable as u32;
-            if stable > 0 && stable < history_len && stable >= history_len / 2 {
-                want.push(stable);
-            }
+                .unwrap_or(kept.len().min(prompt.len())) as u32
+        };
+        // the fork rule keeps one before the part, however near: a state at
+        // `at` is keyed with the token at `at` (prompt_cache.zig:503-504)
+        let stable: u32 = if part == 0 || part >= history_len || part < history_len / 2 {
+            0
+        } else if self.rules.fork {
+            part.saturating_sub(self.rules.lookahead)
+        } else {
+            part
+        };
+        if stable > 0 {
+            want.push(stable);
         }
         want.extend_from_slice(shared);
+        // tail: a prompt that names no history keeps its last chunk too
+        // (prompt_cache.zig:506-507)
+        if self.rules.tail && history_len == 0 {
+            want.push(
+                (prompt.len() as u32)
+                    .saturating_sub(self.rules.lookahead.max(1)),
+            );
+        }
+        let fork_at = if self.rules.fork && self.rules.planned {
+            self.start_at(starts, stable)
+        } else {
+            stable
+        };
         for (k, &w) in want.iter().enumerate() {
             let at = if self.rules.planned {
                 self.start_at(starts, w)
@@ -1787,15 +1863,16 @@ impl<F: Snapshots> Store<F> {
             {
                 continue;
             }
-            let is_rewind = rewind > 0 && k == 1 && at == rewind;
-            if !is_rewind
+            let priority =
+                (rewind > 0 && k == 1 && at == rewind) || (self.rules.fork && at == fork_at);
+            if !priority
                 && !(k == 0 && warm_pass)
                 && at.saturating_sub(from) < self.rules.min_gap
                 && (k > 0 || (from > 0 && self.rules.warm == Warm::On))
             {
                 continue;
             }
-            if k > 0 && !is_rewind {
+            if k > 0 && !priority {
                 // The history's mark always (warm families: away from the
                 // resume point); the others away from it and each other
                 if out
@@ -1916,7 +1993,7 @@ impl<F: Snapshots> Store<F> {
             image_frame: 0,
             image_noted: false,
             expired: false,
-            removed_as: crate::prompt_cache_miss::Reason::None,
+            removed_as: crate::prompt_cache_miss::Reason::Evicted,
             gone: crate::why::Reason::Evicted,
         });
         self.held += state_bytes;
@@ -2187,7 +2264,7 @@ impl<F: Snapshots> Store<F> {
             image_frame: frame,
             image_noted,
             expired: false,
-            removed_as: crate::prompt_cache_miss::Reason::None,
+            removed_as: crate::prompt_cache_miss::Reason::Evicted,
             gone: crate::why::Reason::Evicted,
         };
         self.held += charged;
@@ -3993,4 +4070,191 @@ mod tests {
         assert!(!s.grow_ptr(0, 0)); // a state the store doesn't hold
     }
 
+
+    /// Mirrors `zig/src/core/prompt_cache_fork_test.zig` (6 store-level
+    /// walks): a re-sent document with a new question learns its fork on a
+    /// miss, and the next question resumes it.
+    mod fork_store_walks {
+        use super::*;
+
+        const SYS: [u32; 4] = [1, 2, 3, 4];
+        const DOC: [u32; 16] = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25];
+        const Q1: [u32; 2] = [91, 92];
+        const Q2: [u32; 2] = [93, 94];
+        const Q3: [u32; 2] = [95, 96];
+        const TAIL: [u32; 2] = [70, 71];
+        const HISTORY: u32 = SYS.len() as u32 + DOC.len() as u32 + Q1.len() as u32; // 22
+        const FORK: u32 = SYS.len() as u32 + DOC.len() as u32; // 20
+
+        fn prompt(q: &[u32; 2]) -> Vec<u32> {
+            let mut p = Vec::new();
+            p.extend_from_slice(&SYS);
+            p.extend_from_slice(&DOC);
+            p.extend_from_slice(q);
+            p.extend_from_slice(&TAIL);
+            p
+        }
+
+        /// Upstream `prompt_cache_fork_test.zig:21`.
+        #[test]
+        fn a_resent_document_learns_its_fork_on_a_miss_and_the_next_question_resumes_it() {
+            let (mut f, mut s) = store(
+                Rules { lookahead: 1, min_prompt: 0, fork: true, ..Default::default() },
+                1 << 20,
+            );
+            let p1 = prompt(&Q1);
+            let p2 = prompt(&Q2);
+            let p3 = prompt(&Q3);
+            let mut p = s.begin(&p1, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, 0);
+            assert_eq!(p.marks, [HISTORY]);
+            assert_eq!(fresh(&p1), f.pass(&mut s, &p1, &p));
+
+            p = s.begin(&p2, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, 0);
+            assert_eq!(p.marks, [FORK - 1, HISTORY]);
+            assert_eq!(fresh(&p2), f.pass(&mut s, &p2, &p));
+
+            p = s.begin(&p3, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, FORK - 1);
+            assert_eq!(fresh(&p3), f.pass(&mut s, &p3, &p));
+            assert_eq!(s.counts.hits, 1);
+        }
+
+        /// Upstream `prompt_cache_fork_test.zig:48`.
+        #[test]
+        fn two_salts_sharing_a_prefix_each_fork_only_from_their_own_kept_prompts() {
+            let (mut f, mut s) = store(
+                Rules { lookahead: 1, min_prompt: 0, fork: true, ..Default::default() },
+                1 << 20,
+            );
+            let p1 = prompt(&Q1);
+            let p2 = prompt(&Q2);
+            let p3 = prompt(&Q3);
+            // Salt 7's pass keeps the document's state; salt 8 cannot see it, so its fork stays empty.
+            s.salt = Some(7);
+            let mut p = s.begin(&p1, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.marks, [HISTORY]);
+            assert_eq!(fresh(&p1), f.pass(&mut s, &p1, &p));
+
+            s.salt = Some(8);
+            p = s.begin(&p2, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, 0);
+            assert_eq!(p.marks, [HISTORY]); // no fork mark: the kept prompt is another salt's
+            assert_eq!(fresh(&p2), f.pass(&mut s, &p2, &p));
+
+            // Salt 7 still learns its fork from its own kept prompt and its next question resumes it.
+            s.salt = Some(7);
+            p = s.begin(&p2, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.marks, [FORK - 1, HISTORY]);
+            assert_eq!(fresh(&p2), f.pass(&mut s, &p2, &p));
+            p = s.begin(&p3, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, FORK - 1);
+            assert_eq!(fresh(&p3), f.pass(&mut s, &p3, &p));
+            assert_eq!(s.counts.hits, 1);
+        }
+
+        /// Upstream `prompt_cache_fork_test.zig:80`.
+        #[test]
+        fn without_the_fork_rule_a_resent_document_keeps_no_state_to_resume() {
+            let (mut f, mut s) = store(
+                Rules { lookahead: 1, min_prompt: 0, min_gap: 1, ..Default::default() },
+                1 << 20,
+            );
+            let p1 = prompt(&Q1);
+            let p2 = prompt(&Q2);
+            let p3 = prompt(&Q3);
+            let mut p = s.begin(&p1, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(fresh(&p1), f.pass(&mut s, &p1, &p));
+            p = s.begin(&p2, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.marks, [HISTORY]);
+            assert_eq!(fresh(&p2), f.pass(&mut s, &p2, &p));
+            p = s.begin(&p3, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, 0);
+            assert_eq!(s.counts.hits, 0);
+        }
+
+        /// Upstream `prompt_cache_fork_test.zig:99`.
+        #[test]
+        fn a_follow_up_that_resumes_the_rewind_state_keeps_its_fork_near_the_history_as_it_is() {
+            let (mut f, mut s) = store(
+                Rules { lookahead: 1, min_prompt: 0, fork: true, ..Default::default() },
+                1 << 20,
+            );
+            let rewind = SYS.len() as u32; // the start of the latest user message
+            let p1 = prompt(&Q1);
+            let p2 = prompt(&Q2);
+            let p3 = prompt(&Q3);
+            let mut p = s.begin_rewind(&p1, HISTORY, rewind, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.marks, [rewind - 1, HISTORY]);
+            assert_eq!(fresh(&p1), f.pass(&mut s, &p1, &p));
+
+            p = s.begin_rewind(&p2, HISTORY, rewind, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, rewind - 1);
+            assert_eq!(p.marks, [FORK - 1, HISTORY]);
+            assert_eq!(fresh(&p2), f.pass(&mut s, &p2, &p));
+
+            p = s.begin_rewind(&p3, HISTORY, rewind, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, FORK - 1);
+            assert_eq!(fresh(&p3), f.pass(&mut s, &p3, &p));
+        }
+
+        /// Upstream `prompt_cache_fork_test.zig:124`.
+        #[test]
+        fn a_planned_family_keeps_the_fork_on_its_grid_however_near_the_historys_mark() {
+            let (mut f, mut s) = store(
+                Rules {
+                    lookahead: 1,
+                    planned: true,
+                    grid: 4,
+                    min_prompt: 0,
+                    fork: true,
+                    ..Default::default()
+                },
+                1 << 20,
+            );
+            let p1 = prompt(&Q1);
+            let p2 = prompt(&Q2);
+            let p3 = prompt(&Q3);
+            let mut p = s.begin(&p1, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.marks, [20]); // the history's 22 on the grid, keyed with the question's token
+            assert_eq!(fresh(&p1), f.pass(&mut s, &p1, &p));
+
+            // The fork's 19 snaps to 16, 4 from the history's 20 and nearer than min_gap: compared snapped, it keeps.
+            p = s.begin(&p2, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, 0);
+            assert_eq!(p.marks, [16, 20]);
+            assert_eq!(fresh(&p2), f.pass(&mut s, &p2, &p));
+
+            p = s.begin(&p3, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(p.from, 16);
+            assert_eq!(fresh(&p3), f.pass(&mut s, &p3, &p));
+        }
+
+        /// Upstream `prompt_cache_fork_test.zig:148`.
+        #[test]
+        fn a_miss_keeps_no_fork_where_the_prompts_part_before_half_the_history_or_share_nothing() {
+            let (mut f, mut s) = store(
+                Rules { lookahead: 1, min_prompt: 0, fork: true, ..Default::default() },
+                1 << 20,
+            );
+            let p1 = prompt(&Q1);
+            let p = s.begin(&p1, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+            let _ = f.pass(&mut s, &p1, &p);
+
+            let mut early = Vec::new();
+            early.extend_from_slice(&SYS[0..2]);
+            early.extend_from_slice(&[8, 8]);
+            early.extend_from_slice(&DOC);
+            early.extend_from_slice(&Q1);
+            early.extend_from_slice(&TAIL); // parts at 2, under half the history
+            let other = vec![7u32; p1.len()]; // shares no token
+            for prompt in [&early, &other] {
+                let p = s.begin(prompt, HISTORY, &[], &[], std::ptr::null_mut(), &[]);
+                assert_eq!(p.from, 0);
+                assert_eq!(p.marks, [HISTORY]);
+                assert_eq!(fresh(prompt), f.pass(&mut s, prompt, &p));
+            }
+        }
+    }
 }

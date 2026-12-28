@@ -38,6 +38,13 @@ pub enum Reason {
     RestoreFailed,
 }
 
+impl Reason {
+    /// The status record's index (upstream `@backingInt(reason)`).
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
 /// One miss's facts: N, what resumed, the tokens lost between them, the
 /// message index at N; a token change's diverging tokens.
 ///
@@ -188,6 +195,21 @@ impl<F: Snapshots> Store<F> {
         images: &[Image<'_>],
         frame: u32,
     ) -> Miss {
+        let query = crate::cache_images::identities(images);
+        self.derive_miss_ids(prompt, starts, spans, hit, &query, frame)
+    }
+
+    /// [`Store::derive_miss`] over the store's own scoped image identities
+    /// (the lookup path, where the request's slice is already resolved).
+    pub fn derive_miss_ids(
+        &self,
+        prompt: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+        hit: Option<u64>,
+        query: &[crate::cache_images::Identity],
+        frame: u32,
+    ) -> Miss {
         if prompt.len() < self.rules.min_prompt as usize {
             return Miss { reason: Reason::TooShort, ..Miss::default() };
         }
@@ -253,7 +275,7 @@ impl<F: Snapshots> Store<F> {
                 n = e.at;
                 break;
             }
-            if !crate::cache_images::matches(e, images, frame) {
+            if !crate::cache_images::matches_ids(e, query, frame) {
                 cause = Some(if frame != 0 { Reason::FrameChanged } else { Reason::ImageChanged });
                 n = e.at;
                 break;
@@ -351,5 +373,347 @@ mod tests {
                 seq: 11
             })
         );
+    }
+
+    // Mirrors `zig/src/core/prompt_cache_miss_test.zig` (14 walks): the miss
+    // reasons through the real fake-backed Store, read-only and replies
+    // unchanged.
+    mod store_walks {
+        use super::super::*;
+        use crate::prompt_cache::{Plan, Rules, Store as CacheStore};
+        use crate::prompt_cache_fake::Fake;
+
+        fn tokens(n: usize, seed: u32) -> Vec<u32> {
+            (0..n as u32).map(|i| seed + i).collect()
+        }
+
+        fn img(hash: u64) -> Image<'static> {
+            Image {
+                pixels: &[],
+                gh: 2,
+                gw: 2,
+                at: 4,
+                tokens: 1,
+                content_size: None,
+                hash,
+            }
+        }
+
+        fn store_with(rules: Rules, budget: u64) -> (Fake, CacheStore<Fake>) {
+            let fake = Fake::default();
+            (fake.clone(), CacheStore::new(fake, rules, budget))
+        }
+
+        fn rules() -> Rules {
+            Rules {
+                planned: true,
+                grid: 4,
+                tail: true,
+                min_prompt: 0,
+                min_gap: 2,
+                lookahead: 1,
+                ..Rules::default()
+            }
+        }
+
+        fn plan(s: &mut CacheStore<Fake>, prompt: &[u32]) -> Plan {
+            s.begin(prompt, 0, &[], &[], std::ptr::null_mut(), &[])
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:26`.
+        #[test]
+        fn miss_reasons_names_table_matches_the_enum_in_order() {
+            use crate::prompt_cache_miss::Reason;
+            let names = [
+                "none",
+                "cold",
+                "too_short",
+                "prompt_changed",
+                "reply_changed",
+                "image_changed",
+                "frame_changed",
+                "rows_changed",
+                "ends_inside",
+                "off_grid",
+                "between_marks",
+                "evicted",
+                "shed",
+                "expired",
+                "cleared",
+                "not_kept",
+                "restore_failed",
+            ];
+            assert_eq!(names, tensorfold_core::engine_status::MISS_REASON_NAMES);
+            let reasons = [
+                Reason::None,
+                Reason::Cold,
+                Reason::TooShort,
+                Reason::PromptChanged,
+                Reason::ReplyChanged,
+                Reason::ImageChanged,
+                Reason::FrameChanged,
+                Reason::RowsChanged,
+                Reason::EndsInside,
+                Reason::OffGrid,
+                Reason::BetweenMarks,
+                Reason::Evicted,
+                Reason::Shed,
+                Reason::Expired,
+                Reason::Cleared,
+                Reason::NotKept,
+                Reason::RestoreFailed,
+            ];
+            for (i, reason) in reasons.iter().enumerate() {
+                assert_eq!(reason.index(), i);
+            }
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:43`.
+        #[test]
+        fn miss_reasons_a_store_with_nothing_says_cold_and_a_short_prompt_says_too_short() {
+            let (_f, mut store) = store_with(
+                Rules {
+                    min_prompt: 8,
+                    ..rules()
+                },
+                1024,
+            );
+            let short = tokens(4, 1);
+            let l = store.lookup(&short, 0, &[], &[], &[]);
+            assert_eq!(l.miss.unwrap().reason, Reason::TooShort);
+            let prompt = tokens(12, 1);
+            let l2 = store.lookup(&prompt, 0, &[], &[], &[]);
+            assert_eq!(l2.miss.unwrap().reason, Reason::Cold);
+            assert_eq!(store.miss_counts[Reason::Cold.index()], 1);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:72`.
+        #[test]
+        fn miss_reasons_a_token_change_before_the_last_user_start_is_prompt_changed_after_it_reply_changed() {
+            let (mut f, mut store) = store_with(rules(), 1024);
+            let prompt = tokens(12, 1);
+            let p1 = plan(&mut store, &prompt);
+            f.pass(&mut store, &prompt, &p1);
+            let mut edited = tokens(12, 1);
+            edited[3] = 999;
+            let starts_user = [8u32];
+            let l = store.lookup_user(&edited, 12, 0, 0, 0, &[], &starts_user, &[]);
+            let m = l.miss.unwrap();
+            assert_eq!(m.reason, Reason::PromptChanged);
+            assert_eq!(m.at, 3);
+            assert_eq!(m.kept, 4); // tokens are seed+i: position 3 held 4
+            assert_eq!(m.request, 999);
+            let mut edited2 = tokens(12, 1);
+            edited2[8] = 777;
+            let l2 = store.lookup_user(&edited2, 12, 0, 0, 0, &[], &starts_user, &[]);
+            let m2 = l2.miss.unwrap();
+            assert_eq!(m2.reason, Reason::ReplyChanged);
+            assert_eq!(m2.at, 8);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:87`.
+        #[test]
+        fn miss_reasons_a_request_ending_inside_a_longer_kept_state_says_ends_inside() {
+            let (mut f, mut store) = store_with(rules(), 1024);
+            let long = tokens(12, 5);
+            let p1 = plan(&mut store, &long);
+            f.pass(&mut store, &long, &p1);
+            let l = store.lookup(&long[..6], 0, &[], &[], &[]);
+            let m = l.miss.unwrap();
+            assert_eq!(m.reason, Reason::EndsInside);
+            assert_eq!(m.shared_len, 6);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:105`.
+        #[test]
+        fn miss_reasons_decode_rows_the_kept_pass_did_not_prefill_say_rows_changed() {
+            let (mut f, mut store) = store_with(rules(), 1024);
+            let prompt = tokens(12, 7);
+            let p1 = plan(&mut store, &prompt);
+            f.pass(&mut store, &prompt, &p1);
+            let spans = [[0u32, 12]];
+            let other = [[2u32, 12]];
+            let _ = store.keep(&prompt, 8, std::ptr::null_mut(), &[], &spans);
+            let l = store.lookup(&prompt, 0, &[], &[], &other);
+            assert_eq!(l.miss.unwrap().reason, Reason::RowsChanged);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:138`.
+        #[test]
+        fn miss_reasons_a_state_gone_for_room_says_evicted_shed_says_shed_cleared_says_cleared() {
+            let (mut f, mut store) = store_with(rules(), 150);
+            let a_prompt = tokens(12, 11);
+            let b_prompt = tokens(12, 211);
+            let p1 = plan(&mut store, &a_prompt);
+            f.pass(&mut store, &a_prompt, &p1);
+            let p2 = plan(&mut store, &b_prompt); // a second keep under a tiny budget evicts the first
+            f.pass(&mut store, &b_prompt, &p2);
+            let l = store.lookup(&a_prompt, 0, &[], &[], &[]);
+            assert_eq!(l.miss.unwrap().reason, Reason::Evicted);
+            // shed: a kept state leaves under a zero watermark, and its own miss says so
+            let pb = plan(&mut store, &b_prompt); // consumes lookup(a)'s reservation
+            f.pass(&mut store, &b_prompt, &pb);
+            let _ = crate::prompt_cache_shed::shed(&mut store, 0);
+            let l2 = store.lookup(&b_prompt, 0, &[], &[], &[]);
+            assert_eq!(l2.miss.unwrap().reason, Reason::Shed);
+            // cleared: a weight change takes the last states, and the ring says cleared, not cold
+            let c_prompt = tokens(12, 411);
+            let pc3 = plan(&mut store, &c_prompt); // consumes lookup(b)'s reservation
+            f.pass(&mut store, &c_prompt, &pc3);
+            store.clear();
+            let l3 = store.lookup(&c_prompt, 0, &[], &[], &[]);
+            assert_eq!(l3.miss.unwrap().reason, Reason::Cleared);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:174`.
+        #[test]
+        fn miss_reasons_a_refused_keep_says_not_kept_a_failed_restore_says_restore_failed_a_full_resume_says_none() {
+            let (_f, mut store) = store_with(rules(), 0);
+            let prompt = tokens(12, 21);
+            let _ = store.keep(&prompt, 8, std::ptr::null_mut(), &[], &[]); // zero budget refuses the keep
+            let l = store.lookup(&prompt, 0, &[], &[], &[]);
+            assert_eq!(l.miss.unwrap().reason, Reason::NotKept);
+            // a restore the family refused: the chosen state's failure is the reply's reason
+            let mut b = Fake::default();
+            b.0.borrow_mut().fail_restore = true;
+            let mut store2 = CacheStore::new(b.clone(), rules(), 1024);
+            let kept = tokens(12, 31);
+            let p2 = plan(&mut store2, &kept);
+            b.pass(&mut store2, &kept, &p2);
+            let l2 = plan(&mut store2, &kept);
+            assert_eq!(l2.from, 0);
+            assert_eq!(l2.miss.unwrap().reason, Reason::RestoreFailed);
+            // a resume with nothing further available says none
+            let (mut c, mut store3) = store_with(rules(), 1024);
+            let full = tokens(12, 41);
+            let p3 = plan(&mut store3, &full);
+            c.pass(&mut store3, &full, &p3);
+            let l3 = plan(&mut store3, &full);
+            assert_eq!(l3.from, 8);
+            let m3 = l3.miss.unwrap();
+            assert_eq!(m3.reason, Reason::None);
+            assert_eq!(m3.resumed_len, 8);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:194`.
+        #[test]
+        fn miss_reasons_the_field_is_diagnostics_only_lookups_marks_and_restores_unchanged() {
+            let (mut f, mut store) = store_with(rules(), 1024);
+            let prompt = tokens(12, 51);
+            let p1 = plan(&mut store, &prompt);
+            f.pass(&mut store, &prompt, &p1);
+            let l1 = store.lookup(&prompt, 0, &[], &[], &[]);
+            let l2 = store.lookup(&prompt, 0, &[], &[], &[]);
+            assert_eq!(store.entry(l1.entry.unwrap()).at, store.entry(l2.entry.unwrap()).at);
+            assert_eq!(store.entry(l2.entry.unwrap()).at, 8);
+            assert_eq!(l1.miss.unwrap().reason, Reason::None);
+            assert_eq!(l2.miss.unwrap().reason, Reason::None);
+            assert_eq!(l1.miss.unwrap().shared_len, l2.miss.unwrap().shared_len);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:211`.
+        #[test]
+        fn miss_reasons_a_hit_ignores_an_older_shorter_removed_prefix_on_the_same_path() {
+            let (mut f, mut store) = store_with(rules(), 1024);
+            let prompt = tokens(12, 61);
+            let p1 = plan(&mut store, &prompt);
+            f.pass(&mut store, &prompt, &p1); // a state at 8 resumes this prompt
+            store.ring.note(&prompt[..4], 4, Reason::Evicted); // an older, shorter removed prefix
+            let l = store.lookup(&prompt, 0, &[], &[], &[]);
+            let m = l.miss.unwrap();
+            assert_eq!(m.reason, Reason::None);
+            assert_eq!(m.resumed_len, 8);
+            assert_eq!(m.lost, 0);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:225`.
+        #[test]
+        fn miss_reasons_a_kept_state_off_the_grid_says_off_grid() {
+            let (f, mut store) = store_with(rules(), 1024);
+            let prompt = tokens(12, 71);
+            f.0.borrow_mut().at = 3;
+            let _ = store.keep(&prompt, 3, std::ptr::null_mut(), &[], &[]); // off the 4-token grid
+            let l = store.lookup(&prompt, 0, &[], &[], &[]);
+            assert_eq!(l.miss.unwrap().reason, Reason::OffGrid);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:240`.
+        #[test]
+        fn miss_reasons_a_kept_state_between_the_requests_marks_says_between_marks() {
+            let (f, mut store) = store_with(rules(), 1024);
+            let prompt = tokens(12, 73);
+            f.0.borrow_mut().at = 3;
+            let _ = store.keep(&prompt, 3, std::ptr::null_mut(), &[], &[]); // 3 is not one of the request's starts
+            let starts = [4u32, 8];
+            let l = store.lookup_user(&prompt, 12, 0, 0, 0, &[], &starts, &[]);
+            assert_eq!(l.miss.unwrap().reason, Reason::BetweenMarks);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:256`.
+        #[test]
+        fn miss_reasons_a_different_image_identity_says_image_changed() {
+            let (f, mut store) = store_with(rules(), 1024);
+            let prompt = tokens(12, 79);
+            f.0.borrow_mut().at = 8;
+            let kept = [img(7)];
+            let other = [img(8)];
+            let _ = store.keep_born_images(
+                &prompt,
+                12,
+                8,
+                std::ptr::null_mut(),
+                &[],
+                &[],
+                &kept,
+            );
+            let l = store.lookup_user_images(&prompt, 12, 0, 0, 0, &[], &[], &[], &other);
+            assert_eq!(l.miss.unwrap().reason, Reason::ImageChanged);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:271`.
+        #[test]
+        fn miss_reasons_a_different_pre_image_frame_says_frame_changed() {
+            let (f, mut store) = store_with(rules(), 1024);
+            let prompt = tokens(12, 83);
+            f.0.borrow_mut().at = 8;
+            let image = [img(7)];
+            let _ = store.keep_born_frame(
+                &prompt,
+                12,
+                8,
+                std::ptr::null_mut(),
+                &[],
+                &[],
+                &image,
+                1,
+            );
+            let l = store.lookup_user_frame(&prompt, 12, 0, 0, 0, &[], &[], &[], &image, 2);
+            assert_eq!(l.miss.unwrap().reason, Reason::FrameChanged);
+        }
+
+        /// Upstream `prompt_cache_miss_test.zig:286`.
+        #[test]
+        fn miss_reasons_an_expired_kept_state_says_expired() {
+            let (f, mut store) = store_with(rules(), 1024);
+            let prompt = tokens(12, 89);
+            f.0.borrow_mut().at = 8;
+            let _ = store.keep(&prompt, 8, std::ptr::null_mut(), &[], &[]);
+            let held = store.lookup(&prompt, 0, &[], &[], &[]);
+            let held_id = held.entry.unwrap();
+            // Keep the expired entry alive through both later lookups via
+            // the same saved-state pointer seam upstream's `store.expired`
+            // names (upstream holds the returned entry open).
+            let saved_ptr = {
+                let saved = &store.entries()[0].saved;
+                <Fake as crate::prompt_cache::Snapshots>::saved_ptr(saved)
+            };
+            store.expired_ptr(saved_ptr as usize);
+            let l = store.lookup(&prompt, 0, &[], &[], &[]);
+            assert_eq!(l.miss.unwrap().reason, Reason::Expired);
+            let foreign = tokens(12, 189);
+            let unrelated = store.lookup(&foreign, 0, &[], &[], &[]);
+            assert_eq!(unrelated.miss.unwrap().reason, Reason::Cold);
+            let _ = held_id;
+        }
     }
 }
