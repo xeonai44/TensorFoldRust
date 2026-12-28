@@ -3253,3 +3253,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the resolver core and its error/chain replay contract over a safe chain trait and host segment, using a deterministic oracle for the direct-tree equivalence and leaving the twin/lanes integration to the device/fake-target gap.
 
 **Consequences:** Lazy sibling-chain tree resolution, stable accepted-path maps and branch error handling are gated in Rust without requiring the unported lanes engine/twin.
+
+## ADR-348: HIP affine stream-tile selection and item-rows variant host logic are ported
+
+**Context:** T1641 added `tensorfold_hip::stream_pick` (port of `zig/src/hip/launches/stream_pick.zig`, 115 lines) and the affine stream tile host constants it reads (`STREAM_CBS`, `STREAM_ROWS`, `STREAM_WAVES`, `STREAMS_WANTED`, `STREAM_CODE_WORDS`): `row_tile`, `Tile`, `pick` (register/code-word fit filter, widest fitting columns or narrowest fallback, pair gate/up halves, RDNA3.5 narrowest at one/two rows, waves-wanted break), `Variant`, `SINGLE_ROUND_K`, and `variant` (only RDNA3.5's single-round plain routed 4-bit plans of 3 or 4 rows skip dead-row folds). Mirrored all six upstream host tests: widest columns + RDNA3.5 narrowest, three-row retention, routed pair halves, no-fitting-width fallback, row-tile mapping, and the exhaustive 9-GPU x 6-bit-width x 7-K x 64-row x routed x plain variant sweep. hip stream_pick 6 passed; strict clippy clean. Gaps: stream kernel launches, `stream_variant.Table` device function overrides and loaded stream kernels.
+
+**Decision:** Port the pure stream tile decision table and variant predicate over the existing HIP generation/affine constants with all upstream tests.
+
+**Consequences:** HIP affine stream column-tile choices, RDNA3.5 narrowest rules and item-rows variant eligibility are gated in Rust; only device stream kernel dispatch remains.

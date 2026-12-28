@@ -11,6 +11,7 @@ pub mod collective;
 pub mod convolution;
 pub mod moe_nemotron;
 pub mod startup;
+pub mod stream_pick;
 pub mod graph_cache;
 pub mod launches;
 pub mod comm;

@@ -71,6 +71,19 @@ pub struct Arg {
     pub out16: u64,
 }
 
+/// Upstream: `launches/affine.zig:81  pub const stream_cbs` (columns a lane
+/// carries in the stream tile).
+pub const STREAM_CBS: [i32; 3] = [2, 4, 8];
+/// Upstream: `launches/affine.zig:82  pub const stream_rows` (its row counts:
+/// columns * rows <= 16).
+pub const STREAM_ROWS: [u8; 3] = [1, 2, 4];
+/// Upstream: `launches/affine.zig:83  pub const stream_waves` (kStreamWaves).
+pub const STREAM_WAVES: i32 = 4;
+/// Upstream: `launches/affine.zig:84  pub const streams_wanted` (kStreamWavesWanted).
+pub const STREAMS_WANTED: u64 = 3000;
+/// Upstream: `launches/affine.zig:85  pub const stream_code_words` (kStreamCodeWords).
+pub const STREAM_CODE_WORDS: i32 = 32;
+
 /// Upstream: `launches/affine.zig:59  pub const bit_widths`.
 pub const BIT_WIDTHS: [i32; 6] = [2, 3, 4, 5, 6, 8];
 /// Upstream: `launches/affine.zig:60  pub const row_counts`.
