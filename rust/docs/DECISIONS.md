@@ -3373,3 +3373,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pure Hive partition-key, PCKG digest, signature/id and receipt-lookup logic over the existing receipts ledger and genome phase/key types.
 
 **Consequences:** Hive chip partition keys, cross-hardware bundle digests, matmul/open genome signatures and receipt hash attachment are gated in Rust; runtime graph/fusion endpoints and device-backed export remain runtime work.
+
+## ADR-363: Myelin parametric Metal codegen emitter is ported
+
+**Context:** T1684 added `myelin::codegen`, a port of `zig/src/core/myelin/codegen.zig` (336 lines): `EmitError` (layout errors plus `UnsupportedMyelinLayout`, Display/Error/From), `emit_reg_kernel` validating the layout and reg/4-or-8-bit/g64 constraints, emitting the include prologue and `TF_N/K/BITS/GROUP/SK/G0/GN/PF/RM/SGM/TN/SWIZZLE/TILES/YS/OUT` defines, optional `TF_INLINE_SUMS`/`TF_COMPACT_M1`/`TF_UNROLL`/`TF_TG_ATTR` lines, the `tf_tile` range dispatch body, the shared 8-bit/4-bit unpack and swizzle helpers, and the RM1 + sums kernel sources copied byte-identically from upstream, then selecting all template branches through the existing `codegen_tiles`/`codegen_mgt1`/`codegen_m1` constants in upstream order. Mirrored the upstream codegen test (RM4/TN2/inline sums/sg_m/TN4 markers) plus a port-added test for layout errors, packed defines, tile ranges, float output/stride and template branch distinctness. core myelin::codegen 2 passed; strict clippy clean. Gaps: compiling/launching the emitted Metal source and the runtime trial loop remain device work.
+
+**Decision:** Port the full deterministic source synthesizer over the existing layout validation and kernel template constants, preserving upstream declaration ordering and byte-exact helper sources.
+
+**Consequences:** Every Myelin register-kernel genome can be rendered to Metal source and checked structurally in Rust, with template selection and layout/regime defines gated against upstream output.
