@@ -11013,3 +11013,11 @@ Core `myelin::scheduler` host port (NextJob, idle constants, pickNextCandidate c
 ## Gate follow-up to the three-thousand-three-hundred-and-twenty-fourth tranche
 
 T1705–T1706 were gated on `port-t1705-myelin-scheduler` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10085 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-twenty-fifth tranche of the synced census -- Myelin tx host logic)
+
+Core `myelin::tx` host subset (PendingInstall/PendingUninstall, TxBridge open table/pending/reset, observeAndDispatchOpen registration/counters/choices, hasOpenTarget, sourceOpenJson, shape/open lookups, recordCompileFail, elapsed helper, pushMatmulJournal into sandbox JournalStack with genome field, flushWitnessCounts) with 2 port-added tests; core tx 2 passed (ADR-371). Gaps: Metal compile/install/uninstall execution, device journal rollback and runtime engine-thread dispatch.
+
+## Gate follow-up to the three-thousand-three-hundred-and-twenty-fifth tranche
+
+T1708–T1709 were gated on `port-t1708-myelin-tx` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10087 passed / 0 failed / 19 ignored.

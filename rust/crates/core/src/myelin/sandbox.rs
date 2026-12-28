@@ -8,6 +8,7 @@
 //! JSON renderers with upstream field wording. Device compilation/installation
 //! (`compileCustomMatmul` and GPU evaluation/install paths) stays a device gap.
 
+use super::genome::Genome;
 use super::receipts::{self, TargetKind};
 
 /// `sandbox.zig:11  pub const max_journal_depth`.
@@ -21,6 +22,7 @@ pub const COMPILER_LOG_CAP: usize = 1024;
 /// projection/residency omitted).
 #[derive(Clone, Debug)]
 pub struct JournalEntry {
+    pub genome: Genome,
     pub source: Option<String>,
     pub code_sha256: [u8; 64],
     pub tx_id: u64,
@@ -37,6 +39,7 @@ pub struct JournalEntry {
 impl Default for JournalEntry {
     fn default() -> JournalEntry {
         JournalEntry {
+            genome: Genome::default(),
             source: None,
             code_sha256: [b'0'; 64],
             tx_id: 0,
