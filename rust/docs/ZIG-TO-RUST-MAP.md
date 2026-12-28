@@ -10893,3 +10893,11 @@ Qwen3.5 `cuda_pdl` host subset (state/bind_major/bind, on() TF_QWEN_PDL policy, 
 ## Gate follow-up to the three-thousand-three-hundred-and-eighth tranche
 
 T1660–T1661 were gated on `port-t1660-qwen35-cuda-pdl` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10051 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-tenth tranche of the synced census -- Qwen3.5 CUDA MTP absorb host decisions)
+
+Qwen3.5 `cuda_mtp_absorb` host subset (next_chunk_rows, proposal_needed, batch_proposal_needed/allowed, chunk_proposal_needed, normalized_range) with mirrored upstream test + port-added batch/overlap edges; qwen35 cuda_mtp_absorb 2 passed (ADR-356). Gaps: projKv/absorbOne/role source device absorption and CUDA copies.
+
+## Gate follow-up to the three-thousand-three-hundred-and-tenth tranche
+
+T1662–T1664 were gated on `port-t1662-qwen35-mtp-absorb` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10053 passed / 0 failed / 19 ignored.
