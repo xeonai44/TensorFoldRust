@@ -336,6 +336,7 @@ pub(crate) fn take_job(h: &Arc<LaneHost>) -> Taken {
             crate::lane_host_load::failed(h, crate::lane_host_load::Failure::PromptTooLarge);
             h.release_lease(&mut j);
             crate::lane_host::emit_finished(
+                h,
                 &mut j,
                 Reason::Failed,
                 Stats::default(),
