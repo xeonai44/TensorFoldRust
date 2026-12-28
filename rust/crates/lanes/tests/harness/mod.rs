@@ -392,6 +392,7 @@ impl DrafterBackend for Strict {
             dtype: Dtype::U32,
             device: 0,
             ready: None,
+            normalized: None,
         })
     }
 

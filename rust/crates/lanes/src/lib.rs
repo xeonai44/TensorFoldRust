@@ -314,8 +314,8 @@ pub mod windows;
 
 pub use allocate::Cost;
 pub use backend::{
-    Alternative, Backend, Clock, DraftRequest, Feed, Features, FixedClock, Mark, Verified,
-    WallClock, Window,
+    Alternative, Backend, Clock, DraftRequest, Feed, Features, FixedClock, Mark, Normalized,
+    Verified, WallClock, Window,
 };
 pub use config::{Config, Model};
 pub use engine::Engine;

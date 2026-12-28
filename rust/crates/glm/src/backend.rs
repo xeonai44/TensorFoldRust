@@ -200,7 +200,7 @@ impl<'e> GlmBackend<'e> {
             at += n;
             if stream.reuse.marks.contains(&at) {
                 if let Some(hook) = stream.reuse.hook.as_mut() {
-                    hook(s, at);
+                    hook.at(s, at);
                 }
             }
         }

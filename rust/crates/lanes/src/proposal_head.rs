@@ -523,6 +523,7 @@ mod tests {
                 row_bytes: 0,
                 device: 0,
                 ready: None,
+                normalized: None,
             },
             streams: &[],
             positions: &[],

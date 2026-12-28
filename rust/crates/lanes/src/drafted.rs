@@ -874,6 +874,7 @@ mod tests {
                 row_bytes: 4,
                 device: 0,
                 ready: None,
+                normalized: None,
             })
         }
     }

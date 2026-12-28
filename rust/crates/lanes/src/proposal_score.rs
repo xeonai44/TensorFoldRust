@@ -363,6 +363,7 @@ mod tests {
             row_bytes: 16,
             device: 0,
             ready: None,
+            normalized: None,
         };
         let input = Normalized {
             rows,

@@ -713,6 +713,7 @@ mod tests {
             dtype: Dtype::Bf16,
             device: 0,
             ready: None,
+            normalized: None,
         }
     }
 
@@ -840,6 +841,7 @@ mod tests {
                     offset: 0,
                     device: 0,
                     ready: None,
+                    normalized: None,
                 },
                 start: 205,
                 follow: &[],

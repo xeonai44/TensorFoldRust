@@ -18,6 +18,7 @@ fn features(data: &[u32]) -> Features {
         row_bytes: 4,
         device: 0,
         ready: None,
+        normalized: None,
     }
 }
 
