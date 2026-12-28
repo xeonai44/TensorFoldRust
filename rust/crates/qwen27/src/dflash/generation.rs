@@ -97,7 +97,7 @@ impl Generation {
             return Err(Error::TargetBinding);
         }
         r.capture_taps(true);
-        unsafe { (*runner).taps_set_ids(d.graph.config.taps.map(|t| t as usize)) };
+        unsafe { (*runner).taps_set_ids(d.graph.config.taps_usize_5()) };
         let device = unsafe { (*runner).device() };
         let kept = device.buffer_with_options(128 * 4, options());
         let taps = device.buffer_with_options(

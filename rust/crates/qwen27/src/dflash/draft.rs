@@ -96,7 +96,7 @@ impl Draft {
         let previous_capture = r.capture_taps_state();
         let previous_taps = r.taps_ids();
         r.capture_taps(true);
-        r.taps_set_ids(model.graph.config.taps.map(|t| t as usize));
+        r.taps_set_ids(model.graph.config.taps_usize_5());
         // the generation takes the model's raw pointer (the runner's
         // bridge; the caller's model box stays the owner)
         let model: *mut DraftModel = Box::into_raw(Box::new(unsafe {

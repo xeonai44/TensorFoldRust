@@ -17,7 +17,7 @@ use tensorfold_safetensors::DType;
 pub struct Batch<'a> {
     pub values: View,
     pub positions: &'a [u64],
-    pub layers: [u32; 5],
+    pub layers: [u32; 8],
     pub target_end: u64,
 }
 
@@ -43,7 +43,8 @@ impl Session {
 
     /// The batch's next context (upstream session.zig:14  admit).
     pub fn admit(&self, batch: &Batch<'_>) -> Result<Context, Error> {
-        if batch.layers != self.config.taps || batch.positions.is_empty() {
+        let count = self.config.tap_count as usize;
+        if batch.layers[..count] != self.config.taps[..count] || batch.positions.is_empty() {
             return Err(Error::BadCommittedTaps);
         }
         batch
