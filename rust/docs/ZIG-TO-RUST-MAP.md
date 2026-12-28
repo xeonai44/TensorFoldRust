@@ -10849,3 +10849,7 @@ HIP `serve_protocol` host port (Op/step, pagesFit/pageFits/slotFits, Sender mess
 ## Ported (Phase 3, three-thousand-three-hundred-and-third tranche of the synced census -- HIP serve_protocol audit hardening)
 
 Corrected serve_protocol anchors, stopped-before-cast precedence, OOM/conversion adaptation docs and follower teardown close assertions (ADR-350). hip serve_protocol 5 passed.
+
+## Gate follow-up to the three-thousand-three-hundred-and-second and three-thousand-three-hundred-and-third tranches
+
+T1644–T1646 were gated on `port-t1644-hip-serve-protocol` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10030 passed / 0 failed / 19 ignored.
