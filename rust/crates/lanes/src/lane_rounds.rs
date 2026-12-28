@@ -347,7 +347,7 @@ pub fn round(h: &Arc<LaneHost>) -> bool {
         };
         match begun {
             Err(e) => {
-                crate::lane_host_end::drop_failed(h, job, &e.to_string());
+                crate::lane_host_end::drop_failed_error(h, job, &e);
             }
             Ok(b) => {
                 if b.damaged {
@@ -681,7 +681,7 @@ fn run_finals(h: &Arc<LaneHost>) {
                     if matches!(e, crate::Error::Cancelled) {
                         crate::lane_host_end::cancel(h, job);
                     } else {
-                        crate::lane_host_end::drop_failed(h, job, &e.to_string());
+                        crate::lane_host_end::drop_failed_error(h, job, &e);
                     }
                     continue;
                 }
@@ -717,7 +717,7 @@ fn run_finals(h: &Arc<LaneHost>) {
                 if matches!(e, crate::Error::Cancelled) {
                     crate::lane_host_end::cancel(h, &job);
                 } else {
-                    crate::lane_host_end::drop_failed(h, &job, &e.to_string());
+                    crate::lane_host_end::drop_failed_error(h, &job, &e);
                 }
             }
         }
@@ -826,7 +826,7 @@ pub fn run(h: &Arc<LaneHost>) {
                 continue;
             }
             if shared.cancels.is_empty()
-                && (!h.has_folded_memory() || crate::lane_host_memory::pending(h) == 0)
+                && (!h.memory_loop() || crate::lane_host_memory::pending(h) == 0)
             {
                 let _ = h
                     .wake_condvar()

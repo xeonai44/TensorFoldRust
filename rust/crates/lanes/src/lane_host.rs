@@ -182,6 +182,24 @@ pub struct Job {
     /// The request's cache key with its image frame in the first word
     /// (`lane_job.zig:38  key`); empty: its own.
     pub(crate) key: Vec<u32>,
+    /// Folded Memory Weights v3 transient snapshot as `(address, at)` (the
+    /// controller's `SnapHandle`, kept `Send` for the job Arc), freed on job
+    /// finish (`lane_job.zig:55  memory_snap`).
+    pub(crate) memory_snap: Option<(usize, u32)>,
+    /// `[M virtual prefix zeros ++ stripped user prompt]` (`lane_job.zig:56`).
+    pub(crate) memory_prompt: Vec<u32>,
+    /// Its memory prefix could not be restored: it runs its own prompt instead
+    /// (`lane_job.zig:57  memory_refused`).
+    pub(crate) memory_refused: bool,
+    /// The published memory version its routing saw, which its reply reports
+    /// (`lane_job.zig:59  memory_version`).
+    pub(crate) memory_version: Option<u64>,
+    /// #2349: its handover scope's store slot index, held while it runs
+    /// (`lane_job.zig:39  scoped`).
+    pub(crate) scoped: Option<usize>,
+    /// #2349: its handed-over state failed to restore; nothing of a fresh
+    /// prefill goes out (`lane_job.zig:40  handover_refused`).
+    pub(crate) handover_refused: bool,
 }
 
 pub(crate) struct Shared {
@@ -325,6 +343,10 @@ pub struct LaneHost {
     pub(crate) folded_memory: Mutex<Option<Box<dyn tensorfold_core::memory_api::MemoryController + Send>>>,
     /// Memory ops waiting for the engine thread (`lane_host.zig:72  mem_ops`).
     pub(crate) mem_ops: crate::lane_host_memory::Queue,
+    /// Whether the host started with a folded-memory controller: upstream
+    /// picks its engine loop at start, compiling memory polling out when none
+    /// was attached (`lane_host_run.zig:22`).
+    memory_loop: AtomicBool,
     /// Opt-in family round planner (`lane_host.zig:82  rounds`: prompt pieces,
     /// decode rows in one pass; None: whole or chunked prompts). Boxed behind
     /// the host's lock so `finish` can tell the planner when a job left
@@ -408,6 +430,7 @@ impl LaneHost {
             runnable_cache: AtomicU64::new(0),
             folded_memory: Mutex::new(None),
             mem_ops: crate::lane_host_memory::Queue::default(),
+            memory_loop: AtomicBool::new(false),
             rounds: Mutex::new(None),
             pieces: Mutex::new(Vec::new()),
             finals: Mutex::new(Vec::new()),
@@ -513,6 +536,16 @@ impl LaneHost {
         self
     }
 
+    /// Attach or replace the folded-memory controller on a running host
+    /// (`host.folded_memory = ...`; a host started without one never polls
+    /// memory ops, `lane_host_run.zig:22`).
+    pub fn attach_folded_memory(
+        &self,
+        controller: Box<dyn tensorfold_core::memory_api::MemoryController + Send>,
+    ) {
+        *self.folded_memory.lock().unwrap_or_else(|e| e.into_inner()) = Some(controller);
+    }
+
     pub(crate) fn folded_memory(
         &self,
     ) -> std::sync::MutexGuard<'_, Option<Box<dyn tensorfold_core::memory_api::MemoryController + Send>>> {
@@ -524,6 +557,30 @@ impl LaneHost {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_some()
+    }
+
+    /// Whether the engine loop polls folded-memory ops (chosen at start as
+    /// upstream `lane_host_run.zig:22` chooses `loop(true)`/`loop(false)`).
+    pub(crate) fn memory_loop(&self) -> bool {
+        self.memory_loop.load(AtomicOrdering::Acquire)
+    }
+
+    /// Gives one folded-memory snapshot back to the controller
+    /// (upstream `fm.dropSnap(fm.ctx, snap)`).
+    pub(crate) fn drop_snap(&self, snap: tensorfold_core::memory_api::SnapHandle) {
+        self.drop_snap_parts(snap.saved as usize, snap.at);
+    }
+
+    pub(crate) fn drop_snap_parts(&self, saved: usize, at: u32) {
+        if saved == 0 {
+            return;
+        }
+        if let Some(c) = self.folded_memory().as_mut() {
+            c.drop_snap(tensorfold_core::memory_api::SnapHandle {
+                saved: saved as *mut core::ffi::c_void,
+                at,
+            });
+        }
     }
 
     pub(crate) fn is_closing(&self) -> bool {
@@ -835,6 +892,12 @@ impl LaneHost {
             request_gen: 0,
             frame: 0,
             key: Vec::new(),
+            memory_snap: None,
+            memory_prompt: Vec::new(),
+            memory_refused: false,
+            memory_version: None,
+            scoped: None,
+            handover_refused: false,
         }))
     }
 
@@ -1137,6 +1200,8 @@ impl LaneHost {
                 return Err("PiecesUnsupported");
             }
         }
+        host.memory_loop
+            .store(host.has_folded_memory(), AtomicOrdering::Release);
         {
             let mut trace = host.trace.lock().unwrap_or_else(|e| e.into_inner());
             if trace.is_none() {
@@ -1446,6 +1511,12 @@ impl Engine for LaneHost {
             request_gen: 0,
             frame: 0,
             key: Vec::new(),
+            memory_snap: None,
+            memory_prompt: Vec::new(),
+            memory_refused: false,
+            memory_version: None,
+            scoped: None,
+            handover_refused: false,
         }));
         if let Some(t) = self.trace_handle() {
             t.line(crate::lane_trace::Event {
@@ -2098,7 +2169,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
             }
             drop(shared);
             h.release_lease(&mut j);
-            emit_finished(&mut j, reason, stats, &message);
+            emit_finished(h, &mut j, reason, stats, &message);
             true
         }
         Err(LoneFailure::Failed(message)) => {
@@ -2119,7 +2190,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
             drop(shared);
             h.release_lease(&mut j);
             h.failure_hook(&message);
-            emit_finished(&mut j, Reason::Failed, stats, &message);
+            emit_finished(h, &mut j, Reason::Failed, stats, &message);
             true
         }
         Ok(paused) => {
@@ -2140,7 +2211,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
                 let stats = stats_with_prefill(stats, &j);
                 let stats = h.recall_finished(&mut j, Reason::Failed, stats);
                 h.release_lease(&mut j);
-                emit_finished(&mut j, Reason::Failed, stats, message);
+                emit_finished(h, &mut j, Reason::Failed, stats, message);
                 let mut shared = h.lock();
                 if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
                     shared.admitted.remove(at);
@@ -2171,7 +2242,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
                     }
                     drop(shared);
                     h.release_lease(&mut j);
-                    emit_finished(&mut j, Reason::Failed, stats, &message);
+                    emit_finished(h, &mut j, Reason::Failed, stats, &message);
                     return true;
                 }
                 send(&mut j);
@@ -2197,7 +2268,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
                 let stats = h.recall_finished(&mut j, reason, stats);
                 j.stream.take();
                 h.release_lease(&mut j);
-                emit_finished(&mut j, reason, stats, "");
+                emit_finished(h, &mut j, reason, stats, "");
                 true
             }
         }
@@ -2227,21 +2298,35 @@ fn lone_prefilled(h: &Arc<LaneHost>, j: &mut Job) {
         let ns = done.duration_since(began).as_nanos() as i128;
         crate::lane_host_rows::prefilled(h, filled_new, ns);
     }
-    if j.request.scope == 0 {
-        if let Some(store) = h.cache.as_ref() {
-            let mut store = store.lock().unwrap();
-            let kept = store.counts_kept().saturating_sub(j.kept0);
-            store.report(
-                prompt_len,
-                cached,
-                kept,
-                crate::rows_io::now_ns(),
-            );
-        }
-    }
+    report_prefilled(h, j, prompt_len, cached);
     crate::lane_host_progress::filled(j);
-    emit(j, Event::Prefilled(cached));
+    let shown = if j.memory_snap.is_some() { 0 } else { cached };
+    emit(j, Event::Prefilled(shown));
     h.recall_prompted(j); // its prompt goes in after the pass reported
+}
+
+/// The shared store's report for a filled pass, including the repeat log
+/// note (`lane_host.zig:485-493`; skipped for folded-memory snapshots and
+/// scoped jobs).
+pub(crate) fn report_prefilled(h: &LaneHost, j: &mut Job, prompt_len: usize, cached: u32) {
+    if j.request.scope != 0 || j.memory_snap.is_some() {
+        return;
+    }
+    let Some(store) = h.cache.as_ref() else {
+        return;
+    };
+    let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = store.counts_kept().saturating_sub(j.kept0);
+    store.report(prompt_len, cached, kept, crate::rows_io::now_ns());
+    let r = &j.request;
+    let key = j.cache_key();
+    if r.prompt_only() {
+        // never kept, so a repeat of it is not worth noting
+    } else if (r.images.is_empty() && (r.cache_key().is_empty() || r.salted))
+        || (store.repeat_keyed() && !r.cache_key().is_empty())
+    {
+        store.repeat_note(key);
+    }
 }
 
 /// A prompt pass reported (upstream `lane_host.zig:377  prefilled`): reports
@@ -2277,15 +2362,10 @@ pub(crate) fn prefilled(
         crate::lane_host_rows::prefilled(h, prompt_len.saturating_sub(cached as usize), filled_ns);
     }
     j.prefilled = Some(done);
-    if j.request.scope == 0
-        && let Some(store) = h.cache.as_ref()
-    {
-        let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
-        let kept = store.counts_kept().saturating_sub(j.kept0);
-        store.report(prompt_len, cached, kept, crate::rows_io::now_ns());
-    }
+    report_prefilled(h, &mut j, prompt_len, cached);
     crate::lane_host_progress::filled(&mut j);
-    emit(&mut j, Event::Prefilled(cached));
+    let shown = if j.memory_snap.is_some() { 0 } else { cached };
+    emit(&mut j, Event::Prefilled(shown));
     h.recall_prompted(&j);
 }
 
@@ -2327,7 +2407,24 @@ fn reported_ptr(h: &LaneHost, j: &mut Job, stream: Option<*mut Stream<'_>>) {
     let Some(store) = h.cache.as_ref() else {
         return;
     };
-    let mut store = store.lock().unwrap();
+    if j.request.scope != 0 {
+        let Some(idx) = j.scoped else {
+            return;
+        };
+        let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
+        let at = store.scoped_entry_at(idx, id);
+        let prompt = j.request.prompt;
+        if failed {
+            store.scoped_resumed(idx, id, prompt, false);
+            store.scoped_mark_lost(idx);
+        } else if cached == at {
+            store.scoped_resumed(idx, id, prompt, true);
+        } else {
+            store.scoped_release_entry(idx, id);
+        }
+        return;
+    }
+    let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
     let at = store.entry_at(id);
     let prompt = j.request.prompt;
     if failed {
@@ -2335,6 +2432,86 @@ fn reported_ptr(h: &LaneHost, j: &mut Job, stream: Option<*mut Stream<'_>>) {
     } else if cached == at {
         store.resumed(id, prompt, true);
     }
+}
+
+/// The words a scoped request fails with when its handed-over state could
+/// not be restored (`lane_job.zig:86  refused_reason`).
+pub(crate) const HANDOVER_REFUSED_REASON: &str = "handover_not_loaded: the handed-over state failed to restore, so no fresh prefill stands in for it";
+
+/// #2349: a scoped job whose handed-over state failed to restore. It fails;
+/// a fresh prefill never stands in (`lane_job.zig:79  refusesHandover`).
+pub(crate) fn refuses_handover_locked(h: &LaneHost, j: &mut Job) -> bool {
+    if j.request.scope == 0
+        || !j
+            .stream
+            .as_ref()
+            .is_some_and(|s| s.reuse_failed)
+    {
+        return false;
+    }
+    j.handover_refused = true;
+    if let Some(idx) = j.scoped
+        && let Some(cache) = h.cache.as_ref()
+    {
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .scoped_mark_lost(idx);
+    }
+    true
+}
+
+/// A scoped job's keep at a mark: its scope's own store, never the shared
+/// queue (`lane_job.zig:100-107`).
+pub(crate) fn scoped_keep(
+    h: &Arc<LaneHost>,
+    job: &Arc<Mutex<Job>>,
+    stream: *mut Stream<'_>,
+    at: u32,
+) {
+    let Some(cache) = h.cache_handle().cloned() else {
+        return;
+    };
+    let j = job.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(idx) = j.scoped else {
+        return;
+    };
+    if j.request.scope == 0 {
+        return;
+    }
+    if j.stream.as_ref().is_some_and(|s| s.reuse_failed) {
+        cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .scoped_mark_lost(idx);
+        return;
+    }
+    let key = j.cache_key().to_vec();
+    let born = j.request.born_len();
+    let chunks = j.request.chunks;
+    let spans: Vec<crate::cache_modes::Span> = if h.decoded_rows() {
+        j.request
+            .decode_spans
+            .iter()
+            .map(|s| [s.start, s.end])
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let images = crate::cache_images::from_request(j.request.images);
+    let frame = j.frame;
+    let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = store.scoped_keep_born_frame(
+        idx,
+        &key,
+        born,
+        at,
+        stream as *mut core::ffi::c_void,
+        chunks,
+        &spans,
+        &images,
+        frame,
+    );
 }
 
 pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
@@ -2414,6 +2591,15 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
     reported(h, &mut j, ptr);
     match result {
         Ok(()) => {
+            if crate::lane_host::refuses_handover_locked(h, &mut j) {
+                drop(j);
+                crate::lane_host_end::drop_job(
+                    h,
+                    &job,
+                    crate::lane_host::HANDOVER_REFUSED_REASON,
+                );
+                return true;
+            }
             // Upstream: prefilled() (lane_host.zig:377) — the rate and the
             // prefilled event after the admission's prompt pass.
             j.fill_on.store(false, AtomicOrdering::Release);
@@ -2441,22 +2627,9 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
             }
             j.prefilled = Some(done);
             let prefilled = j.stream.as_ref().map(|s| s.cached).unwrap_or(0);
-            if j.request.scope == 0 {
-                // Upstream's `prefilled` also skips memory-snapshot fills;
-                // the port has no memory-snapshot job path, so the shared
-                // store report follows scope 0 alone.
-                if let Some(store) = h.cache.as_ref() {
-                    let mut store = store.lock().unwrap();
-                    let kept = store.counts_kept().saturating_sub(j.kept0);
-                    store.report(
-                        prompt_len,
-                        prefilled,
-                        kept,
-                        crate::rows_io::now_ns(),
-                    );
-                }
-            }
-            emit(&mut j, Event::Prefilled(prefilled));
+            report_prefilled(h, &mut j, prompt_len, prefilled);
+            let shown = if j.memory_snap.is_some() { 0 } else { prefilled };
+            emit(&mut j, Event::Prefilled(shown));
             h.recall_prompted(&j);
             let finished_now = j.stream.as_ref().map(|s| s.finished).unwrap_or(true);
             drop(j);
@@ -2474,7 +2647,7 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
                 let stats = h.recall_finished(&mut j, reason, stats);
                 j.stream.take();
                 h.release_lease(&mut j);
-                emit_finished(&mut j, reason, stats, "");
+                emit_finished(h, &mut j, reason, stats, "");
                 let mut shared = h.lock();
                 if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
                     shared.admitted.remove(at);
@@ -2489,6 +2662,19 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
                 // A lane's memory is not free yet: the job goes back to the
                 // queue's front and runs once a lane ends (lane_host.zig:447).
                 crate::lane_host_end::requeue(h, &job);
+                return true;
+            }
+            if matches!(e, crate::Error::MemoryRestoreFailed)
+                && job
+                    .lock()
+                    .unwrap_or_else(|x| x.into_inner())
+                    .memory_snap
+                    .is_some()
+            {
+                // A folded-memory prefix its backend could not restore: the
+                // job runs its own prompt without memory (`lane_host_end
+                // .dropFailed` -> `unfold`).
+                crate::lane_host_end::unfold(h, &job);
                 return true;
             }
             let mut j = job.lock().unwrap();
@@ -2512,7 +2698,7 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
             }
             let stats = h.recall_finished(&mut j, reason, Stats::default());
             h.release_lease(&mut j);
-            emit_finished(&mut j, reason, stats, &message);
+            emit_finished(h, &mut j, reason, stats, &message);
             let mut shared = h.lock();
             if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
                 shared.admitted.remove(at);
@@ -2696,7 +2882,7 @@ pub(crate) fn deliver(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     let stats = h.recall_finished(&mut j, reason, stats);
     j.stream.take();
     h.release_lease(&mut j);
-    emit_finished(&mut j, reason, stats, "");
+    emit_finished(h, &mut j, reason, stats, "");
     true
 }
 
@@ -2720,6 +2906,7 @@ pub(crate) fn take_stats(stream: &Stream<'_>, stats: &mut Stats) {
 
 pub(crate) fn stats_with_prefill(stats: Stats, j: &Job) -> Stats {
     let mut stats = stats;
+    stats.memory_version = j.memory_version;
     if let (Some(began), Some(done)) = (j.began, j.prefilled.or(j.began)) {
         if done > began {
             stats.prefill_seconds = Some(done.duration_since(began).as_secs_f64());
@@ -2738,7 +2925,13 @@ pub(crate) fn emit(j: &mut Job, event: Event<'static>) {
     }
 }
 
-pub(crate) fn emit_finished(j: &mut Job, reason: Reason, stats: Stats, message: &str) {
+pub(crate) fn emit_finished(
+    h: &LaneHost,
+    j: &mut Job,
+    reason: Reason,
+    stats: Stats,
+    message: &str,
+) {
     crate::lane_host_load::ended(j);
     emit(
         j,
@@ -2746,7 +2939,11 @@ pub(crate) fn emit_finished(j: &mut Job, reason: Reason, stats: Stats, message: 
             reason,
             stats,
             message: message.to_string(),
-            failure_code: None,
+            failure_code: if reason == Reason::Failed && j.handover_refused {
+                Some(tensorfold_engine::FailureCode::HandoverNotLoaded)
+            } else {
+                None
+            },
         }),
     );
     // The finished event was the last: the request and sink drop now (ADR-016).
@@ -2756,6 +2953,19 @@ pub(crate) fn emit_finished(j: &mut Job, reason: Reason, stats: Stats, message: 
     j.prefix = crate::lane_host_prefix::Waiting::default();
     // Its Recall reader goes with its stream (lane_host_recall.zig:53).
     LaneHost::recall_release(j);
+    // Folded memory (`lane_host.zig:339-346`): its snapshot is dropped once
+    // and its owned prefix cleared.
+    if let Some((saved, at)) = j.memory_snap.take() {
+        h.drop_snap_parts(saved, at);
+    }
+    j.memory_prompt.clear();
+    // #2349: its handover scope's store reference goes with the job
+    // (lane_host.zig:322).
+    if let Some(idx) = j.scoped.take()
+        && let Some(cache) = h.cache.as_ref()
+    {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).scoped_release(idx);
+    }
 }
 
 /// Upstream: `noteLive` (lane_host.zig:469) — the live streams' token counts.
@@ -2808,13 +3018,13 @@ pub(crate) fn halt_all(h: &LaneHost, reason: &str) {
             }
         }
         let stats = h.recall_finished(&mut j, Reason::Failed, stats);
-        emit_finished(&mut j, Reason::Failed, stats, reason);
+        emit_finished(h, &mut j, Reason::Failed, stats, reason);
     }
     for job in queued {
         let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
         h.release_lease(&mut j);
         finish_reported(h, &mut j);
-        emit_finished(&mut j, Reason::Failed, Stats::default(), reason);
+        emit_finished(h, &mut j, Reason::Failed, Stats::default(), reason);
     }
 }
 
@@ -3574,6 +3784,12 @@ mod engine_tests {
             request_gen: 0,
             frame: 0,
             key: Vec::new(),
+            memory_snap: None,
+            memory_prompt: Vec::new(),
+            memory_refused: false,
+            memory_version: None,
+            scoped: None,
+            handover_refused: false,
         };
         crate::lane_host_progress::chunk(&mut j, 2, 4, 0);
         assert_eq!(j.progress_rows, 2);
@@ -3649,6 +3865,12 @@ mod engine_tests {
             request_gen: 0,
             frame: 0,
             key: Vec::new(),
+            memory_snap: None,
+            memory_prompt: Vec::new(),
+            memory_refused: false,
+            memory_version: None,
+            scoped: None,
+            handover_refused: false,
         };
         assert!(h.recall_reader(&mut j));
         h.recall_prompted(&j);

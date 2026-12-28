@@ -305,7 +305,7 @@ pub fn ready(h: &LaneHost) -> bool {
 
 /// `ready` with the host's shared lock already held.
 pub(crate) fn ready_locked(h: &LaneHost, shared: &crate::lane_host::Shared) -> bool {
-    h.has_folded_memory() && h.mem_ops.len() > 0 && shared.admitted.is_empty()
+    h.memory_loop() && h.has_folded_memory() && h.mem_ops.len() > 0 && shared.admitted.is_empty()
 }
 
 /// Runs at most one queued memory op between rounds; GPU ops (`init`,
@@ -313,7 +313,7 @@ pub(crate) fn ready_locked(h: &LaneHost, shared: &crate::lane_host::Shared) -> b
 ///
 /// Upstream: `lane_host_memory.zig:48  pub fn answerOneInFlight`.
 pub fn answer_one_in_flight(h: &LaneHost) {
-    if !h.has_folded_memory() {
+    if !h.memory_loop() || !h.has_folded_memory() {
         return; // set before the host starts: without a bank, no lock between rounds
     }
     if h.mem_ops.len() == 0 {

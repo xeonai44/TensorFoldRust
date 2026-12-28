@@ -186,6 +186,11 @@ pub struct Fake {
     pub keep_calls: usize,
     /// Of those, windows kept whole.
     pub full_keeps: usize,
+    /// A kept state is refused as a backend refuses one: `reuse_failed`,
+    /// prefilled from 0 (upstream fake.zig:76 `refuse_restores`).
+    pub refuse_restores: bool,
+    /// The one kept position whose restore fails (`refuse_restore_at`).
+    pub refuse_restore_at: Option<u32>,
     pub prefill_hook: Option<Box<dyn FnMut(usize)>>,
     /// The stream-aware hook (upstream's `prefill_hook(ctx, s, chunk)`: a test
     /// walks warm passes and stream fields the chunk index alone cannot name).
@@ -311,6 +316,8 @@ impl Default for Fake {
             drafts_most: 0,
             keep_calls: 0,
             full_keeps: 0,
+            refuse_restores: false,
+            refuse_restore_at: None,
             prefill_hook: None,
             prefill_stream_hook: None,
             fail_round: None,
@@ -416,11 +423,23 @@ impl Fake {
         history.clear();
         stream.cached = 0;
         if !stream.reuse.saved.is_null() {
-            // The kept state's tokens stand in for the prompt's first `at`.
-            // Safety: the saved pointer is this fake's own save_for_test product.
-            let kept: &mut Vec<u32> = unsafe { &mut *(stream.reuse.saved as *mut Vec<u32>) };
-            history.extend_from_slice(kept);
-            stream.cached = stream.reuse.at;
+            if stream.memory_active {
+                // A folded-memory snapshot belongs to the controller; this
+                // fake cannot restore it and refuses the fallback before a
+                // placeholder row is fed as text (memory_restore.zig:5).
+                stream.reuse_failed = true;
+                return crate::memory_restore::refuse_fallback(stream)
+                    .map_err(|_| Error::MemoryRestoreFailed);
+            }
+            if self.refuse_restores || self.refuse_restore_at == Some(stream.reuse.at) {
+                stream.reuse_failed = true;
+            } else {
+                // The kept state's tokens stand in for the prompt's first `at`.
+                // Safety: the saved pointer is this fake's own save_for_test product.
+                let kept: &mut Vec<u32> = unsafe { &mut *(stream.reuse.saved as *mut Vec<u32>) };
+                history.extend_from_slice(kept);
+                stream.cached = stream.reuse.at;
+            }
         }
         let marks = stream.reuse.marks;
         let has_hook = stream.reuse.hook.is_some();

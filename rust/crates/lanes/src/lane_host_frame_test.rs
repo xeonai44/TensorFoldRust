@@ -208,6 +208,12 @@ mod tests {
         fn report(&mut self, prompt: usize, from: u32, kept: u64, now: i128) {
             self.0.lock().unwrap().report(prompt, from, kept, now);
         }
+        fn repeat_note(&mut self, tokens: &[u32]) {
+            self.0.lock().unwrap().repeat_note(tokens);
+        }
+        fn repeat_keyed(&self) -> bool {
+            self.0.lock().unwrap().repeat_keyed()
+        }
         fn resumed(&mut self, id: u64, prompt: &[u32], ok: bool) {
             self.0.lock().unwrap().resumed(id, prompt, ok);
         }
@@ -418,17 +424,14 @@ mod tests {
         assert_eq!(b3.cached(), Some(if repeats { 0 } else { 8 }));
         if repeats && !keyed {
             assert_eq!(store.lock().unwrap().entries.len(), 0);
+            assert_eq!(store.lock().unwrap().repeat_log.keys.len(), 0); // raw prompts only, as before
         }
         if repeats && keyed {
-            // Upstream's repeat log (`prompt_cache_repeat.zig`, keyed image
-            // entries included) is not ported in the Rust store yet: the
-            // repeated image prompt is not kept and resumes nothing, while
-            // its effective frame key still gives the same output tokens.
-            assert_eq!(store.lock().unwrap().entries.len(), 0);
+            assert_eq!(store.lock().unwrap().entries.len(), 1);
             let b4 = Boxed::new();
             submit(4, image_a, &b4);
             assert_eq!(Reason::Length, b4.wait());
-            assert_eq!(b4.cached(), Some(0));
+            assert_eq!(b4.cached(), Some(9));
             assert_eq!(b1.tokens(), b4.tokens());
         }
         host.stop();
