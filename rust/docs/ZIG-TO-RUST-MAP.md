@@ -10985,3 +10985,7 @@ T1693–T1694 were gated on `port-t1693-open-kernels` with `RUST_TEST_THREADS=8`
 ## Ported (Phase 3, three-thousand-three-hundred-and-twenty-first tranche of the synced census -- Myelin block_graph)
 
 Core `myelin::block_graph` full host port (MixerKind/PosKind/FfnKind, GraphNode/FusionPlan/LayerTemplate/BlockGraph, build_from_checkpoint + index hints, parse_config_to_graph templates/nodes/fusions, markFusionVerified, renderGraphJson with ModelProfile) with upstream Qwen/Llama graph test + port-added variants/fusions/JSON/checkpoint-dir test; core block_graph 2 passed (ADR-367). Gaps: none for host graph; runtime Day-0 serving/Metal fusion execution stay device/runtime work.
+
+## Gate follow-up to the three-thousand-three-hundred-and-twenty-first tranche
+
+T1696–T1697 were gated on `port-t1696-myelin-block-graph` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10079 passed / 0 failed / 19 ignored.
