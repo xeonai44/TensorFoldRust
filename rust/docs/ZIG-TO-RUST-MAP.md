@@ -10813,3 +10813,7 @@ Qwen27 DFlash full config (`parse`/`parse_with`/`parse_qwen4`, v1 fixture/layer 
 ## Ported (Phase 3, three-thousand-two-hundred-and-ninety-sixth tranche of the synced census -- Qwen27 DFlash config/admit audit hardening)
 
 Aligned target-64 tap-count check, v1 session ring_width/span, session/config/admit anchors and parse/omit adaptation docs; recorded remaining stale device-runtime draft/generation drift (ADR-345). qwen27 dflash::config 20 passed, dflash::admit 3 passed, lib 290 passed / 1 ignored.
+
+## Gate follow-up to the three-thousand-two-hundred-and-ninety-fifth and three-thousand-two-hundred-and-ninety-sixth tranches
+
+T1631–T1633 were gated on `port-t1631-qwen27-dflash-config-admit` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10014 passed / 0 failed / 19 ignored.
