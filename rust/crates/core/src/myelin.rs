@@ -6,6 +6,7 @@ pub mod codegen_mgt1;
 pub mod exact;
 pub mod explore;
 pub mod genome;
+pub mod hive;
 pub mod policy;
 pub mod receipts;
 pub mod sandbox;
