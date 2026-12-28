@@ -11037,3 +11037,7 @@ Core `myelin::fusion` host subset (FusionPass, run_width, FusionProof/set_note/d
 ## Gate follow-up to the three-thousand-three-hundred-and-twenty-seventh tranche
 
 T1714–T1715 were gated on `port-t1714-myelin-fusion` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10090 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-twenty-eighth tranche of the synced census -- Myelin Hive PCKG bundle export)
+
+Core `myelin::hive` host export (exportPckgJson/exportMatmulPckg/exportOpenPckg over host State/TxBridge: source/hash/DNA/genome-id/receipt-hash/bundle-sha and full PCKG v1 JSON) with port-added matmul/open bundle test; fixed receipts::write_json_string UTF-8 byte preservation; core hive 3 passed, myelin suite 43 passed (ADR-374). Gaps: runtime graph/inspect/runFusion endpoints and Metal proof execution.
