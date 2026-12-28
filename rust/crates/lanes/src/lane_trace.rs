@@ -198,6 +198,7 @@ impl Trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn each_event_is_one_json_line_on_the_file_in_the_order_written() {
@@ -250,6 +251,170 @@ mod tests {
         t.end_failed(&mut r);
         assert!(!r.ok);
         t.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[derive(Clone, Default)]
+    struct Boxed(Arc<Mutex<BoxInner>>);
+
+    #[derive(Default)]
+    struct BoxInner {
+        tokens: Vec<u32>,
+        done: Option<tensorfold_engine::Reason>,
+    }
+
+    impl Boxed {
+        fn wait(&self) -> tensorfold_engine::Reason {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                if let Some(r) = self.0.lock().unwrap().done {
+                    return r;
+                }
+                assert!(std::time::Instant::now() < until, "ReplyNeverFinished");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+
+    impl tensorfold_engine::EventSink for Boxed {
+        fn event(
+            &mut self,
+            _id: tensorfold_engine::Id,
+            e: tensorfold_engine::Event<'_>,
+        ) {
+            let mut g = self.0.lock().unwrap();
+            match e {
+                tensorfold_engine::Event::Tokens(t) => g.tokens.extend_from_slice(t),
+                tensorfold_engine::Event::Finished(f) => g.done = Some(f.reason),
+                _ => {}
+            }
+        }
+    }
+
+    /// Port-added: the host's trace logs a request's submit, prompt fill and
+    /// decode round lines (upstream lane_host.zig:215, lane_host_fill.zig:210,
+    /// lane_host_run.zig:87) and closes with stop.
+    #[test]
+    fn the_host_logs_submit_fill_and_round_events_to_its_trace() {
+        use crate::backend::FixedClock;
+        use crate::config::{Config, Model};
+        use crate::fake::Fake;
+        use crate::lane_host::LaneHost;
+        use tensorfold_engine::{Engine as _, Info, Reason, Request};
+
+        let dir = std::env::temp_dir().join(format!(
+            "tf-trace-host-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trace.jsonl");
+        let trace = Trace::open(path.to_str().unwrap()).unwrap();
+        let cfg: &'static Config = Box::leak(Box::new(
+            Config::new(
+                &Model {
+                    exact_width: 8,
+                    gpu_tokens: true,
+                    hidden_rows: true,
+                    ..Model::default()
+                },
+                8,
+                7,
+            )
+            .expect("the test config"),
+        ));
+        let fake: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+        fake.stepped();
+        let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+        let core = crate::engine::Engine::init(cfg, fake, clock);
+        let host = LaneHost::new(core, Info { lanes: 1, ..Info::default() })
+            .with_trace(trace)
+            .start();
+        let prompt = &[3u32, 1, 4, 1, 5, 9][..];
+        let b = Boxed::default();
+        host.submit(
+            7,
+            Box::new(Request {
+                prompt,
+                max_tokens: 3,
+                ..Request::default()
+            }),
+            Box::new(b.clone()),
+        )
+        .expect("the queue");
+        assert_eq!(Reason::Length, b.wait());
+        host.stop();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines.iter().any(|l| l.contains("\"kind\":\"submit\"")
+            && l.contains("\"id\":7")
+            && l.contains("\"rows_to\":6")
+            && l.contains("\"ok\":true")), "{text}");
+        assert!(lines.iter().any(|l| l.contains("\"kind\":\"fill\"")
+            && l.contains("\"id\":7")
+            && l.contains("\"ok\":true")), "{text}");
+        assert!(lines.iter().any(|l| l.contains("\"kind\":\"round\"")
+            && l.contains("\"ok\":true")), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Port-added: a cancel after a prompt call began writes the cancel trace
+    /// line with the rows filled (upstream lane_host_end.zig:42).
+    #[test]
+    fn a_cancel_after_the_prompt_began_logs_a_cancel_event() {
+        use crate::lane_host::LaneHost;
+        use tensorfold_engine::{Engine as _, EventSink, Id, Request};
+
+        struct Sink;
+        impl EventSink for Sink {
+            fn event(&mut self, _id: Id, _e: tensorfold_engine::Event<'_>) {}
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "tf-trace-cancel-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trace.jsonl");
+        let trace = Trace::open(path.to_str().unwrap()).unwrap();
+        let host = Arc::new(LaneHost::test_host(1).with_trace(trace));
+        let prompt = &[1u32, 2, 3, 4][..];
+        host.submit(
+            5,
+            Box::new(Request {
+                prompt,
+                max_tokens: 4,
+                ..Request::default()
+            }),
+            Box::new(Sink),
+        )
+        .expect("the queue");
+        let job = {
+            let mut shared = host.lock();
+            let job = shared.queued.remove(0);
+            shared.admitted.push(Arc::clone(&job));
+            job
+        };
+        {
+            let mut j = job.lock().unwrap();
+            j.fill_began = true;
+            j.seq = 3;
+            j.stream = Some(Box::new(crate::stream::Stream::init(
+                crate::stream::Spec::new("request", prompt, 4),
+            )));
+            j.stream
+                .as_ref()
+                .unwrap()
+                .fill_at
+                .store(2, std::sync::atomic::Ordering::Relaxed);
+        }
+        host.cancel(5);
+        crate::lane_host_end::take_cancels(&host);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"kind\":\"cancel\""), "{text}");
+        assert!(text.contains("\"id\":5"), "{text}");
+        assert!(text.contains("\"stream\":3"), "{text}");
+        assert!(text.contains("\"rows_to\":2"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
