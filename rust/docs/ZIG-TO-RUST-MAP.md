@@ -11021,3 +11021,7 @@ Core `myelin::tx` host subset (PendingInstall/PendingUninstall, TxBridge open ta
 ## Gate follow-up to the three-thousand-three-hundred-and-twenty-fifth tranche
 
 T1708–T1709 were gated on `port-t1708-myelin-tx` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10087 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-twenty-sixth tranche of the synced census -- Myelin widen row rule)
+
+Core `myelin::widen` host subset (WidenSlot/HostProjection/EngineSlotHost, runs, serve, won_at, install, restored, status_quo, target block/error math, due_slots, publish_locked) with port-added row-rule/block/status test; core widen 1 passed (ADR-372). Gaps: device step/advance checks and A-B-B-A timing loops.
