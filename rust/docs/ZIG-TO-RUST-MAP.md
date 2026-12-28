@@ -11029,3 +11029,11 @@ Core `myelin::widen` host subset (WidenSlot/HostProjection/EngineSlotHost, runs,
 ## Gate follow-up to the three-thousand-three-hundred-and-twenty-sixth tranche
 
 T1711–T1712 were gated on `port-t1711-myelin-widen` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10088 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-twenty-seventh tranche of the synced census -- Myelin fusion host logic)
+
+Core `myelin::fusion` host subset (FusionPass, run_width, FusionProof/set_note/deinit, renderProofJson, fill_bf16, median4, four exact Metal source templates/builders) with 2 port-added tests; core fusion 2 passed (ADR-373). Gaps: runFusionProof Metal compile/buffers/0-ULP compare/A-B-B-A timing loops.
+
+## Gate follow-up to the three-thousand-three-hundred-and-twenty-seventh tranche
+
+T1714–T1715 were gated on `port-t1714-myelin-fusion` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10090 passed / 0 failed / 19 ignored.

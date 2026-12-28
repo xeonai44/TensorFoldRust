@@ -3453,3 +3453,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the host row-dispatch rule, block-count targeting state machine and status-publish fields using host projection/engine-slot views over the exact gate and policy row plan.
 
 **Consequences:** Which rows a promoted variant may serve, witness accounting, next block-count checks, undo/restore timing reset, status-quo choice, idle due scans and published checked/served/peak fields are gated in Rust.
+
+## ADR-373: Myelin fusion pass/proof host types, proof JSON and Metal source templates are ported
+
+**Context:** T1714 added `myelin::fusion`, the host subset of `zig/src/core/myelin/fusion.zig` (480 lines): `FusionPass` (`from_name` for `fuse_add_norm_xs`/`fuse_silu_mul_xs`, `name`), `run_width` (multiple-of-64 gate with 5120/17408 fallbacks), `FusionProof` (all fields/defaults including fused_dispatches 1, SHA default zeros, note buffer/truncating `set_note`, `deinit` releasing source), `render_proof_json` with upstream field order/precision and JSON note escaping, deterministic `fill_bf16` (LCG and f32 0.75 range narrowing into bf16 high half, little-endian), `median4` sorted middle average, and the four Metal source templates (`oracle_add_norm_tmpl`, `fused_add_norm_tmpl`, `oracle_silu_tmpl`, `fused_silu_tmpl`) decoded byte-identically from upstream with width-substitution builders `oracle_add_norm_source`/`fused_add_norm_source`/`oracle_silu_source`/`fused_silu_source`. Added port-added tests covering pass parsing/widths/proof JSON validation and truncation, a fixed BF16 fill vector, median4, and template substitution/brace balance. core myelin::fusion 2 passed; strict clippy clean. Gaps: `runFusionProof` Metal library/pipeline compilation, device buffers, 0-ULP oracle comparison and A-B-B-A timing loops.
+
+**Decision:** Port the host-visible fusion pass descriptors, proof record/JSON, deterministic fill/median helpers and exact Metal templates/builders, leaving GPU compilation/execution to device code.
+
+**Consequences:** Fusion proof metadata serialization, deterministic oracle inputs, timing median math and exact fused/oracle kernel sources at any valid width are gated in Rust.
