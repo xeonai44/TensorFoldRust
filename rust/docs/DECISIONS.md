@@ -3389,3 +3389,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pure layout construction and host-side evaluation/timing/result records over the existing lane layout and genome types.
 
 **Consequences:** The exact compilation layout chosen for any Myelin genome (ranges, split-K, groups, row capacity) and evaluation result bookkeeping are gated in Rust; GPU candidate compilation, bit checks and timing loops remain device work.
+
+## ADR-365: gpu_profile host trace state, timings, holds/pause and profile cadence are ported
+
+**Context:** T1690 added `gpu_profile`, the host subset of `zig/src/core/gpu_profile.zig` (212 lines): `Class` (15 ordered timing classes with `ALL`/`index`/`tag`), `Shape`, `DEFAULT_EVERY` 64, `Trace` over a shared `Rc<RefCell<State>>` handle (enabled, 32-shape table + overflow, per-class calls/seconds, spanned, rounds, report_every, holds) so `Hold` and `Pause` can refer to the same trace without raw pointers, `record` (only while enabled; a record is not a span), `round` cadence, `report_lines`/`report_rest_lines` with upstream log wording/widths, `record_span` mirroring `Scope.end` accounting (calls/seconds/spanned and matching shape row insert/update/overflow behind the enabled/unheld guard), `Hold::take`/`release` balance assertions, `pause`/`Pause::end`, and `every()` parsing TF_Q27_PROFILE (`None`/empty/0 off, 1 -> 64, N -> N, non-digits/overflow `InvalidProfile`). Mirrored five upstream host tests (disabled guard adapted to the host span guard, record/round, holds, pause, every) plus a port-added span-shape/report/rest-cadence test. core gpu_profile 6 passed; strict clippy clean. Gaps: `Trace.begin`/`Scope` Metal command-buffer splitting and GPU-seconds timing from `mtl.ComputeEncoder`/`CommandBuffer` stay device work.
+
+**Decision:** Port the complete host trace bookkeeping, profile cadence parser, holds/pause lifecycle and span accounting using safe interior-shared state instead of upstream raw trace pointers.
+
+**Consequences:** GPU profile enablement cadence, class/span timing accounting, shape rollups, report lines and draft-frame hold/pause behavior are gated in Rust; device encoder splitting and command-buffer waits remain runtime work.
