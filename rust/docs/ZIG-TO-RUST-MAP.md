@@ -11001,3 +11001,7 @@ T1699–T1700 were gated on `port-t1699-myelin-state` with `RUST_TEST_THREADS=8`
 ## Ported (Phase 3, three-thousand-three-hundred-and-twenty-third tranche of the synced census -- Myelin JSON/SSE renderers)
 
 Core `myelin::json` full host port (renderStatusJson/WithOpen summary/shapes/speed/events/receipts/profile/open targets, copySourceJson lineage+generated/custom source, renderEventsSse framing/last_seq, writeEventJson) with 2 port-added serde_json-validated tests; core json 2 passed (ADR-369). Gaps: HTTP transport/routes.
+
+## Gate follow-up to the three-thousand-three-hundred-and-twenty-third tranche
+
+T1702–T1703 were gated on `port-t1702-myelin-json` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10083 passed / 0 failed / 19 ignored.
