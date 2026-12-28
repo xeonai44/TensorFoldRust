@@ -3221,3 +3221,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the graph-shape keying and state decision over the existing HIP graph cache and the ported host cache Pool, keeping device graph execution out of scope.
 
 **Consequences:** FlashNext HIP graph choice, pool-only cache validation, shape capture/replay transitions and cache-pool integration are gated in Rust; the cache state_test harness is now covered except device graph execution.
+
+## ADR-344: Qwen27 DFlash full config (parseWith/v1/Qwen4/Flint/Ornith) and admission are ported
+
+**Context:** T1631 replaced the simplified DFlash2-only config with the full port of `zig/src/families/dflash/config.zig` (482 lines) and added `qwen27::dflash::admit` (`zig/src/families/qwen27/dflash/admit.zig`, 94 lines): `MAX_TAPS` 8 tap arrays (`TAP_IDS`, `FLINT_TAP_IDS`, `ORNITH_TAP_IDS`, `FLASHNEXT_TAP_IDS`), `Target`/`target_layers` (`DraftTargetLayersMissing`, `DraftForAnotherTarget`), `parse`/`parse_with`/`parse_qwen4` profiles with v1 (`DFlashDraftModel`) full/sliding layer parsing, v1 `history`/`span`/`layer_window`/`ring_width`, Qwen4 causal profile validation, Flint/Ornith/Qwen `require_stock`, `bind`, `omit_target_layers`, and all config/v1/Flint/Ornith/target-layer/Qwen4 tests (20 config tests). Added the cmp-verified `crates/qwen27/fixtures/flint_fixture.json`. `admit` reads bounded target (16 MiB) and draft (1 MiB) config files, parses the target config, parses the draft against the target's layer count, binds hidden/vocab/layers and maps refusals by name; mirrored all three upstream folder admission tests. Existing runtime modules were adapted to 8-tap config storage (`Batch.layers` `[u32;8]`, slice comparison, legacy `taps_usize_5` for the 5-tap runner). qwen27 lib 290 passed / 1 ignored; strict clippy clean. Gaps: full v1/Ornith/Qwen4 device execution paths and runtime tap-runner widths.
+
+**Decision:** Port the complete host config/profile/admission surface over the existing qwen27 target config and DFlash host types, keeping device runtime support scoped to the stock legacy path.
+
+**Consequences:** DFlash2/v1/Qwen4/Flint/Ornith config parsing, target binding, omitted target-layer resolution, folder-level admission refusals and Qwen4 profile checks are gated in Rust with upstream fixtures.

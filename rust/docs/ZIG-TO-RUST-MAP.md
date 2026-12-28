@@ -10805,3 +10805,7 @@ FlashNext `hip_engine_choice` host subset (Key/Pick/ChoiceError/Graphs/Seg/Engin
 ## Gate follow-up to the three-thousand-two-hundred-and-ninety-third and three-thousand-two-hundred-and-ninety-fourth tranches
 
 T1625–T1626 were gated on `port-t1625-flashnext-engine-choice` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 9996 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-ninety-fifth tranche of the synced census -- Qwen27 DFlash full config/admit)
+
+Qwen27 DFlash full config (`parse`/`parse_with`/`parse_qwen4`, v1 fixture/layer kinds/history, Flint/Ornith/Qwen stock shapes, target layer resolution/omission, bind) + `admit` folder admission with bounded reads and 3 mirrored tests; 20 config tests incl. Qwen4; qwen27 lib 290 passed / 1 ignored (ADR-344). Gaps: v1/Ornith/Qwen4 device runtime and dynamic tap-runner widths.
