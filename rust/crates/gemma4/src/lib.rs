@@ -14,6 +14,7 @@ pub mod dflash_weights;
 #[cfg(target_os = "macos")]
 pub mod fused_lane;
 pub mod image;
+pub mod image_rows;
 pub mod layer_input;
 pub mod model;
 pub mod model_parts;
