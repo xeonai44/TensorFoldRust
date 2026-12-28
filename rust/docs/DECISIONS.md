@@ -3365,3 +3365,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the complete deterministic visited set, reachability count and evolutionary candidate search over the existing Myelin genome and policy Hall-of-Fame types.
 
 **Consequences:** Zero-duplicate foraging memory, genome reachability counts, Hall/elite breeding, mutation and deterministic sweep fallbacks are gated in Rust, including exact upstream exhaustion parity.
+
+## ADR-362: Myelin Hive chip normalization, PCKG bundle hash, genome signatures and receipt lookup are ported
+
+**Context:** T1681 added `myelin::hive`, the host subset of `zig/src/core/myelin/hive.zig` (285 lines): `normalize_chip` (ASCII lowercase alphanumeric runs joined by single dashes, trailing dash trim, `unknown-chip` fallback, buffer-bound truncation), `compute_bundle_sha` (SHA-256 over `myelin.pckg.v1|chip_norm|arch|kind|role|dna|code_sha|receipt_hash|gain:.2|bit_exact` rendered lowercase hex), `find_receipt_hash` scanning the receipt ring by tx id, `phase_tag`, `matmul_signature` (`chip|arch|matmul|role|phase|NxK|qBgG|skS|code_sha`), `open_signature` (`chip|arch|open|role|KxN|code_sha`) and `genome_id_from_signature` (first 24 lowercase hex chars). Mirrored the upstream `normalizeChip` test plus a port-added test covering normalization edges, a fixed bundle SHA-256 vector, signatures/id prefix and receipt lookup. core myelin::hive 2 passed; strict clippy clean. Gaps: runtime `graphJson`/`inspectGraphDirJson`/`runFusionJson` endpoints and full `exportPckgJson` assembly from `rt.Myelin` device/runtime state.
+
+**Decision:** Port the pure Hive partition-key, PCKG digest, signature/id and receipt-lookup logic over the existing receipts ledger and genome phase/key types.
+
+**Consequences:** Hive chip partition keys, cross-hardware bundle digests, matmul/open genome signatures and receipt hash attachment are gated in Rust; runtime graph/fusion endpoints and device-backed export remain runtime work.

@@ -10941,3 +10941,7 @@ Core `myelin::explore` full host port (VisitedSet, count_reachable, ForagePropos
 ## Gate follow-up to the three-thousand-three-hundred-and-fifteenth tranche
 
 T1678–T1679 were gated on `port-t1678-myelin-explore` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10063 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-sixteenth tranche of the synced census -- Myelin Hive PKCG host logic)
+
+Core `myelin::hive` host subset (normalize_chip partition keys, compute_bundle_sha PCKG digest, find_receipt_hash, matmul/open signatures, genome id prefix) with upstream normalizeChip test + port-added digest vector/signature/receipt test; core hive 2 passed (ADR-362). Gaps: graphJson/inspectGraphDirJson/runFusionJson and full exportPckgJson assembly from runtime/device state.
