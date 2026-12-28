@@ -5,11 +5,12 @@
 //! Zig raw-pointer vtables and `Taps.address` pointer reads become safe
 //! `draft_iface` traits and `Taps.data` slices; the `Twin`/`Drafter` back
 //! pointer becomes an `Arc<Model>` weight holder plus a `RefCell` history
-//! mirror for the optional `check_ring` oracle; Zig `std.Random.DefaultPrng`
-//! (`floatNorm`) is replaced by SplitMix64 + Box-Muller with the same seed
-//! and draw order/scales (no upstream twin test pins literal weights; all
-//! compare twin vs serial/lanes in one run); fixed `[16][64]` stack buffers
-//! become `Vec`s with checked bounds returning named errors.
+//! mirror for the optional `check_ring` oracle (initialized automatically for
+//! every drafter); Zig `std.Random.DefaultPrng` (`floatNorm`) is replaced by
+//! SplitMix64 + Box-Muller with the same seed, draw order and scales, but a
+//! different deterministic bitstream (no upstream twin test pins literal
+//! weights; all compare twin vs serial/lanes in one run); fixed `[16][64]`
+//! stack buffers become `Vec`s with checked bounds returning named errors.
 
 use crate::draft_dspark::{self, block_ids, chain, to_bf16, Context, Markov, Shape};
 use crate::draft_iface::{named_error, Ask, Pass, Proposal, Segment, Taps, Target};
@@ -49,7 +50,7 @@ impl Default for Dims {
     }
 }
 
-/// `twin.zig:12  pub const Slot`.
+/// `twin.zig:12  const Slot`.
 #[derive(Clone, Debug, Default)]
 pub struct Slot {
     /// committed rows' keys `[len][dim]`
@@ -72,7 +73,7 @@ pub struct Slot {
 }
 
 impl Slot {
-    /// `twin.zig:33  pub fn len`.
+    /// `twin.zig:32  fn len`.
     #[must_use]
     pub fn len(&self, d: usize) -> usize {
         self.k.len().checked_div(d).unwrap_or(0)
@@ -230,7 +231,7 @@ struct Bits<'a> {
 }
 
 /// `twin.zig:37  pub const Twin`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Twin {
     pub model: Arc<Model>,
     pub slots: Vec<Slot>,
@@ -240,6 +241,21 @@ pub struct Twin {
     pub widest: usize,
     pub trees: u64,
     mirror: Rc<RefCell<Vec<Vec<f32>>>>,
+}
+
+impl Clone for Twin {
+    fn clone(&self) -> Twin {
+        Twin {
+            model: Arc::clone(&self.model),
+            slots: self.slots.clone(),
+            windows: self.windows,
+            rows: self.rows,
+            window_hash: self.window_hash,
+            widest: self.widest,
+            trees: self.trees,
+            mirror: Rc::new(RefCell::new(self.mirror.borrow().clone())),
+        }
+    }
 }
 
 impl Twin {
@@ -286,22 +302,22 @@ impl Twin {
         Rc::clone(&self.mirror)
     }
 
-    /// `twin.zig:78  fn input`.
+    /// `twin.zig:78  pub fn input`.
     pub fn input(&self, token: u32, pos: u64, x: &mut [f32]) {
         input_into(&self.model.dims, &self.model.emb, token, pos, x);
     }
 
-    /// `twin.zig:83  fn project`.
+    /// `twin.zig:83  pub fn project`.
     pub fn project(&self, w: &[f32], x: &[f32], out: &mut [f32]) {
         project_into(self.model.dims.dim as usize, w, x, out);
     }
 
-    /// `twin.zig:91  fn attend`.
+    /// `twin.zig:92  pub fn attend`.
     pub fn attend(&self, q: &[f32], keys: &[&[f32]], vals: &[&[f32]], h: &mut [f32]) {
         attend_into(self.model.dims.dim as usize, q, keys, vals, h);
     }
 
-    /// `twin.zig:104  fn logits`.
+    /// `twin.zig:104  pub fn logits`.
     pub fn logits(&self, h: &[f32], prev: u32, out: &mut [f32]) {
         logits_into(
             self.model.dims.dim as usize,
@@ -314,7 +330,7 @@ impl Twin {
         );
     }
 
-    /// `twin.zig:114  fn choose` (greedy lowest-id tie break, else sampling).
+    /// `twin.zig:114  pub fn choose` (greedy lowest-id tie break, else sampling).
     ///
     /// # Errors
     /// The sampler's named refusal.
@@ -348,23 +364,20 @@ impl Twin {
         if slot >= self.slots.len() {
             return Err(named_error("SlotOutOfRange"));
         }
-        if n == 0 {
-            return Err(named_error("EmptyPrompt"));
-        }
-        if draws.len() != n || choices.len() < n {
+        if draws.len() < n || choices.len() < n {
             return Err(named_error("ShortOutput"));
         }
         let plist: Vec<i32> = match parents {
             Some(ps) => {
-                if ps.len() != n {
+                if ps.len() < n {
                     return Err(named_error("BadParents"));
                 }
-                for (r, &p) in ps.iter().enumerate() {
-                    if p < -1 || p >= r as i32 {
+                for (r, &p) in ps.iter().take(n).enumerate() {
+                    if p >= r as i32 {
                         return Err(named_error("BadParents"));
                     }
                 }
-                ps.to_vec()
+                ps[..n].to_vec()
             }
             None => (0..n).map(|r| r as i32 - 1).collect(),
         };
@@ -584,11 +597,19 @@ impl Twin {
         let d = self.model.dims.dim as usize;
         {
             let s = &self.slots[idx];
-            for i in 1..path.len() {
+            for i in 0..path.len() {
                 let r = path[i] as usize;
-                let parent = path[i - 1] as i32;
-                if r >= s.parents.len() || s.parents[r] != parent {
+                if r >= s.parents.len()
+                    || (r + 1).checked_mul(2 * d).is_none_or(|e| e > s.rows.len())
+                    || (r + 1).checked_mul(d).is_none_or(|e| e > s.taps.len())
+                {
                     return Err(named_error("NotAPath"));
+                }
+                if i > 0 {
+                    let parent = i32::try_from(path[i - 1]).map_err(|_| named_error("NotAPath"))?;
+                    if s.parents[r] != parent {
+                        return Err(named_error("NotAPath"));
+                    }
                 }
             }
         }
@@ -603,9 +624,6 @@ impl Twin {
             let ri = r as usize;
             let (key, val, tap) = {
                 let s = &self.slots[idx];
-                if ri >= s.parents.len() || (ri + 1) * 2 * d > s.rows.len() || (ri + 1) * d > s.taps.len() {
-                    return Err(named_error("NotAPath"));
-                }
                 (
                     s.rows[ri * 2 * d..ri * 2 * d + d].to_vec(),
                     s.rows[ri * 2 * d + d..ri * 2 * d + 2 * d].to_vec(),
@@ -689,7 +707,7 @@ impl Twin {
     }
 
     /// Target without `history`: plain-round rows are absorbed in their own
-    /// round (`twin.zig:208  pub fn targetNoHistory`).
+    /// round (`twin.zig:209  pub fn targetNoHistory`).
     pub fn target_no_history(&mut self) -> NoHistory<'_> {
         NoHistory(self)
     }
@@ -902,7 +920,7 @@ impl Drafter {
             stash_n: 0,
             begun: false,
             async_pass: false,
-            committed: None,
+            committed: Some(twin.history_mirror()),
         }
     }
 
@@ -943,11 +961,11 @@ impl Drafter {
         if self.begun {
             return Err(named_error("PassBegun"));
         }
-        self.ingests += 1;
         let idx = slot as usize;
         if idx >= self.rings.len() || idx >= self.tags.len() {
             return Err(named_error("SlotOutOfRange"));
         }
+        self.ingests += 1;
         let d = self.model.dims.dim as usize;
         let ring = self.shape.ring() as u64;
         for (i, &r) in rows.iter().enumerate() {
@@ -978,6 +996,9 @@ impl Drafter {
     /// # Errors
     /// `PassBegun`, `TooManySlots` or the proposal failure.
     pub fn run_begin(&mut self, asks: &[Ask]) -> Result<(), Error> {
+        if !self.async_pass {
+            return Err(named_error("NoPieces"));
+        }
         if self.begun {
             return Err(named_error("PassBegun"));
         }
@@ -1056,12 +1077,24 @@ impl Drafter {
     /// # Errors
     /// `NoPassBegun` on a mismatched begun pass or output count.
     pub fn run_collect(&mut self, out: &mut [Proposal<'_>]) -> Result<(), Error> {
+        if !self.async_pass {
+            return Err(named_error("NoPieces"));
+        }
         if !self.begun || out.len() != self.stash_n {
             return Err(named_error("NoPassBegun"));
         }
-        self.begun = false;
         let b = self.shape.block as usize;
         let v = self.model.dims.vocab as usize;
+        for o in out.iter() {
+            if o.drafts.len() > b
+                || o.conf.len() > b
+                || o.cand.as_deref().is_some_and(|c| c.len() > b * v)
+                || o.base.as_deref().is_some_and(|x| x.len() > b * v)
+            {
+                return Err(named_error("OutputTooLong"));
+            }
+        }
+        self.begun = false;
         for (i, o) in out.iter_mut().enumerate() {
             let dl = o.drafts.len().min(b);
             o.drafts[..dl].copy_from_slice(&self.stash_drafts[i * b..i * b + dl]);
@@ -1163,6 +1196,9 @@ fn propose_inner(
     let n = shape.block as usize;
     let v = model.dims.vocab as usize;
     let ring = u64::from(shape.ring());
+    if asks.len() != out.len() {
+        return Err(named_error("ShortOutput"));
+    }
     *passes += 1;
     let markov = Markov {
         w1,
@@ -1635,13 +1671,26 @@ mod tests {
         assert_eq!(4, d.passes);
         assert_eq!(d1, drafts3);
 
-        // TooManySlots: 3 asks on 2-slot stash (15 > 10)
+        // sync pass lacks begin/collect slots
         let asks3 = [ask, ask, ask];
+        let mut ds = [0u32; 5];
+        let mut cs = [0.0f32; 5];
+        let mut os = [Proposal {
+            drafts: &mut ds,
+            conf: &mut cs,
+            cand: None,
+            base: None,
+        }];
+        assert!(d.run_begin(&asks3).unwrap_err().to_string().contains("NoPieces"));
+        assert!(d.run_collect(&mut os).unwrap_err().to_string().contains("NoPieces"));
+
+        // async pass: TooManySlots 3 asks on 2-slot stash (15 > 10), and >16 asks
+        d.pass_async();
         assert!(d.run_begin(&asks3).unwrap_err().to_string().contains("TooManySlots"));
         let many = vec![ask; 17];
         assert!(d.run_begin(&many).unwrap_err().to_string().contains("TooManySlots"));
 
-        // check_ring mismatch -> RingWrong; then matching mirror works
+        // check_ring mismatch -> RingWrong; then matching mirror works; oversize collect refuses
         d.check_ring = true;
         d.committed = Some(Rc::new(RefCell::new(vec![vec![0.0f32; 16]])));
         let mut drafts3b = [0u32; 5];
@@ -1653,6 +1702,30 @@ mod tests {
             base: None,
         }];
         assert!(d.run_propose(&[ask], &mut out3b).unwrap_err().to_string().contains("RingWrong"));
+        d.committed = Some(t.history_mirror());
+        d.run_propose(&[ask], &mut out3b).unwrap();
+        // collect rejects output slices longer than one block before clearing begun
+        d.run_begin(&[ask]).unwrap();
+        let mut long_d = [0u32; 6];
+        let mut long_c = [0.0f32; 5];
+        let mut long_out = [Proposal {
+            drafts: &mut long_d,
+            conf: &mut long_c,
+            cand: None,
+            base: None,
+        }];
+        assert!(d.run_collect(&mut long_out).unwrap_err().to_string().contains("OutputTooLong"));
+        assert!(d.begun);
+        let mut drafts2c = [0u32; 5];
+        let mut conf2c = [0.0f32; 5];
+        let mut out2c = [Proposal {
+            drafts: &mut drafts2c,
+            conf: &mut conf2c,
+            cand: None,
+            base: None,
+        }];
+        d.run_collect(&mut out2c).unwrap();
+        drop(out2c);
         d.committed = None;
         d.check_ring = false;
         d.run_reset(0);
