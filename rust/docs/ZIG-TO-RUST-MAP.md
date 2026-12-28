@@ -10825,3 +10825,11 @@ LightOnOCR `hip_vision` host subset (Limits/ImageShare, Span/Rows/Image, VisionE
 ## Gate follow-up to the three-thousand-two-hundred-and-ninety-seventh tranche
 
 T1635–T1636 were gated on `port-t1635-lightonocr-hip-vision-host` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10017 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-two-hundred-and-ninety-eighth tranche of the synced census -- DeepSeek V4.1 draft branches resolver host)
+
+DeepSeek V4.1 `draft_branches` (Resolver window/keep/map/clear, Chains trait, Segment/ScoredSegment, BranchError, max rows/unrun) with direct-tree oracle equivalence/map test and error/logprob/unstable test; deepseekv41 draft_branches 2 passed (ADR-347). Gaps: twin/lanes Engine integration tests and wider draft-lanes suite.
+
+## Gate follow-up to the three-thousand-two-hundred-and-ninety-eighth and three-thousand-two-hundred-and-ninety-ninth tranches
+
+T1638–T1639 were gated on `port-t1638-deepseek-draft-branches` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10019 passed / 0 failed / 19 ignored.
