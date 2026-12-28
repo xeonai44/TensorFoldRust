@@ -10853,3 +10853,7 @@ Corrected serve_protocol anchors, stopped-before-cast precedence, OOM/conversion
 ## Gate follow-up to the three-thousand-three-hundred-and-second and three-thousand-three-hundred-and-third tranches
 
 T1644–T1646 were gated on `port-t1644-hip-serve-protocol` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10030 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-fourth tranche of the synced census -- Qwen3.5 CUDA capture shapes/dispatch/keys)
+
+Qwen3.5 `cuda_shapes` host port (Part, variant buckets, Shape init/key bit packing, MT2_ROWS_THROUGH/Mt2/useMt2/useTiles/useW2) with all 6 mirrored upstream host tests including exhaustive key uniqueness; qwen35 cuda_shapes 6 passed (ADR-351). Gaps: launch/graph capture-replay and CUDA launch bodies.

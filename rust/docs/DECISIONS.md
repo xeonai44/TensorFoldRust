@@ -3277,3 +3277,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Align documentation anchors with upstream and tighten stopped-error ordering and teardown assertions per audit.
 
 **Consequences:** serve_protocol docs point at exact upstream lines, stopped groups refuse oversized sends with the right error, and follower teardown lane closing is asserted.
+
+## ADR-351: Qwen3.5 CUDA captured launch shapes, MT2/w2 dispatch and graph keys are ported
+
+**Context:** T1648 added `qwen35::cuda_shapes`, a port of `zig/src/families/qwen3_5/cuda_shapes.zig` (202 lines) and the `cuda_round.variant` rows bucket it reads: `Part` (`Whole`/`Layers`/`Head`), `variant(peak)`, `Shape` (`init` verify buckets/next-power-of-two segments, bit-packed `key` for total/nseg/record/prompt/taps/slots/hidden/paged/mt2/rows/part/join/w2), `MT2_ROWS_THROUGH`, `Mt2` dispatch config, `use_mt2` context envelope (8192+ cached, 2-16 rows through many, paged 131071), `use_tiles` (MT2 then w2 outside it) and `use_w2` (6-10 rows, single stream, fp8, whole 139264+ cache). Mirrored all six upstream host tests: MT2/w2 dispatch and paged bounds, w2 envelope and graph identity bit, MT2 context boundaries and bit `1<<29`, stage head key `1<<31`, small window buckets, and the exhaustive captured verify-shape key uniqueness sweep (128 rows x segments x taps x 5 slot variants x 32 flag bits). qwen35 cuda_shapes 6 passed; strict clippy clean. Gaps: `launch`/graph capture-replay and CUDA launch dispatch bodies.
+
+**Decision:** Port the pure captured-shape geometry, key bit packing and FP8 MT2/w2 dispatch envelopes over the existing Qwen35 round constants and host types.
+
+**Consequences:** Qwen3.5 CUDA window buckets, graph key identities, stage-part keys and MT2/w2 tile eligibility are gated in Rust without a device.
