@@ -15,6 +15,7 @@ pub mod open_kernels;
 pub mod hive;
 pub mod policy;
 pub mod receipts;
+pub mod runtime_host;
 pub mod sandbox;
 pub mod scheduler;
 pub mod state;

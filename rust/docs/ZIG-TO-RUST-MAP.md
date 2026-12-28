@@ -11053,3 +11053,11 @@ Core `myelin::hive` graphJson/inspectGraphDirJson host endpoints (block graph + 
 ## Gate follow-up to the three-thousand-three-hundred-and-twenty-ninth tranche
 
 T1721–T1722 were gated on `port-t1721-myelin-hive-graph` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10092 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-thirtieth tranche of the synced census -- Myelin runtime host coordination)
+
+Core `myelin::runtime_host` host subset (Options/EngineSlot/MyelinHost, init cache+checkpoint restore, findOrRegisterSlot/syncOneSlot/flushSlotCounts, observeAndDispatch/Open, commitEvery/beginRound/endRound tuner+policy event+cache, hasEngineWork, renderStatusJson/source/receipts/profile/graph/export wrappers, resetOnEngineThread) with 3 port-added tests; core runtime_host 3 passed, myelin 47 passed (ADR-376). Gaps: Metal compile, background thread, ready-slot/residency and kernel execution.
+
+## Gate follow-up to the three-thousand-three-hundred-and-thirtieth tranche
+
+T1724–T1725 were gated on `port-t1724-myelin-runtime` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10095 passed / 0 failed / 19 ignored.
