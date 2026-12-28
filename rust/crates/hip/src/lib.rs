@@ -10,6 +10,7 @@ pub mod code_object;
 pub mod collective;
 pub mod convolution;
 pub mod moe_nemotron;
+pub mod serve_protocol;
 pub mod startup;
 pub mod stream_pick;
 pub mod graph_cache;
