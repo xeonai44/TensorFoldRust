@@ -114,6 +114,7 @@ pub mod draft_calib_env;
 pub mod draft_calib_measure;
 pub mod draft_cost_table;
 pub mod draft_golden;
+pub mod draft_iface;
 pub mod serve_golden;
 pub mod draft_dspark;
 pub mod draft_spec;
