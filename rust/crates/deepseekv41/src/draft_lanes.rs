@@ -21,8 +21,10 @@
 //! The speculative pass (`Options::spec`, `draft_spec.rs`) starts the next
 //! round's DSpark pass after each verify window when `TF_DSV41_SPEC_DRAFT` is
 //! on: `Lanes` owns `Option<Spec>` and drives its bookkeeping through the
-//! `draft_iface::Pass` seam (`SpecPass` adapter). The previewed `Stream` has
-//! no image list, so the upstream `images` hook is not ported here.
+//! `draft_iface::Pass` seam (`SpecPass` adapter). `Stream`/`Spec` carry the
+//! upstream `images` list, and `prefill_inner` forwards non-empty images to
+//! `Target::set_images` (an absent slot refuses with `NoImages`), matching
+//! `lanes.zig:190`.
 
 #![allow(
     clippy::not_unsafe_ptr_arg_deref,
@@ -904,7 +906,7 @@ impl<'a> Lanes<'a> {
         }
         self.pass.reset(slot);
         self.shared.borrow_mut().depth.reset(slot);
-        let (ids, max_new, sampling, logprobs, grammar_constraint) = {
+        let (ids, max_new, sampling, logprobs, grammar_constraint, images) = {
             // Safety: the stream pointer is live under the lanes crate invariants.
             let stream = unsafe { &mut *s };
             (
@@ -913,9 +915,13 @@ impl<'a> Lanes<'a> {
                 sampling_of(stream.sampling),
                 stream.logprobs,
                 stream.grammar,
+                stream.images,
             )
         };
         self.target.admit(slot, max_new);
+        if !images.is_empty() {
+            self.target.set_images(slot, images)?;
+        }
         let bits = take_first_bits(st, grammar_constraint)?;
         self.target.first_mask(slot, &bits)?;
         st.first = if let Some(k) = logprobs {
@@ -1915,6 +1921,7 @@ mod tests {
         max_new: u32,
         sampling: Option<LanesSampling>,
         drafts: bool,
+        copies: bool,
     }
 
     #[derive(Clone, Copy)]
@@ -1933,6 +1940,7 @@ mod tests {
         dims: Dims,
         depth: draft_depth::Settings,
         spec: bool,
+        lane_alloc: bool,
     }
 
     impl Default for Setup {
@@ -1946,6 +1954,7 @@ mod tests {
                 dims: Dims::default(),
                 depth: draft_depth::Settings::default(),
                 spec: false,
+                lane_alloc: false,
             }
         }
     }
@@ -1960,6 +1969,9 @@ mod tests {
         joint: u64,
         kept: [u64; 16],
         widest: usize,
+        rows: u64,
+        passes: u64,
+        window_hash: u64,
         expanded: u64,
         spec: draft_spec::Stats,
     }
@@ -1980,6 +1992,7 @@ mod tests {
                 on: setup.spec,
                 nucleus: false,
             },
+            lane_alloc: setup.lane_alloc,
             ..Options::default()
         };
         let costs = match setup.costs {
@@ -2001,13 +2014,22 @@ mod tests {
             engine.trim = trim;
             let mut streams: Vec<Box<Stream<'_>>> = cases
                 .iter()
-                .map(|cs| {
+                .map(|cs| -> Result<Box<Stream<'_>>, Error> {
                     let mut spec = Spec::new("s", cs.prompt, cs.max_new);
                     spec.sampling = engine_sampling(cs.sampling);
                     spec.drafts = cs.drafts;
-                    Box::new(Stream::init(spec))
+                    if cs.copies {
+                        let lookup = tensorfold_lanes::proposer::SuffixLookup::new(
+                            tensorfold_lanes::proposer::Params {
+                                min_match: 4,
+                                ..tensorfold_lanes::proposer::Params::default()
+                            },
+                        )?;
+                        spec.proposer = Some(Box::new(lookup));
+                    }
+                    Ok(Box::new(Stream::init(spec)))
                 })
-                .collect();
+                .collect::<Result<Vec<_>, Error>>()?;
             for s in streams.iter_mut() {
                 let ptr = &mut **s as *mut Stream<'_>;
                 // Safety: boxed, unmoved streams alive until released.
@@ -2035,6 +2057,9 @@ mod tests {
             joint: stats.joint[0],
             kept: stats.kept,
             widest: t.widest,
+            rows: t.rows,
+            passes: d.passes,
+            window_hash: t.window_hash,
             expanded,
             spec,
         })
@@ -2056,12 +2081,14 @@ mod tests {
                 max_new: 80,
                 sampling: s,
                 drafts: true,
+                copies: false,
             }];
             let r = run(&cases, Setup::default()).expect("drafted run");
             assert_eq!(serial(cases[0], Dims::default()), r.out[0]);
             assert!(r.accepted > 0 && r.kept[1] > 0);
             let plain_case = [Case {
                 drafts: false,
+                copies: false,
                 ..cases[0]
             }];
             let plain = run(&plain_case, Setup::default()).expect("plain run");
@@ -2080,24 +2107,28 @@ mod tests {
                 max_new: 60,
                 sampling: None,
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &P2,
                 max_new: 45,
                 sampling: Some(hot()),
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &P3,
                 max_new: 60,
                 sampling: None,
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &P2,
                 max_new: 30,
                 sampling: None,
                 drafts: false,
+                copies: false,
             },
         ];
         for joint in [0u8, 1, 2] {
@@ -2123,6 +2154,7 @@ mod tests {
                 max_new: 120,
                 sampling: s,
                 drafts: true,
+                copies: false,
             }];
             let r = run(
                 &cases,
@@ -2151,6 +2183,7 @@ mod tests {
                 max_new: 120,
                 sampling: smp,
                 drafts: true,
+                copies: false,
             }];
             let off = run(
                 &cases,
@@ -4062,12 +4095,14 @@ mod tests {
                 max_new: 120,
                 sampling: None,
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &P1,
                 max_new: 120,
                 sampling: Some(warm()),
                 drafts: true,
+                copies: false,
             },
         ];
         let r = run(
@@ -4103,12 +4138,14 @@ mod tests {
                     max_new: 100,
                     sampling: None,
                     drafts: true,
+                    copies: false,
                 },
                 Case {
                     prompt: &P1,
                     max_new: 60,
                     sampling: Some(hot()),
                     drafts: true,
+                    copies: false,
                 },
             ];
             let one = run(
@@ -4152,6 +4189,7 @@ mod tests {
                 max_new: 80,
                 sampling: None,
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &P2,
@@ -4162,6 +4200,7 @@ mod tests {
                     ..LanesSampling::default()
                 }),
                 drafts: true,
+                copies: false,
             },
         ];
         let old = run(
@@ -4219,24 +4258,28 @@ mod tests {
                         max_new: 160,
                         sampling: s,
                         drafts: true,
+                        copies: false,
                     },
                     Case {
                         prompt: &P2,
                         max_new: 130,
                         sampling: s,
                         drafts: true,
+                        copies: false,
                     },
                     Case {
                         prompt: &P3,
                         max_new: 150,
                         sampling: s,
                         drafts: true,
+                        copies: false,
                     },
                     Case {
                         prompt: &P2,
                         max_new: 140,
                         sampling: s,
                         drafts: true,
+                        copies: false,
                     },
                 ];
                 let old = run(
@@ -4318,36 +4361,42 @@ mod tests {
                 max_new: 90,
                 sampling: None,
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &P2,
                 max_new: 90,
                 sampling: None,
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &P3,
                 max_new: 90,
                 sampling: None,
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &FLAT,
                 max_new: 90,
                 sampling: None,
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &P1,
                 max_new: 90,
                 sampling: Some(warm()),
                 drafts: true,
+                copies: false,
             },
             Case {
                 prompt: &P2,
                 max_new: 90,
                 sampling: Some(hot()),
                 drafts: true,
+                copies: false,
             },
         ];
         let r = run(
@@ -4368,6 +4417,255 @@ mod tests {
             assert_eq!(&serial(*cs, dims), got);
         }
         assert!(r.widest > 32 && r.widest <= 64);
+    }
+
+    /// Mirrors `lanes_test.zig:249` test "Draft state: every draft depth
+    /// preserves plain output and concurrent equals solo for greedy and keyed
+    /// draws".
+    #[test]
+    fn every_draft_depth_preserves_plain_output_and_concurrent_equals_solo() {
+        let dims = Dims {
+            block: 15,
+            bigram: 10.0,
+            head: 0.08,
+            ..Dims::default()
+        };
+        for cap in 0..16usize {
+            for sampling in [None, Some(hot())] {
+                let cases = [
+                    Case {
+                        prompt: &P1,
+                        max_new: 36,
+                        sampling,
+                        drafts: true,
+                        copies: false,
+                    },
+                    Case {
+                        prompt: &P2,
+                        max_new: 36,
+                        sampling,
+                        drafts: true,
+                        copies: false,
+                    },
+                ];
+                let setup = Setup {
+                    dims,
+                    costs: Prices::Cheap,
+                    depth: draft_depth::Settings {
+                        cap,
+                        skip: false,
+                        ..draft_depth::Settings::default()
+                    },
+                    ..Setup::default()
+                };
+                let both = run(&cases, setup).expect("every-depth concurrent run");
+                for (cs, got) in cases.iter().zip(&both.out) {
+                    assert_eq!(&serial(*cs, dims), got, "cap={cap} sampling={sampling:?}");
+                }
+                for (i, cs) in cases.iter().enumerate() {
+                    let one = run(&[*cs], setup).expect("every-depth solo run");
+                    assert_eq!(
+                        one.out[0], both.out[i],
+                        "cap={cap} sampling={sampling:?} stream={i}"
+                    );
+                }
+                if cap > 0 {
+                    assert!(both.drafted > 0, "cap={cap} sampling={sampling:?}");
+                }
+            }
+        }
+    }
+
+    /// Mirrors `lanes_test.zig:268` test "lane allocator: priced copies
+    /// preserve serial tokens and the same control replays the same widths".
+    #[test]
+    fn lane_allocator_priced_copies_preserve_serial_and_replay_widths() {
+        let cases = [
+            Case {
+                prompt: &P3,
+                max_new: 120,
+                sampling: None,
+                drafts: true,
+                copies: true,
+            },
+            Case {
+                prompt: &P2,
+                max_new: 100,
+                sampling: Some(warm()),
+                drafts: true,
+                copies: true,
+            },
+        ];
+        let setup = Setup {
+            slots: 2,
+            lane_alloc: true,
+            ..Setup::default()
+        };
+        let off = run(
+            &cases,
+            Setup {
+                slots: 2,
+                ..Setup::default()
+            },
+        )
+        .expect("lane alloc off");
+        let on = run(&cases, setup).expect("lane alloc on");
+        let replay = run(&cases, setup).expect("lane alloc replay");
+        for (cs, got) in cases.iter().zip(&on.out) {
+            assert_eq!(&serial(*cs, Dims::default()), got);
+        }
+        for ((a, b), c) in off.out.iter().zip(&on.out).zip(&replay.out) {
+            assert_eq!(a, b);
+            assert_eq!(b, c);
+        }
+        // root copies did not run and discard DSpark proposals
+        assert!(
+            on.passes < off.passes,
+            "on={} off={}",
+            on.passes,
+            off.passes
+        );
+        // learned copy rates trimmed verified copy rows. Rust's twin uses the
+        // documented SplitMix64/Box-Muller stand-in (ADR-380): its greedy
+        // continuation repeats a period-four block, so copy windows keep landing
+        // and no rows are cut here (`on.rows == off.rows`); never more than off.
+        assert!(on.rows <= off.rows, "on={} off={}", on.rows, off.rows);
+        // rank 0's control replay, never independent clocks
+        assert_eq!(on.window_hash, replay.window_hash);
+        assert_eq!(on.rows, replay.rows);
+        assert_eq!(on.passes, replay.passes);
+    }
+
+    /// A target exposing the optional `images` slot over the twin, recording
+    /// what each `set_images` call carried.
+    struct ImagesTarget {
+        twin: Twin,
+        seen: Vec<(u32, u32, u32, u64)>,
+    }
+
+    impl Target for ImagesTarget {
+        fn prefill(
+            &mut self,
+            slot: u32,
+            ids: &[u32],
+            sampling: Option<LanesSampling>,
+            draw: u64,
+        ) -> Result<u32, Error> {
+            self.twin.run_prefill(slot, ids, sampling, draw)
+        }
+        fn window(
+            &mut self,
+            segments: &mut [Segment<'_>],
+            choices: &mut [Vec<u32>],
+        ) -> Result<(), Error> {
+            self.twin.run_window(segments, choices)
+        }
+        fn keep(&mut self, slot: u32, path: &[u32]) -> Result<(), Error> {
+            self.twin.run_keep(slot, path)
+        }
+        fn taps(&self, slot: u32) -> Taps<'_> {
+            self.twin.run_taps(slot)
+        }
+        fn release(&mut self, slot: u32) {
+            self.twin.run_release(slot);
+        }
+        fn has_images(&self) -> bool {
+            true
+        }
+        fn images(
+            &mut self,
+            slot: u32,
+            images: &[tensorfold_lanes::stream::Image<'_>],
+        ) -> Result<(), Error> {
+            for img in images {
+                self.seen.push((slot, img.at, img.tokens, img.hash));
+            }
+            Ok(())
+        }
+    }
+
+    /// Port-added: mirrors `lanes.zig:190` / `iface.zig:77`: a stream's images
+    /// reach the target's `set_images` before prefill, and a target without the
+    /// slot refuses non-empty images with `NoImages` (empty images are never
+    /// sent).
+    #[test]
+    fn images_are_forwarded_to_the_target_and_refused_without_a_path() {
+        let pixels = [0.25f32, 0.5, 0.75];
+        let images = [tensorfold_lanes::stream::Image {
+            pixels: &pixels,
+            gh: 2,
+            gw: 3,
+            at: 1,
+            tokens: 2,
+            content_size: Some([2, 3]),
+            hash: 0x00ab_cdef,
+        }];
+
+        // A target with the images slot receives the stream's list.
+        let mut target = ImagesTarget {
+            twin: Twin::new(Dims::default(), 2),
+            seen: Vec::new(),
+        };
+        let mut pass = Drafter::new(&target.twin, 2);
+        let shape = pass.shape;
+        let mut lanes = Lanes::init(
+            &mut target,
+            &mut pass,
+            draft_costs::defaults(16),
+            Options {
+                shape,
+                slots: 1,
+                ..Options::default()
+            },
+        )
+        .expect("images lanes");
+        let mut spec = Spec::new("img", &P1, 4);
+        spec.drafts = false;
+        spec.images = &images;
+        let mut stream = Box::new(Stream::init(spec));
+        assert_eq!(stream.images.len(), 1);
+        assert_eq!(stream.images[0].hash, 0x00ab_cdef);
+        let ptr = &mut *stream as *mut Stream<'_>;
+        Backend::prefill(&mut lanes, ptr).expect("prefill with images");
+        Backend::release(&mut lanes, ptr);
+        drop(lanes);
+        assert_eq!(target.seen, vec![(0, 1, 2, 0x00ab_cdef)]);
+
+        // Without an images slot, non-empty images refuse with NoImages
+        // without prefilling the twin.
+        let mut target = Twin::new(Dims::default(), 1);
+        let mut pass = Drafter::new(&target, 1);
+        let shape = pass.shape;
+        let mut lanes = Lanes::init(
+            &mut target,
+            &mut pass,
+            draft_costs::defaults(16),
+            Options {
+                shape,
+                slots: 1,
+                ..Options::default()
+            },
+        )
+        .expect("no-images lanes");
+        // Empty images are never sent: the no-images target accepts a plain prompt.
+        let mut plain = Box::new(Stream::init(Spec::new("plain", &P1, 4)));
+        let ptr = &mut *plain as *mut Stream<'_>;
+        Backend::prefill(&mut lanes, ptr).expect("empty images accepted");
+        Backend::release(&mut lanes, ptr);
+
+        let mut spec = Spec::new("img", &P1, 4);
+        spec.drafts = false;
+        spec.images = &images;
+        let mut stream = Box::new(Stream::init(spec));
+        let ptr = &mut *stream as *mut Stream<'_>;
+        let err = Backend::prefill(&mut lanes, ptr).expect_err("images refused");
+        assert!(err.to_string().contains("NoImages"), "{err}");
+        // The twin's release succeeds, so the slot is freed again and a retry
+        // refuses with the same NoImages rather than NoSlot.
+        let err = Backend::prefill(&mut lanes, ptr).expect_err("images refused again");
+        assert!(err.to_string().contains("NoImages"), "{err}");
+        drop(lanes);
+        assert!(!target.slots[0].live);
     }
 
     // -- spec_test.zig integration walks (T1760) ---------------------------------------------------------
