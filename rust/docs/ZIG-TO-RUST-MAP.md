@@ -10833,3 +10833,7 @@ DeepSeek V4.1 `draft_branches` (Resolver window/keep/map/clear, Chains trait, Se
 ## Gate follow-up to the three-thousand-two-hundred-and-ninety-eighth and three-thousand-two-hundred-and-ninety-ninth tranches
 
 T1638–T1639 were gated on `port-t1638-deepseek-draft-branches` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10019 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-first tranche of the synced census -- HIP affine stream tile selection/variant)
+
+HIP `stream_pick` (row_tile, pick, Tile, Variant/variant, affine stream constants) with all 6 mirrored upstream host tests; hip stream_pick 6 passed (ADR-348). Gaps: stream kernel launches and stream_variant device Function overrides.
