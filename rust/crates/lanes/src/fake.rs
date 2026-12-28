@@ -430,7 +430,7 @@ impl Fake {
             if marks.contains(&(at as u32)) && has_hook {
                 if let Some(hook) = &mut stream.reuse.hook {
                     // Safety: the mark hook re-enters the host with this stream.
-                    hook(s, at as u32);
+                    hook.at(s, at as u32);
                 }
             }
         }
@@ -1097,6 +1097,7 @@ impl Backend for Fake {
             row_bytes: 4,
             device: 0,
             ready: None,
+            normalized: None,
         })
     }
 

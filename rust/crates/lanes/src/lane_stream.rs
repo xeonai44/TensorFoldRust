@@ -15,7 +15,7 @@ use tensorfold_engine::Id;
 use crate::lane_host::{Job, LaneHost, MIN_MATCH};
 use crate::proposer::{Params, SuffixLookup};
 use crate::recall;
-use crate::stream::{Reuse, Spec, Stream};
+use crate::stream::{MarkHook, Reuse, Spec, Stream};
 use tensorfold_engine::Request;
 
 /// Upstream names every lane-core stream this (`lane_host.zig:346`).
@@ -170,7 +170,7 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
                     saved: saved.unwrap_or(std::ptr::null_mut()),
                     at,
                     marks,
-                    hook: Some(Box::new({
+                    hook: Some(MarkHook::new({
                         let host = Arc::clone(h);
                         let job = Arc::clone(job);
                         move |stream: *mut Stream, at: u32| {

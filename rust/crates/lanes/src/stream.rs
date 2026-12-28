@@ -132,9 +132,39 @@ pub trait CancelCheck {
 
 /// Called between prompt chunks, the pass standing at `at` (the GPU done with the
 /// chunk that ends there). Upstream: `stream.zig:87  MarkHook` — the port keeps the
-/// same ctx+fn pair as a closure, because the hook re-enters the host with the
-/// stream.
-pub type MarkHook<'a> = Box<dyn FnMut(*mut Stream, u32) + 'a>;
+/// same ctx+fn pair as closures, because the hook re-enters the host with the
+/// stream. `at` is a completed mark; `interrupted` is the cancellation path
+/// (`stream.zig:397 keepInterruptedPrefill`) and falls back to `at` when unset.
+pub struct MarkHook<'a> {
+    pub at: MarkFn<'a>,
+    pub interrupted: Option<MarkFn<'a>>,
+}
+
+/// One mark-hook closure: the stream pointer re-enters the host with the mark.
+pub type MarkFn<'a> = Box<dyn FnMut(*mut Stream, u32) + 'a>;
+
+impl<'a> MarkHook<'a> {
+    /// A mark hook with the upstream default `interrupted: null` (fall back to `at`).
+    pub fn new(at: impl FnMut(*mut Stream, u32) + 'a) -> Self {
+        MarkHook {
+            at: Box::new(at),
+            interrupted: None,
+        }
+    }
+
+    /// Upstream: `hook.at(hook.ptr, s, at)`.
+    pub fn at(&mut self, s: *mut Stream, at: u32) {
+        (self.at)(s, at);
+    }
+
+    /// Upstream: `(hook.interrupted orelse hook.at)(hook.ptr, s, at)`.
+    pub fn interrupted(&mut self, s: *mut Stream, at: u32) {
+        match self.interrupted.as_mut() {
+            Some(f) => f(s, at),
+            None => (self.at)(s, at),
+        }
+    }
+}
 
 /// A kept prompt state the backend restores before its prompt pass
 /// (core/prompt_cache.zig — Phase 2), and where it keeps new ones. Upstream:
@@ -449,6 +479,8 @@ impl<'a> Stream<'a> {
         let think_open = spec
             .think_open
             .unwrap_or(spec.think_budget > 0 || (spec.loop_guard && spec.think_end >= 0));
+        // a kept prefix is filled from the start (stream.zig:293)
+        let initial_fill = if spec.reuse.saved.is_null() { 0 } else { spec.reuse.at };
         let mut context = Vec::with_capacity(spec.prompt.len());
         context.extend_from_slice(spec.prompt);
         let mut s = Stream {
@@ -541,7 +573,7 @@ impl<'a> Stream<'a> {
             penalties: spec.penalties,
             problem: "",
             proposal_depth: None,
-            fill_at: std::sync::atomic::AtomicU32::new(0),
+            fill_at: std::sync::atomic::AtomicU32::new(initial_fill),
             settle_step: false,
         };
         // under a grammar a forced close ends at the think end: the grammar
@@ -628,6 +660,18 @@ impl<'a> Stream<'a> {
         match &mut self.cancel_check {
             Some(c) => c.is_cancelled(),
             None => false,
+        }
+    }
+
+    /// Keep a completed, resumable prompt prefix before cancellation releases the
+    /// backend's state. Upstream: `stream.zig:397  keepInterruptedPrefill`.
+    pub fn keep_interrupted_prefill(&mut self, at: u32) {
+        if at <= self.cached || at as usize >= self.prompt_len {
+            return;
+        }
+        let sp: *mut Stream<'a> = self;
+        if let Some(hook) = self.reuse.hook.as_mut() {
+            hook.interrupted(sp, at);
         }
     }
 

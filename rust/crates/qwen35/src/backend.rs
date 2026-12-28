@@ -239,7 +239,7 @@ impl Backend for Metal {
             // (backend.zig:310)
             if let Some(hook) = hook.as_mut() {
                 if marks.contains(&(at as u32)) {
-                    hook(s, at as u32);
+                    hook.at(s, at as u32);
                 }
             }
         }

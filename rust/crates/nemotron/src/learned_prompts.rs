@@ -159,7 +159,7 @@ pub fn probe(b: &mut Metal) -> Result<u64, Error> {
     let drafts = unsafe { &*b_erased }.head.is_some();
     let reuse = tensorfold_lanes::stream::Reuse {
         marks,
-        hook: Some(Box::new(move |s: *mut Stream, mark: u32| {
+        hook: Some(tensorfold_lanes::stream::MarkHook::new(move |s: *mut Stream, mark: u32| {
             // Safety: the hook's state, alive through the pass.
             let state = unsafe { &mut *hook_ptr };
             // Safety: the registered Box's cache; the save's borrow

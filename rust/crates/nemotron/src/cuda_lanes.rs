@@ -508,7 +508,7 @@ impl<'a, 'd> Backend for Cuda<'a, 'd> {
             // invariant through the pass.
             let stream: &mut Stream<'_> = unsafe { &mut *s };
             if let Some(hook) = stream.reuse.hook.as_mut() {
-                hook(s, at);
+                hook.at(s, at);
             }
         };
         let mut keep: Option<Keep<'_>> = if marks.is_empty() {

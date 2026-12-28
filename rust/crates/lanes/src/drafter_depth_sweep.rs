@@ -239,6 +239,7 @@ fn run<'s, H: Harness<'s> + ?Sized>(
                     row_bytes: 0,
                     device: 0,
                     ready: None,
+                    normalized: None,
                 },
                 start: 0,
                 follow: Vec::new(),
@@ -702,6 +703,7 @@ mod tests {
                 dtype: Dtype::U32,
                 device: 0,
                 ready: None,
+                normalized: None,
             };
             Step {
                 features: f,
