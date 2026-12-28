@@ -3301,3 +3301,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the shared host row sampler beside `sampling::choose` in the lanes crate using its `Sampling` type, so HIP families share one implementation and test suite.
 
 **Consequences:** Logit-row widening, argmax/mask semantics, keyed candidate draws and MTP softmax confidence values are gated in Rust over f16/bf16 rows.
+
+## ADR-354: HIP serve cancel checkpoints (`poll`, `drain`, layer edges) are ported
+
+**Context:** T1657 added `tensorfold_lanes::serve_cancel`, a port of `zig/src/hip_serve/cancel.zig` (155 lines): `CancelError` (`Cancelled`, stream error text), safe `SyncStream`/`EdgeEvent` traits, `poll` over `&mut dyn CancelCheck`, `drain` (null hook neither syncs nor polls; a hook synchronizes then polls and propagates sync failure unpolled), and `Layers` (`edge` with no events drains the stream at each edge then polls; with two events records the current edge, waits on the previous edge's event, increments the edge counter/polls, and on cancel drains the queued layer before returning `Cancelled`). The raw pointer/function hook and comptime event become trait objects/generics. Mirrored all five upstream host tests (null hook, drain-before-poll/cancel, failed sync unpolled, two-event alternating waits and only-cancel drain, drain-mode layer edges). lanes serve_cancel 5 passed; strict clippy clean. Gaps: tower/stream device synchronization and cancellation plumbing in HIP families.
+
+**Decision:** Port the shared cancellation checkpoint semantics into the lanes crate beside `CancelCheck` using safe shared-state test hooks and generic layer events.
+
+**Consequences:** Long prompt-chunk cancellation checkpoints, drain ordering, sync-before-poll guarantees and idle-buffer unwind behavior are gated in Rust.
