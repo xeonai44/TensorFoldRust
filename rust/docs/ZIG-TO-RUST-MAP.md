@@ -11085,3 +11085,11 @@ Mirrored upstream `observe_rows_test.zig` witness-serve test in `myelin::widen` 
 ## Gate follow-up to the three-thousand-three-hundred-and-thirty-third tranche
 
 T1733–T1734 were gated on `port-t1733-myelin-observe-rows-test` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10098 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-thirty-fourth tranche of the synced census -- DeepSeek draft-lanes CPU Twin/Drafter)
+
+DeepSeek V4.1 `draft_twin` full CPU port (Dims/Slot/Model/Twin, rows_of tree/chain/masks, Target+NoHistory, serial/eos/sampling, Drafter rings/tags/w1/w2/cw, markov_heads, ingest/reset, begin/collect, propose chain; Taps safe data slice) with 3 port-added tests; deepseekv41 draft_twin 3 passed (ADR-380). Gaps: lanes/policy/drive/lane helpers and 32 upstream integration tests.
+
+## Gate follow-up to the three-thousand-three-hundred-and-thirty-fourth tranche
+
+T1737–T1738 were gated on `port-t1735-draft-twin` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10101 passed / 0 failed / 19 ignored.
