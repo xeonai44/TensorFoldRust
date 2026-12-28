@@ -70,6 +70,9 @@ pub enum JobError {
     Foreign,
     UnsupportedSessionVersion,
     ChecksumMismatch,
+    /// The borrowed inline runner was handed an owned store task; run it
+    /// through [`Job::run_task`]/[`Runner::submit_task`] with a page store.
+    TaskNeedsStore,
     /// A refusal that only has its text (the legacy `finish` path and other
     /// job-level messages).
     Other(String),
@@ -92,6 +95,7 @@ impl From<&DiskError> for JobError {
             DiskError::Foreign => JobError::Foreign,
             DiskError::UnsupportedSessionVersion => JobError::UnsupportedSessionVersion,
             DiskError::ChecksumMismatch => JobError::ChecksumMismatch,
+            DiskError::TaskNeedsStore => JobError::TaskNeedsStore,
         }
     }
 }
@@ -131,6 +135,7 @@ impl std::fmt::Display for JobError {
             JobError::Foreign => f.write_str("Foreign"),
             JobError::UnsupportedSessionVersion => f.write_str("UnsupportedSessionVersion"),
             JobError::ChecksumMismatch => f.write_str("ChecksumMismatch"),
+            JobError::TaskNeedsStore => f.write_str("TaskNeedsStore"),
             JobError::Other(e) => f.write_str(e),
         }
     }
@@ -144,12 +149,23 @@ impl std::error::Error for JobError {}
 /// Upstream: `Job`'s `state`, `err`, `started_ns`, `elapsed_ns` and `size`
 /// fields (the `anyerror` becomes [`JobError`]; the monotonic i96 becomes u64
 /// nanoseconds, with the live path timed by [`Instant`]).
+/// Which clock a running job was started on; one active clock at a time.
+#[derive(Clone, Copy, Debug, Default)]
+enum StartClock {
+    /// No `start` call was recorded.
+    #[default]
+    Unset,
+    /// The deterministic explicit-nanosecond clock.
+    Explicit(u64),
+    /// The monotonic instant clock.
+    Instant(Instant),
+}
+
 #[derive(Debug, Default)]
 pub struct JobState {
     state: AtomicU8,
     err: Mutex<Option<JobError>>,
-    started_ns: AtomicU64,
-    started: Mutex<Option<Instant>>,
+    clock: Mutex<StartClock>,
     elapsed_ns: AtomicU64,
     /// The park's written size.
     size: AtomicU64,
@@ -176,30 +192,43 @@ impl JobState {
     }
 
     /// Marks the job running at an explicit `started_ns` (the deterministic
-    /// clock the port's walk uses).
+    /// clock the port's walk uses), replacing any instant start. A finished
+    /// job is not revived.
     ///
     /// Upstream: `jobs.zig:56  fn run`'s start.
     pub fn start(&self, started_ns: u64) {
-        self.started_ns.store(started_ns, Ordering::Relaxed);
-        *self.started.lock().expect("job start lock") = None;
+        if self.done() {
+            return;
+        }
+        *self.clock.lock().expect("job start lock") = StartClock::Explicit(started_ns);
         self.state.store(State::Running as u8, Ordering::Release);
     }
 
-    /// Marks the job running at the monotonic instant `started`.
+    /// Marks the job running at the monotonic instant `started`, replacing any
+    /// explicit start. A finished job is not revived.
     ///
     /// Upstream: `jobs.zig:56  fn run`'s start (`Io.Clock.awake.now`).
     pub fn start_instant(&self, started: Instant) {
-        *self.started.lock().expect("job start lock") = Some(started);
+        if self.done() {
+            return;
+        }
+        *self.clock.lock().expect("job start lock") = StartClock::Instant(started);
         self.state.store(State::Running as u8, Ordering::Release);
     }
 
+    /// Records the first terminal transition only: once `Done` or `Failed`,
+    /// later calls leave the state, error, size and elapsed time untouched so
+    /// the kept first error always agrees with the state.
     fn record(&self, err: Option<JobError>, size: u64, elapsed_ns: u64) {
         let failed = err.is_some();
-        if let Some(e) = err {
-            let mut slot = self.err.lock().expect("job error lock");
-            if slot.is_none() {
-                *slot = Some(e);
-            }
+        let mut slot = self.err.lock().expect("job error lock");
+        if matches!(self.state(), State::Done | State::Failed) {
+            return;
+        }
+        if let Some(e) = err
+            && slot.is_none()
+        {
+            *slot = Some(e);
         }
         self.size.store(size, Ordering::Relaxed);
         self.elapsed_ns.store(elapsed_ns, Ordering::Relaxed);
@@ -209,25 +238,39 @@ impl JobState {
         );
     }
 
+    fn elapsed_explicit(&self, now_ns: u64) -> u64 {
+        match *self.clock.lock().expect("job start lock") {
+            StartClock::Explicit(started) => now_ns.saturating_sub(started),
+            // no start or a mismatched clock: never derive a bogus huge span
+            StartClock::Unset | StartClock::Instant(_) => 0,
+        }
+    }
+
+    fn elapsed_instant(&self, now: Instant) -> u64 {
+        match *self.clock.lock().expect("job start lock") {
+            StartClock::Instant(started) => {
+                u64::try_from(now.saturating_duration_since(started).as_nanos()).unwrap_or(u64::MAX)
+            }
+            // no start or a mismatched clock: never derive a bogus huge span
+            StartClock::Unset | StartClock::Explicit(_) => 0,
+        }
+    }
+
     /// Marks the job finished at an explicit `now_ns`: its error (the first
     /// kept, as text through the legacy carrier) and the park's size.
     ///
     /// Upstream: `jobs.zig:66  fn run`'s end.
     pub fn finish(&self, err: Option<String>, size: u64, now_ns: u64) {
-        let started = self.started_ns.load(Ordering::Relaxed);
-        self.record(
-            err.map(JobError::Other),
-            size,
-            now_ns.saturating_sub(started),
-        );
+        let elapsed = self.elapsed_explicit(now_ns);
+        self.record(err.map(JobError::Other), size, elapsed);
     }
 
     /// Marks the job finished at an explicit `now_ns` with a typed error.
     ///
     /// Upstream: `jobs.zig:66  fn run`'s end.
     pub fn finish_error(&self, err: Option<JobError>, size: u64, now_ns: u64) {
-        let started = self.started_ns.load(Ordering::Relaxed);
-        self.record(err, size, now_ns.saturating_sub(started));
+        let elapsed = self.elapsed_explicit(now_ns);
+        self.record(err, size, elapsed);
     }
 
     /// Marks the job finished at `now`: its typed error (the first kept), the
@@ -235,10 +278,7 @@ impl JobState {
     ///
     /// Upstream: `jobs.zig:65  j.elapsed_ns = Io.Clock.awake.now(io) - t0`.
     pub fn finish_instant(&self, err: Option<JobError>, size: u64, now: Instant) {
-        let started = *self.started.lock().expect("job start lock");
-        let elapsed = started.map_or(0, |t0| {
-            u64::try_from(now.saturating_duration_since(t0).as_nanos()).unwrap_or(u64::MAX)
-        });
+        let elapsed = self.elapsed_instant(now);
         self.record(err, size, elapsed);
     }
 
@@ -275,6 +315,9 @@ pub struct ParkTask {
     pub key: Digest,
     /// The delta base and the first page this file leads with.
     pub base: Option<Digest>,
+    /// Disk record id of `base` held while this park is unsettled (released
+    /// exactly once by record id, never by re-looking up the key).
+    pub base_hold: Option<u32>,
     pub tag: u32,
     /// The entry's content kind (upstream `WriteSrc.kind`).
     pub kind: u32,
@@ -370,6 +413,10 @@ pub struct RestoreTask {
     pub entry: u32,
     /// The slot it fills.
     pub slot: u32,
+    /// The entry's key and position at begin time (settle verifies the id
+    /// still names this live entry before mutating slots, index or stats).
+    pub key: Digest,
+    pub pos: u64,
     /// Files base first.
     pub extents: Vec<Extent>,
     /// Per family: the slot's family-tensor pages for logical pages
@@ -450,6 +497,10 @@ pub struct Job<'a> {
     pub blobs: Vec<OwnedBlob>,
     /// Owned task payload when the job is queued by the store.
     pub task: Option<Task>,
+    /// Park: the disk record id of the held delta base, if any. Kept on the
+    /// job as well as the task so cleanup still releases it if the task is
+    /// stale or mismatched.
+    pub base_hold: Option<u32>,
 }
 
 impl Default for Job<'_> {
@@ -469,28 +520,49 @@ impl Default for Job<'_> {
             lists: Vec::new(),
             blobs: Vec::new(),
             task: None,
+            base_hold: None,
         }
     }
 }
 
 impl Job<'_> {
-    /// Runs the job's file I/O now, recording its outcome.
+    /// Takes the held delta-base record id out of the job/task, so a settle
+    /// or cleanup releases the exact record once.
+    pub fn take_base_hold(&mut self) -> Option<u32> {
+        let from_task = match self.task.as_mut() {
+            Some(Task::Park(task)) => task.base_hold.take(),
+            _ => None,
+        };
+        let from_job = self.base_hold.take();
+        from_task.or(from_job)
+    }
+
+    /// Runs the job's borrowed file I/O now, recording its outcome.
+    ///
+    /// This is the legacy inline path (`src`/`sink`); a job carrying an owned
+    /// [`Task`] needs the store's page store and families and refuses with
+    /// [`DiskError::TaskNeedsStore`] here — run it through [`Job::run_task`]
+    /// or [`Runner::submit_task`] instead.
     ///
     /// Upstream: `jobs.zig:55  fn run`.
     ///
     /// # Errors
-    /// The disk's or the sink's refusal.
+    /// The disk's or the sink's refusal, or [`DiskError::TaskNeedsStore`].
     pub fn run(&mut self, disk: &mut Disk<'_>) -> Result<(), DiskError> {
         let t0 = Instant::now();
         self.state.start_instant(t0);
-        let result = match self.kind {
-            Kind::Park => match &mut self.src {
-                Some(src) => disk.write_file(src).map(|n| {
-                    self.size = n;
-                }),
-                None => Err(DiskError::BadHeader),
-            },
-            Kind::Restore => self.restore(disk),
+        let result = if self.task.is_some() {
+            Err(DiskError::TaskNeedsStore)
+        } else {
+            match self.kind {
+                Kind::Park => match &mut self.src {
+                    Some(src) => disk.write_file(src).map(|n| {
+                        self.size = n;
+                    }),
+                    None => Err(DiskError::BadHeader),
+                },
+                Kind::Restore => self.restore(disk),
+            }
         };
         self.state.finish_instant(
             result.as_ref().err().map(JobError::from),
@@ -579,15 +651,38 @@ impl Runner {
         Runner
     }
 
-    /// Runs a job now.
+    /// Runs a borrowed legacy job (`src`/`sink`) now.
+    ///
+    /// Owned [`Task`] payloads need the page store and families and are
+    /// refused here with [`DiskError::TaskNeedsStore`]; use
+    /// [`Runner::submit_task`] for those.
     ///
     /// Upstream: `jobs.zig:114  pub fn submit` (the null-thread path; the
     /// threaded path follows with the Disk sharing).
     ///
     /// # Errors
-    /// The job's refusal.
+    /// The job's refusal, or [`DiskError::TaskNeedsStore`].
     pub fn submit(&self, disk: &mut Disk<'_>, job: &mut Job<'_>) -> Result<(), DiskError> {
         job.run(disk)
+    }
+
+    /// Runs a job's owned [`Task`] payload now through the page store and
+    /// family layout (the store's queue settles with this).
+    ///
+    /// # Errors
+    /// The disk's, page store's or payload's refusal.
+    #[expect(clippy::too_many_arguments, reason = "mirrors the job's runtime inputs")]
+    pub fn submit_task(
+        &self,
+        disk: &mut Disk<'_>,
+        store: &mut dyn PageStore,
+        families: &[Family<'_>],
+        page: u32,
+        world: u32,
+        rank: u32,
+        job: &mut Job<'_>,
+    ) -> Result<(), DiskError> {
+        job.run_task(disk, store, families, page, world, rank)
     }
 
     /// Waits for a job: an inline one is already done.
@@ -790,6 +885,7 @@ mod tests {
             entry: 7,
             key: [5; 16],
             base: None,
+            base_hold: None,
             tag: 0,
             kind: 0,
             page: 256,
@@ -820,6 +916,8 @@ mod tests {
         let restore = RestoreTask {
             entry: 7,
             slot: 0,
+            key: [5; 16],
+            pos: 2,
             extents: vec![Extent { key: [5; 16], first_page: 0, lo: 0, hi: 2 }],
             lists: Vec::new(),
         };
@@ -834,6 +932,185 @@ mod tests {
             back.restored.as_ref().unwrap().blobs,
             vec![OwnedBlob { name: "taps".into(), bytes: vec![4, 5, 6] }]
         );
+        drop(d);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: only the first terminal transition counts; a
+    /// later finish (failure after success, success after failure, different
+    /// error/size/time) leaves state, error, size and elapsed untouched, and a
+    /// start after done does not revive the job.
+    #[test]
+    fn only_the_first_terminal_finish_sets_state_error_size_and_elapsed() {
+        let failed = JobState::new();
+        failed.start(100);
+        failed.finish(Some("BadHeader".to_string()), 4096, 250);
+        assert_eq!((failed.state(), failed.err(), failed.size(), failed.elapsed_ns()), (State::Failed, Some("BadHeader".to_string()), 4096, 150));
+        failed.finish(Some("Truncated".to_string()), 0, 300);
+        failed.finish(None, 77, 999);
+        failed.finish_error(Some(JobError::NoBase), 1, 500);
+        assert_eq!(failed.state(), State::Failed);
+        assert_eq!(failed.error(), Some(JobError::Other("BadHeader".to_string())));
+        assert_eq!(failed.err(), Some("BadHeader".to_string()));
+        assert_eq!((failed.size(), failed.elapsed_ns()), (4096, 150));
+        failed.start(5);
+        failed.start_instant(Instant::now());
+        assert_eq!(failed.state(), State::Failed);
+
+        let done = JobState::new();
+        done.start(10);
+        done.finish(None, 512, 20);
+        assert_eq!((done.state(), done.err(), done.size(), done.elapsed_ns()), (State::Done, None, 512, 10));
+        // a later failure must not flip Done to Failed nor add an error
+        done.finish_error(Some(JobError::Truncated), 0, 40);
+        done.finish(Some("late".to_string()), 1, 50);
+        assert_eq!((done.state(), done.error(), done.size(), done.elapsed_ns()), (State::Done, None, 512, 10));
+        done.start(1);
+        assert_eq!(done.state(), State::Done);
+
+        // a finish after an Instant start and after a second start keeps the
+        // first Instant terminal record
+        let instant = JobState::new();
+        let t0 = Instant::now();
+        instant.start_instant(t0);
+        instant.finish_instant(Some(JobError::Truncated), 64, t0 + Duration::from_nanos(250));
+        instant.finish_instant(None, 0, t0 + Duration::from_nanos(9999));
+        instant.finish_error(None, 0, 5000);
+        assert_eq!(
+            (instant.state(), instant.error(), instant.size(), instant.elapsed_ns()),
+            (State::Failed, Some(JobError::Truncated), 64, 250)
+        );
+    }
+
+    /// The port adds this walk: mixed explicit/Instant clocks never derive a
+    /// stale huge span; the last start alone defines the active clock and a
+    /// mismatched finish clock records zero elapsed.
+    #[test]
+    fn mixed_explicit_and_instant_clocks_do_not_produce_stale_elapsed() {
+        let t0 = Instant::now();
+        // explicit start then Instant finish: no huge now_ns - stale start
+        let a = JobState::new();
+        a.start(100);
+        a.finish_instant(None, 8, t0 + Duration::from_nanos(50));
+        assert_eq!((a.state(), a.elapsed_ns()), (State::Done, 0));
+
+        // Instant start then explicit finish: no huge explicit now - stale zero
+        let b = JobState::new();
+        b.start_instant(t0);
+        b.finish(None, 8, 1_000_000);
+        assert_eq!((b.state(), b.elapsed_ns()), (State::Done, 0));
+        let c = JobState::new();
+        c.start_instant(t0);
+        c.finish_error(None, 8, 1_000_000);
+        assert_eq!((c.state(), c.elapsed_ns()), (State::Done, 0));
+
+        // an explicit start replaces the Instant start, so the Instant finish
+        // refuses to mix instead of subtracting an Instant from an explicit one
+        let d = JobState::new();
+        d.start_instant(t0);
+        d.start(40);
+        d.finish_instant(None, 3, t0 + Duration::from_nanos(999));
+        assert_eq!((d.state(), d.elapsed_ns()), (State::Done, 0));
+        // and the explicit finish uses only the replacement explicit start
+        let e = JobState::new();
+        e.start_instant(t0);
+        e.start(40);
+        e.finish(None, 3, 65);
+        assert_eq!((e.state(), e.elapsed_ns()), (State::Done, 25));
+
+        // an Instant start replaces the explicit start, so a late explicit
+        // finish does not use the stale explicit value and Instant elapsed is
+        // measured from the instant alone
+        let f = JobState::new();
+        f.start(100);
+        f.start_instant(t0);
+        f.finish(None, 3, 1000);
+        assert_eq!((f.state(), f.elapsed_ns()), (State::Done, 0));
+        let g = JobState::new();
+        g.start(100);
+        g.start_instant(t0);
+        g.finish_instant(None, 3, t0 + Duration::from_nanos(77));
+        assert_eq!((g.state(), g.elapsed_ns()), (State::Done, 77));
+    }
+
+    /// The port adds this walk: the legacy borrowed runner refuses an owned
+    /// task with the distinct `TaskNeedsStore` error instead of misleading
+    /// `BadHeader`, records that error on the job, and `submit_task` runs it.
+    #[test]
+    fn borrowed_runner_refuses_an_owned_task_with_a_distinct_error() {
+        use crate::session_disk::Options;
+        use crate::session_pagestore::Error as StoreError;
+        struct NoStore;
+        impl PageStore for NoStore {
+            fn read(&mut self, _fam: u32, _pages: &[u32], _dst: &mut [u8]) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn write(&mut self, _fam: u32, _pages: &[u32], _src: &[u8]) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn copy_page(&mut self, _fam: u32, _src: u32, _dst: u32) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn fence(&mut self) -> Result<u64, StoreError> {
+                Ok(0)
+            }
+            fn wait_fence(&mut self, _token: u64) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn publish(&mut self) -> Result<(), StoreError> {
+                Ok(())
+            }
+        }
+        let root = std::env::temp_dir().join(format!("tf-jobs-owned-refusal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let mut d = Disk::open(Options { root: &root_text, world: 1, ..Options::default() }).unwrap();
+        let task = ParkTask {
+            entry: 1,
+            key: [8; 16],
+            base: None,
+            base_hold: None,
+            tag: 0,
+            kind: 0,
+            page: 256,
+            pos: 2,
+            first_page: 0,
+            npages: 2,
+            ids: vec![1, 2],
+            lists: Vec::new(),
+            blobs: Vec::new(),
+            fence: 0,
+            measure: 0,
+        };
+        let mut job = Job {
+            kind: Kind::Park,
+            entry: 1,
+            task: Some(Task::Park(task)),
+            ..Job::default()
+        };
+        let r = Runner::init();
+        let err = r.submit(&mut d, &mut job).unwrap_err();
+        assert!(matches!(err, DiskError::TaskNeedsStore), "unexpected error: {err}");
+        assert_eq!(job.state.state(), State::Failed);
+        assert_eq!(job.state.error(), Some(JobError::TaskNeedsStore));
+        assert_eq!(job.state.err(), Some("TaskNeedsStore".to_string()));
+        assert_ne!(job.state.error(), Some(JobError::BadHeader));
+        // a fresh owned job runs through the task path
+        let mut store = NoStore;
+        let task2 = ParkTask {
+            entry: 2,
+            key: [9; 16],
+            ..ParkTask::default()
+        };
+        let mut fresh = Job {
+            kind: Kind::Park,
+            entry: 2,
+            task: Some(Task::Park(task2)),
+            ..Job::default()
+        };
+        r.submit_task(&mut d, &mut store, &[], 256, 1, 0, &mut fresh).unwrap();
+        assert_eq!(fresh.state.state(), State::Done);
+        assert!(fresh.size > 0);
         drop(d);
         std::fs::remove_dir_all(&root).unwrap();
     }

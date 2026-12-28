@@ -11121,3 +11121,11 @@ DeepSeek V4.1 `draft_drive` (port of `drive.zig`: `Generated`, `NoDraft`, `Oracl
 ## Gate follow-up to the three-thousand-three-hundred-and-thirty-seventh and thirty-eighth tranches
 
 T1746–T1747 were gated on `port-t1746-draft-lanes` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10113 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-thirty-ninth tranche of the synced census -- session tier runner Tranche 1 audit hardening)
+
+T1748–T1749: `session_jobs.rs`/`session_store.rs` audit fixes — first-terminal-only `JobState` with one active explicit/`Instant` clock, distinct `TaskNeedsStore` for owned tasks on the borrowed runner plus `Runner::submit_task`, exact-record delta base holds on `ParkTask`/`Job`, busy `Extra.job` marks for pending parks and restores with `DropError::Busy`, `begin_restore` pre-mapping `NoPages`/`Busy` refusal, full restore rollback (slot truncate + origin clear + truncate-error propagation + mark clear), `deinit` releasing pending restore slots/reservations, entry live/key/pos validation and task-mismatch non-stranding in settle paths, async restore handle payload validation/clone consumption (`HandleMismatch`), and documented inline-deferred `async_io`/`evict` error-fidelity semantics in ADR-384. Added/extended port-added tests (session_jobs 7 passed, session_store 27 passed; affected kv host walks 1/2/1/1 passed; strict core clippy clean). Gaps: real tier thread/shared Disk (ADR-070), background wait/condvar.
+
+## Gate follow-up to the three-thousand-three-hundred-and-thirty-ninth tranche (session tier runner Tranche 1 audit hardening)
+
+T1748–T1749 were gated on `port-t1748-session-audit` together with the merged draft-lanes backend/policy/drive port with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10122 passed / 0 failed / 19 ignored.

@@ -218,6 +218,11 @@ pub enum Error {
     UnsupportedSessionVersion,
     /// A chunk digest does not match the header.
     ChecksumMismatch,
+    /// A job carries an owned store task and needs the page store: run it
+    /// through [`crate::session_jobs::Job::run_task`] or
+    /// [`crate::session_jobs::Runner::submit_task`], not the borrowed
+    /// [`crate::session_jobs::Job::run`] path.
+    TaskNeedsStore,
 }
 
 impl std::fmt::Display for Error {
@@ -237,6 +242,7 @@ impl std::fmt::Display for Error {
             Error::Foreign => f.write_str("Foreign"),
             Error::UnsupportedSessionVersion => f.write_str("UnsupportedSessionVersion"),
             Error::ChecksumMismatch => f.write_str("ChecksumMismatch"),
+            Error::TaskNeedsStore => f.write_str("TaskNeedsStore"),
         }
     }
 }
