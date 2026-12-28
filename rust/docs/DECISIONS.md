@@ -3325,3 +3325,11 @@ Upstream creates each import directory with `mkdirat` at mode 0700 and then `fch
 **Decision:** Port the pure MTP absorption sizing/proposal/overlap decisions over the existing round constants and host row view.
 
 **Consequences:** Qwen3.5 CUDA MTP prompt KV-only tile sizes, proposal skipping, batch eligibility and normalized feature overlaps are gated in Rust.
+
+## ADR-357: Tokenizer `fast_split` o200k streaming scanner is ported
+
+**Context:** T1666 added `tokenizer::fast_split`, a port of `zig/src/core/tokenizer/fast_split.zig` (307 lines): `Kind::O200k`, the exact `O200K_PATTERN`, `detect`, ASCII/Unicode classification flags (letters, numbers, space, head/tail letter classes, newline; combining marks), case-insensitive contraction matching (including U+017F long s and `'s/'t/'m/'d/'re/'ve/'ll`), branches 1-7 of the o200k Split regex (word with optional prefix/backtracking head-to-tail, digit runs up to 3, leading-space punctuation plus `\r\n/`, whitespace with newline/split rules, final codepoint fallback), `next`, and `find_safe_cut` scanning for `\n` followed by ASCII alphanumeric within bounds. Mirrored the upstream parity test against `tokenizer::regex` on all fixed edge strings and 20,000 seeded fuzzed strings (deterministic xorshift), plus a port-added `detect`/safe-cut test. core tokenizer fast_split 2 passed; strict clippy clean. Gaps: integrating the fast scanner into tokenizer split call sites (regex split remains the reference).
+
+**Decision:** Port the streaming scanner and exact safe-cut rule over the existing tokenizer unicode/regex modules and prove byte/span parity against the compiled o200k regex.
+
+**Consequences:** o200k pre-tokenization spans, contractions, Unicode category handling and parallel safe-cut points are gated in Rust against the regex reference.

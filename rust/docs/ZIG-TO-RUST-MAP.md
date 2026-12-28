@@ -10901,3 +10901,7 @@ Qwen3.5 `cuda_mtp_absorb` host subset (next_chunk_rows, proposal_needed, batch_p
 ## Gate follow-up to the three-thousand-three-hundred-and-tenth tranche
 
 T1662–T1664 were gated on `port-t1662-qwen35-mtp-absorb` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10053 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-eleventh tranche of the synced census -- tokenizer fast_split scanner)
+
+Core tokenizer `fast_split` (O200K_PATTERN/detect, flags/classify, contractions, branches 1-7, next, find_safe_cut) with upstream regex parity/fuzz test (fixed + 20k strings) and port-added detect/safe-cut test; core fast_split 2 passed (ADR-357). Gaps: wiring fast scanner into tokenizer split call sites.
