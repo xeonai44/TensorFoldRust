@@ -11049,3 +11049,7 @@ T1717–T1718 were gated on `port-t1717-myelin-hive-export` with `RUST_TEST_THRE
 ## Ported (Phase 3, three-thousand-three-hundred-and-twenty-ninth tranche of the synced census -- Myelin Hive graph endpoints)
 
 Core `myelin::hive` graphJson/inspectGraphDirJson host endpoints (block graph + model profile render, fixed non-empty-dir refusal, source-dir rebuild, error-name mapping) with port-added endpoint test; core hive 4 passed (ADR-375). Gaps: runFusionJson Metal proof execution and live GPU profile capture.
+
+## Gate follow-up to the three-thousand-three-hundred-and-twenty-ninth tranche
+
+T1721–T1722 were gated on `port-t1721-myelin-hive-graph` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10092 passed / 0 failed / 19 ignored.
