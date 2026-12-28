@@ -1,11 +1,12 @@
 //! The prompt-session store: RAM entries and their NVMe park.
 //!
 //! Port of `zig/src/sessions/store.zig` (579 lines) and the miss account of
-//! `store_miss.zig`: this is the index side; the disk, runner and pending jobs
-//! follow.
+//! `store_miss.zig`: the index side, the tier park/restore flow and the
+//! pending job queue that `settle_all` drains in submission order.
 
 use crate::prompt_radix::{self, Handed, Key, KeepState, Kept, Plan, Query, Radix, RadixError, Retained, State};
-use crate::session_disk::{Blob, OwnedBlob, WriteSrc, NONE};
+use crate::session_disk::{OwnedBlob, NONE};
+use crate::session_jobs::{Job, JobState, Kind as JobKind, ParkTask, RestoreTask, Task};
 use crate::session_pool::Origin;
 use crate::session_pagestore::PageStore;
 use crate::session_prefix::{self as prefix, Digest, Index, Look};
@@ -85,7 +86,7 @@ pub struct Extra {
     /// is redundant.
     pub covered_by: bool,
     pub kind: u32,
-    /// An unsettled park of it: the job's id.
+    /// An unsettled park of it: the pending job's token.
     pub job: Option<u32>,
     pub older: u32,
     pub newer: u32,
@@ -162,6 +163,14 @@ pub struct Miss {
 /// A pool refusal as the disk's error type (the store's shared one).
 fn pool_error(e: crate::session_pool::Error) -> crate::session_disk::Error {
     crate::session_disk::Error::Io(std::io::Error::other(e))
+}
+
+/// A synchronous park settle refusal as the disk's error type (`evict`'s).
+fn settle_error_to_disk(e: TierRestoreError) -> crate::session_disk::Error {
+    match e {
+        TierRestoreError::Disk(d) => d,
+        other => crate::session_disk::Error::Io(std::io::Error::other(other.to_string())),
+    }
 }
 
 /// How many removed entries a store remembers.
@@ -291,6 +300,8 @@ pub enum TierRestoreError {
     Pages(crate::session_pagestore::Error),
     /// The tier refused a read or index update.
     Disk(crate::session_disk::Error),
+    /// A deferred restore was already drained by `settle_all` or `deinit`.
+    NotPending,
 }
 
 impl std::fmt::Display for TierRestoreError {
@@ -303,6 +314,7 @@ impl std::fmt::Display for TierRestoreError {
             TierRestoreError::Pool(e) => write!(f, "{e}"),
             TierRestoreError::Pages(e) => write!(f, "{e}"),
             TierRestoreError::Disk(e) => write!(f, "{e}"),
+            TierRestoreError::NotPending => f.write_str("NotPending"),
         }
     }
 }
@@ -334,14 +346,28 @@ impl std::error::Error for ForgetError {}
 /// A started NVMe restore: the slot already maps the entry's pages, and
 /// [`Store::settle`] reads the extents into it and returns the bounded blobs.
 ///
-/// Upstream: the restore `Job` of `store.zig:217  pub fn beginRestore` (the
-/// port runs the tier I/O inline at settle).
+/// Upstream: the restore `Job` of `store.zig:217  pub fn beginRestore`. With
+/// `Policy.async_io` on it names a queued job (`token`), otherwise `token` is
+/// zero and `settle` runs the carried extents inline.
 #[derive(Clone, Debug)]
 pub struct RestoreJob {
     pub entry: u32,
     pub slot: u32,
     pub extents: Vec<crate::session_disk::Extent>,
     pub lists: Vec<Vec<u32>>,
+    /// The pending queue token under `async_io`; zero for the inline restore.
+    pub token: u32,
+}
+
+/// One submitted tier job waiting in `Store.pending` for its settle point.
+///
+/// Upstream: `Store.pending: std.ArrayList(*Job)` (`store.zig:110`) and the
+/// `*Job` entries it holds.
+pub struct PendingJob {
+    /// Unique pending token (also the entry's `Extra.job` for a park).
+    pub token: u32,
+    /// The owned job payload and shared state.
+    pub job: Job<'static>,
 }
 
 impl From<crate::session_pool::Error> for RestoreError {
@@ -408,6 +434,10 @@ pub struct Store<'a> {
     pub oldest: u32,
     pub newest: u32,
     pub ram_count: u32,
+    /// Submitted tier jobs awaiting their settle point (upstream `pending`).
+    pub pending: Vec<PendingJob>,
+    /// The next pending job token (never zero).
+    next_job: u32,
     /// Reused digest blocks.
     pub scratch: Vec<Digest>,
     pub stats: Stats,
@@ -457,6 +487,8 @@ impl<'a> Store<'a> {
             oldest: NONE,
             newest: NONE,
             ram_count: 0,
+            pending: Vec::new(),
+            next_job: 1,
             scratch: Vec::new(),
             stats: Stats::default(),
             removed: [Gone::default(); REMOVED],
@@ -492,6 +524,10 @@ impl<'a> Store<'a> {
     ///
     /// Upstream: `prompt_radix.zig:206  pub fn deinit`.
     pub fn deinit(&mut self) {
+        // Upstream waits on every submitted job before freeing its payload;
+        // inline-deferred jobs have not run yet, so discard them and roll back
+        // their entry marks and base holds instead.
+        self.cleanup_pending();
         if let Some(d) = self.page_disk.take() {
             d.close(self);
         }
@@ -499,9 +535,69 @@ impl<'a> Store<'a> {
             let mut at = pages_at(&mut self.radix_pages, &mut self.pool);
             t.deinit(at.get());
         }
+        if let Some(r) = self.runner.take() {
+            r.deinit();
+        }
         if let Some(d) = self.disk.take() {
             d.close();
         }
+    }
+
+    /// Discards every queued job without running its I/O, releasing the base
+    /// holds and the entries' job marks (`store.zig:133  pub fn deinit`).
+    fn cleanup_pending(&mut self) {
+        for pending in std::mem::take(&mut self.pending) {
+            if let Some(Task::Park(task)) = pending.job.task.as_ref() {
+                if let Some(base) = task.base {
+                    self.release_base_hold(base);
+                }
+                if let Some(e) = self.index.entries.get_mut(task.entry as usize)
+                    && e.extra.job == Some(pending.token)
+                {
+                    e.extra.job = None;
+                }
+            }
+        }
+    }
+
+    /// Holds a delta base while a queued park has not reached its settle
+    /// (`store.zig:305  d.get(b).?.refs += 1`).
+    fn hold_base(&mut self, base: Digest) {
+        if let Some(d) = self.disk.as_mut()
+            && let Some(&id) = d.by_key.get(&base)
+        {
+            d.recs[id as usize].refs += 1;
+        }
+    }
+
+    /// Lets a queued park's delta base hold go (`store.zig:328` on failure and
+    /// before `register` adds the dependent's own reference).
+    fn release_base_hold(&mut self, base: Digest) {
+        if let Some(d) = self.disk.as_mut()
+            && let Some(&id) = d.by_key.get(&base)
+            && d.recs[id as usize].refs > 0
+        {
+            d.recs[id as usize].refs -= 1;
+        }
+    }
+
+    /// Queues an owned job and returns its token.
+    fn enqueue_job(&mut self, job: Job<'static>) -> u32 {
+        let token = self.next_job;
+        self.next_job = self.next_job.wrapping_add(1);
+        if self.next_job == 0 {
+            self.next_job = 1;
+        }
+        self.pending.push(PendingJob { token, job });
+        token
+    }
+
+    /// Removes the pending job with `token`, if it is still queued.
+    fn take_pending(&mut self, token: u32) -> Option<PendingJob> {
+        self.pending
+            .iter()
+            .position(|p| p.token == token)
+            .map(|i| self.pending.remove(i))
     }
 
     /// The store over `disk`, parking there through the inline runner
@@ -901,6 +997,10 @@ impl<'a> Store<'a> {
     /// Starts an NVMe restore into an empty slot: the slot's pages are mapped
     /// now and [`Store::settle`] fills them. Settle before the slot runs.
     ///
+    /// With `Policy.async_io` on, the restore job is queued in `pending` and
+    /// waits for [`Store::settle`] or [`Store::settle_all`]; with it off, the
+    /// returned [`RestoreJob`] carries the work and `settle` runs it inline.
+    ///
     /// Upstream: `store.zig:217  pub fn beginRestore`.
     ///
     /// # Errors
@@ -925,30 +1025,93 @@ impl<'a> Store<'a> {
         let np = crate::session_pool::pages_for(pos, self.pool.book.page);
         let pages = self.pool.slots[slot as usize].mapped()[..np as usize].to_vec();
         let lists = self.family_lists(&pages, 0, false);
-        Ok(RestoreJob {
+        let mut restore = RestoreJob {
             entry: id,
             slot,
             extents,
             lists,
-        })
+            token: 0,
+        };
+        if self.policy.async_io {
+            let task = RestoreTask {
+                entry: id,
+                slot,
+                extents: restore.extents.clone(),
+                lists: restore.lists.clone(),
+            };
+            let job = Job {
+                state: JobState::new(),
+                kind: JobKind::Restore,
+                entry: id,
+                slot,
+                task: Some(Task::Restore(task)),
+                ..Job::default()
+            };
+            restore.token = self.enqueue_job(job);
+        }
+        Ok(restore)
     }
 
     /// Settles a restore at the plan's point: reads each extent into the
     /// slot's pages, returns the last file's blobs, updates origin/LRU/counters;
     /// on failure truncates the slot to empty and keeps its reservation.
     ///
+    /// A queued restore (`token` non-zero) is removed from `pending` and run
+    /// here; one already drained by `settle_all`/`deinit` refuses with
+    /// [`TierRestoreError::NotPending`].
+    ///
     /// Upstream: `store.zig:316  pub fn settle`.
     ///
     /// # Errors
-    /// [`TierRestoreError`] from the disk, page store or missing tier/pages.
+    /// [`TierRestoreError`] from the disk, page store, missing tier/pages or a
+    /// stale queued handle.
     pub fn settle(
         &mut self,
         job: RestoreJob,
     ) -> Result<Option<crate::session_disk::Restored>, TierRestoreError> {
-        if job.extents.is_empty() {
+        if job.token != 0 {
+            let pending = self
+                .pending
+                .iter()
+                .position(|p| p.token == job.token && p.job.kind == JobKind::Restore)
+                .map(|i| self.pending.remove(i))
+                .ok_or(TierRestoreError::NotPending)?;
+            return self.settle_restore_job(pending.job);
+        }
+        let task = RestoreTask {
+            entry: job.entry,
+            slot: job.slot,
+            extents: job.extents,
+            lists: job.lists,
+        };
+        let job = Job {
+            state: JobState::new(),
+            kind: JobKind::Restore,
+            entry: task.entry,
+            slot: task.slot,
+            task: Some(Task::Restore(task)),
+            ..Job::default()
+        };
+        self.settle_restore_job(job)
+    }
+
+    /// Runs and settles one restore job (owned payload already taken out of
+    /// `pending`). On any read or publish failure the slot is truncated back to
+    /// empty while its reservation stays.
+    ///
+    /// Upstream: `store.zig:347  settle`'s restore arm and `jobs.zig:69  restore`.
+    fn settle_restore_job(
+        &mut self,
+        mut job: Job<'static>,
+    ) -> Result<Option<crate::session_disk::Restored>, TierRestoreError> {
+        let (entry, slot, empty) = match job.task.as_ref() {
+            Some(Task::Restore(task)) => (task.entry, task.slot, task.extents.is_empty()),
+            _ => return Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader)),
+        };
+        if empty {
             return Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader));
         }
-        let restored = {
+        let outcome = {
             let Store {
                 pool, disk, pages, ..
             } = self;
@@ -957,58 +1120,51 @@ impl<'a> Store<'a> {
             let page = pool.book.page;
             let world = pool.book.world;
             let rank = pool.book.rank;
-            let refs: Vec<&[u32]> = job.lists.iter().map(Vec::as_slice).collect();
-            let mut sink = crate::session_disk_pages::ReadSink {
-                store,
-                families: pool.layout.families,
-                page,
-                world,
-                rank,
-                pages: &refs,
-            };
-            let mut out = None;
-            for (i, ext) in job.extents.iter().enumerate() {
-                let last = i + 1 == job.extents.len();
-                match d.read_file(*ext, &mut sink, last) {
-                    Ok(r) => {
-                        if last {
-                            out = r;
-                        }
-                    }
-                    Err(e) => {
-                        let _ = pool.slots[job.slot as usize].truncate(&mut pool.book, 0);
-                        return Err(TierRestoreError::Disk(e));
-                    }
-                }
-            }
-            out
+            job.run_task(d, store, pool.layout.families, page, world, rank)
         };
+        if let Err(e) = outcome {
+            // the slot as before the restore: empty, its reservation kept
+            let _ = self.pool.slots[slot as usize].truncate(&mut self.pool.book, 0);
+            return Err(TierRestoreError::Disk(e));
+        }
         let (key, pos) = {
-            let e = self.index.entry(job.entry);
+            let e = self.index.entry(entry);
             (e.key, e.pos)
         };
         if let Some(d) = self.disk.as_mut() {
             d.touch(key);
         }
-        self.touch(job.entry);
+        self.touch(entry);
         let page = self.pool.book.page;
-        self.pool.slots[job.slot as usize].origin = Some(crate::session_pool::Origin {
+        self.pool.slots[slot as usize].origin = Some(crate::session_pool::Origin {
             key,
             pages: (pos / u64::from(page)) as u32,
         });
         self.stats.hits_disk += 1;
-        Ok(restored)
+        self.stats.restore_ns += job.state.elapsed_ns();
+        Ok(job.restored.take())
     }
 
-    /// Settles every pending tier job in submission order. The port's parks
-    /// and restores run inline (ADR-070), so this is a no-op kept for the
-    /// upstream plan's call site.
+    /// Settles every pending tier job in submission order, running each
+    /// deferred job's I/O inline at this point and discarding a settled
+    /// restore's blobs (as upstream's `settleAll` does). The first failure
+    /// stops the drain, leaves later queued jobs pending, and returns its
+    /// error after the failed job's rollback has run.
     ///
     /// Upstream: `store.zig:367  pub fn settleAll`.
     ///
     /// # Errors
-    /// Never in the inline runner.
+    /// The first failed pending job's refusal.
     pub fn settle_all(&mut self) -> Result<(), TierRestoreError> {
+        while !self.pending.is_empty() {
+            let pending = self.pending.remove(0);
+            match pending.job.kind {
+                JobKind::Park => self.settle_park_job(pending.job, pending.token)?,
+                JobKind::Restore => {
+                    let _ = self.settle_restore_job(pending.job)?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1196,21 +1352,31 @@ impl<'a> Store<'a> {
         if let Some(d) = &self.disk
             && d.accepts(pos)
         {
-            self.park(id)?;
+            if let Some(token) = self.begin_park(id)? {
+                if !self.policy.async_io {
+                    let pending = self.take_pending(token).ok_or_else(|| {
+                        crate::session_disk::Error::Io(std::io::Error::other(
+                            "pending park job missing",
+                        ))
+                    })?;
+                    self.settle_park_job(pending.job, token)
+                        .map_err(settle_error_to_disk)?;
+                }
+            }
             return Ok(());
         }
         self.drop(id).map_err(pool_error)
     }
 
-    /// Writes a RAM entry to the tier and settles it in the index. The
-    /// delta-base search over the entry's origin follows; a whole entry is
-    /// written for now.
+    /// Builds a RAM entry's owned park task and queues it, marking the entry
+    /// busy with the job's token (null when a file already holds the key and
+    /// the entry just leaves RAM).
     ///
-    /// Upstream: `store.zig:271  pub fn beginPark` and `store.zig:315  pub fn settle`.
+    /// Upstream: `store.zig:272  pub fn beginPark`.
     ///
     /// # Errors
-    /// The disk's refusal.
-    fn park(&mut self, id: u32) -> Result<(), crate::session_disk::Error> {
+    /// The disk's or the bounded state's refusal while gathering the payload.
+    fn begin_park(&mut self, id: u32) -> Result<Option<u32>, crate::session_disk::Error> {
         let page = self.pool.book.page;
         let (pos, key, tag, kind, origin) = {
             let e = self.index.entry(id);
@@ -1266,53 +1432,132 @@ impl<'a> Store<'a> {
             }
             None => 0,
         };
-        let page_refs: Vec<&[u32]> = lists.iter().map(Vec::as_slice).collect();
-        let blob_refs: Vec<Blob<'_>> = blobs
-            .iter()
-            .map(|b| Blob { name: &b.name, bytes: &b.bytes })
-            .collect();
-        {
-            let Store { pool, pages, disk, .. } = self;
-            let pages = pages
-                .as_mut()
-                .ok_or_else(|| {
-                    crate::session_disk::Error::Io(std::io::Error::other("no page store"))
-                })?;
-            let disk = disk
-                .as_mut()
-                .ok_or_else(|| {
-                    crate::session_disk::Error::Io(std::io::Error::other("no disk"))
-                })?;
-            let fence = pages
+        let fence = {
+            let pages = self.pages.as_mut().ok_or_else(|| {
+                crate::session_disk::Error::Io(std::io::Error::other("no page store"))
+            })?;
+            pages
                 .fence()
-                .map_err(|e| crate::session_disk::Error::Io(std::io::Error::other(e)))?;
-            let mut src = WriteSrc {
-                key,
-                base,
-                tag,
-                kind,
-                page,
-                pos,
-                first_page: first,
-                npages,
-                ids: &ids[first as usize * page as usize..],
-                store: pages.as_mut(),
-                fence,
-                families: pool.layout.families,
-                pages: &page_refs,
-                blobs: &blob_refs,
-                measure,
-            };
-            let size = disk.write_file(&mut src)?;
-            disk.register(&src, size)?;
+                .map_err(|e| crate::session_disk::Error::Io(std::io::Error::other(e)))?
         };
-        self.index.entries[id as usize].extra.file = true;
+        let task = ParkTask {
+            entry: id,
+            key,
+            base,
+            tag,
+            kind,
+            page,
+            pos,
+            first_page: first,
+            npages,
+            ids,
+            lists,
+            blobs,
+            fence,
+            measure,
+        };
+        let job = Job {
+            state: JobState::new(),
+            kind: JobKind::Park,
+            entry: id,
+            task: Some(Task::Park(task)),
+            ..Job::default()
+        };
+        if let Some(b) = base {
+            self.hold_base(b);
+        }
+        let token = self.enqueue_job(job);
+        if let Some(e) = self.index.entries.get_mut(id as usize) {
+            e.extra.job = Some(token);
+        }
+        Ok(Some(token))
+    }
+
+    /// Runs and settles one park job (owned payload already taken out of
+    /// `pending`): its file written and registered, the entry marked filed,
+    /// stats updated, covered members marked, the entry out of RAM and the
+    /// disk trimmed. On failure the entry stays in RAM and the base hold goes.
+    ///
+    /// Upstream: `store.zig:327  settle`'s park arm.
+    fn settle_park_job(
+        &mut self,
+        mut job: Job<'static>,
+        token: u32,
+    ) -> Result<(), TierRestoreError> {
+        let (entry, base) = match job.task.as_ref() {
+            Some(Task::Park(task)) => (task.entry, task.base),
+            _ => return Err(TierRestoreError::Disk(crate::session_disk::Error::BadHeader)),
+        };
+        let outcome = {
+            let Store {
+                pool, disk, pages, ..
+            } = self;
+            match (disk.as_mut(), pages.as_deref_mut()) {
+                (Some(d), Some(store)) => job.run_task(
+                    d,
+                    store,
+                    pool.layout.families,
+                    pool.book.page,
+                    pool.book.world,
+                    pool.book.rank,
+                ),
+                (None, _) => Err(crate::session_disk::Error::Io(std::io::Error::other(
+                    "no disk",
+                ))),
+                (_, None) => Err(crate::session_disk::Error::Io(std::io::Error::other(
+                    "no page store",
+                ))),
+            }
+        };
+        // the delta base hold goes before register adds the dependent's ref
+        if let Some(b) = base {
+            self.release_base_hold(b);
+        }
+        if let Some(e) = self.index.entries.get_mut(entry as usize)
+            && e.extra.job == Some(token)
+        {
+            e.extra.job = None;
+        }
+        outcome.map_err(TierRestoreError::Disk)?;
+        let registered = {
+            let Store {
+                pool, disk, pages, ..
+            } = self;
+            match (disk.as_mut(), pages.as_deref_mut(), job.task.as_ref()) {
+                (Some(d), Some(store), Some(Task::Park(task))) => {
+                    task.register(d, job.size, store, pool.layout.families)
+                }
+                (None, ..) => Err(crate::session_disk::Error::Io(std::io::Error::other(
+                    "no disk",
+                ))),
+                (_, None, _) => Err(crate::session_disk::Error::Io(std::io::Error::other(
+                    "no page store",
+                ))),
+                _ => Err(crate::session_disk::Error::BadHeader),
+            }
+        };
+        registered.map_err(TierRestoreError::Disk)?;
+        if let Some(e) = self.index.entries.get_mut(entry as usize) {
+            e.extra.file = true;
+        }
         self.stats.parks += 1;
         if base.is_some() {
             self.stats.delta_parks += 1;
         }
-        self.leave_ram(id).map_err(pool_error)?;
-        self.trim_disk()
+        self.stats.park_ns += job.state.elapsed_ns();
+        if self.policy.skip_covered {
+            let mut members = Vec::new();
+            let _ = self.index.members(entry, &mut members, |x| x.used);
+            for o in members {
+                if let Some(e) = self.index.entries.get_mut(o as usize) {
+                    e.extra.covered_by = true;
+                }
+            }
+        }
+        self.leave_ram(entry)
+            .map_err(|e| TierRestoreError::Disk(pool_error(e)))?;
+        self.trim_disk().map_err(TierRestoreError::Disk)?;
+        Ok(())
     }
 
     /// Evicts least recently used RAM entries past the bounded-state budget.
@@ -3043,6 +3288,505 @@ mod tests {
         assert_eq!((s.last.reason, s.last.shared), (Reason::Cold, 0));
         // another tag never matches
         assert!(s.find(1, &prompt).is_none());
+    }
+
+    struct TierNoStore;
+
+    impl PageStore for TierNoStore {
+        fn read(&mut self, _: u32, _: &[u32], _: &mut [u8]) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn write(&mut self, _: u32, _: &[u32], _: &[u8]) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn copy_page(&mut self, _: u32, _: u32, _: u32) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn fence(&mut self) -> Result<u64, crate::session_pagestore::Error> {
+            Ok(0)
+        }
+        fn wait_fence(&mut self, _: u64) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn publish(&mut self) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+    }
+
+    struct ToggleStore {
+        fail_read: std::rc::Rc<std::cell::Cell<bool>>,
+    }
+
+    impl PageStore for ToggleStore {
+        fn read(&mut self, _: u32, _: &[u32], _: &mut [u8]) -> Result<(), crate::session_pagestore::Error> {
+            if self.fail_read.get() {
+                return Err(crate::session_pagestore::Error::Backend("injected park failure".to_string()));
+            }
+            Ok(())
+        }
+        fn write(&mut self, _: u32, _: &[u32], _: &[u8]) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn copy_page(&mut self, _: u32, _: u32, _: u32) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn fence(&mut self) -> Result<u64, crate::session_pagestore::Error> {
+            Ok(1)
+        }
+        fn wait_fence(&mut self, _: u64) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn publish(&mut self) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+    }
+
+    struct TierBlob;
+
+    impl Bounded for TierBlob {
+        fn nbytes(&self) -> u64 {
+            4
+        }
+        fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> {
+            Ok(vec![OwnedBlob { name: "taps".into(), bytes: vec![9, 8, 7, 6] }])
+        }
+        fn release(&mut self) {}
+    }
+
+    fn tier_hex(key: &[u8; 16]) -> String {
+        key.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn tier_state(s: &Store<'_>) -> String {
+        let st = s.stats;
+        let mut entries: Vec<String> = s
+            .index
+            .entries
+            .iter()
+            .filter(|e| e.live)
+            .map(|e| {
+                format!(
+                    "{}:tag{}:pos{}:ram{}:file{}:job{}:cov{}:used{}",
+                    tier_hex(&e.key),
+                    e.tag,
+                    e.pos,
+                    e.ram,
+                    e.extra.file,
+                    e.extra.job.is_some(),
+                    e.extra.covered_by,
+                    e.extra.used
+                )
+            })
+            .collect();
+        entries.sort();
+        let mut disk = Vec::new();
+        if let Some(d) = s.disk.as_ref() {
+            let mut recs: Vec<_> = d.by_key.iter().collect();
+            recs.sort_by_key(|(k, _)| **k);
+            for (k, &id) in recs {
+                let r = &d.recs[id as usize];
+                disk.push(format!(
+                    "{}:base{}:first{}:npages{}:refs{}",
+                    tier_hex(k),
+                    r.base,
+                    r.first_page,
+                    r.npages,
+                    r.refs
+                ));
+            }
+        }
+        let slots: Vec<String> = s
+            .pool
+            .slots
+            .iter()
+            .map(|sl| {
+                format!(
+                    "len{}:orig{}:{}",
+                    sl.len,
+                    sl.origin.map_or("-".to_string(), |o| tier_hex(&o.key)),
+                    sl.origin.map_or(0, |o| o.pages)
+                )
+            })
+            .collect();
+        format!(
+            "stats[saves{} dups{} hits_ram{} hits_disk{} parks{} deltas{} drops{} covered{} chats{}] clock{} ram{} entries[{}] disk[{}] slots[{}] pending{}",
+            st.saves,
+            st.dups,
+            st.hits_ram,
+            st.hits_disk,
+            st.parks,
+            st.delta_parks,
+            st.drops,
+            st.covered_drops,
+            st.chat_evictions,
+            s.clock,
+            s.ram_count,
+            entries.join(","),
+            disk.join(","),
+            slots.join(","),
+            s.pending.len()
+        )
+    }
+
+    fn tier_blob_sig(blobs: &[OwnedBlob]) -> String {
+        blobs
+            .iter()
+            .map(|b| format!("{}:{:?}", b.name, b.bytes))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// Runs the same save/park/delta-park/restore flow with inline I/O
+    /// (`async_io = false`) and inline-deferred queued I/O (`async_io = true`)
+    /// and records every observable state; the traces must match.
+    fn tier_trace(async_io: bool) -> Vec<String> {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "tf-store-syncasync-{}-{}",
+            std::process::id(),
+            u8::from(async_io)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let mut trace = Vec::new();
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 7).unwrap().unwrap();
+        let key_a = s.index.entry(a).key;
+        s.evict(a).unwrap();
+        if async_io {
+            assert_eq!(s.pending.len(), 1);
+            assert!(s.index.entry(a).extra.job.is_some());
+            assert_eq!(s.stats.parks, 0);
+            assert!(s.disk.as_ref().unwrap().by_key.is_empty());
+        } else {
+            assert!(s.pending.is_empty());
+            assert_eq!(s.stats.parks, 1);
+        }
+        s.settle_all().unwrap();
+        assert!(s.pending.is_empty());
+        assert!(s.index.entry(a).extra.job.is_none());
+        trace.push(format!("park-a {}", tier_state(&s)));
+
+        // a second entry leading with A's page parks as A's delta
+        s.pool.ensure(slot, 8).unwrap();
+        s.pool.slots[slot as usize].origin =
+            Some(crate::session_pool::Origin { key: key_a, pages: 1 });
+        let b = s.save(slot, Box::new(TierBlob), &[5, 6, 7, 8], 0, 7).unwrap().unwrap();
+        let key_b = s.index.entry(b).key;
+        s.evict(b).unwrap();
+        if async_io {
+            assert_eq!(s.pending.len(), 1);
+            assert_eq!(s.stats.parks, 1);
+            assert_eq!(s.disk.as_ref().unwrap().get(key_a).unwrap().refs, 1);
+        }
+        s.settle_all().unwrap();
+        assert!(s.pending.is_empty());
+        trace.push(format!("delta-b {}", tier_state(&s)));
+
+        // restore A through settle(job): queued and removed by token when async
+        let target = s.pool.new_slot(32).unwrap();
+        let job = s.begin_restore(a, target).unwrap();
+        if async_io {
+            assert_ne!(job.token, 0);
+            assert_eq!(s.pending.len(), 1);
+            assert_eq!(s.pending[0].job.kind, crate::session_jobs::Kind::Restore);
+        } else {
+            assert_eq!(job.token, 0);
+            assert!(s.pending.is_empty());
+        }
+        let got = s.settle(job).unwrap().unwrap();
+        assert!(s.pending.is_empty());
+        trace.push(format!("restore-a {} {}", tier_blob_sig(&got.blobs), tier_state(&s)));
+
+        // restore B through settle(job) as well
+        let target_b = s.pool.new_slot(32).unwrap();
+        let job_b = s.begin_restore(b, target_b).unwrap();
+        if async_io {
+            assert_ne!(job_b.token, 0);
+            assert_eq!(s.pending.len(), 1);
+        }
+        let got_b = s.settle(job_b).unwrap().unwrap();
+        assert!(s.pending.is_empty());
+        trace.push(format!("restore-b {} {}", tier_blob_sig(&got_b.blobs), tier_state(&s)));
+        assert_eq!(s.index.entry(b).key, key_b);
+
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+        trace
+    }
+
+    /// The port adds this walk: sync and inline-deferred async runs of the
+    /// same park/delta/restore flow produce identical traces and results.
+    #[test]
+    fn sync_and_async_inline_deferred_tier_traces_match() {
+        let sync = tier_trace(false);
+        let deferred = tier_trace(true);
+        assert_eq!(sync, deferred);
+        assert_eq!(sync.len(), 4);
+    }
+
+    /// The port adds this walk: a queued park's write failure clears its entry
+    /// mark, releases the delta base hold and leaves the entry parkable again.
+    #[test]
+    fn deferred_park_failure_rolls_back_base_hold_and_retries() {
+        let fams = [crate::session_pool::Family { name: "comp", ratio: 1, row_bytes: 4, split: false }];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            32,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-park-rollback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let fail = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(ToggleStore { fail_read: std::rc::Rc::clone(&fail) }));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        let key_a = s.index.entry(a).key;
+        s.evict(a).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        s.settle_all().unwrap();
+        assert_eq!(s.stats.parks, 1);
+        assert_eq!(s.disk.as_ref().unwrap().get(key_a).unwrap().refs, 0);
+
+        s.pool.ensure(slot, 8).unwrap();
+        s.pool.slots[slot as usize].origin =
+            Some(crate::session_pool::Origin { key: key_a, pages: 1 });
+        let b = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4, 5, 6, 7, 8], 0, 1).unwrap().unwrap();
+        let key_b = s.index.entry(b).key;
+        s.evict(b).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.index.entry(b).extra.job, Some(s.pending[0].token));
+        assert_eq!(s.disk.as_ref().unwrap().get(key_a).unwrap().refs, 1);
+        assert_eq!(s.stats.parks, 1);
+
+        fail.set(true);
+        let err = s.settle_all().unwrap_err();
+        assert!(matches!(err, TierRestoreError::Disk(_)), "unexpected error: {err}");
+        assert!(s.pending.is_empty());
+        let eb = s.index.entry(b);
+        assert!(eb.ram && !eb.extra.file);
+        assert_eq!(eb.extra.job, None);
+        assert_eq!(s.disk.as_ref().unwrap().get(key_a).unwrap().refs, 0);
+        assert_eq!(s.stats.parks, 1);
+        assert_eq!(s.disk.as_ref().unwrap().by_key.len(), 1);
+        assert!(!s.disk.as_ref().unwrap().by_key.contains_key(&key_b));
+
+        fail.set(false);
+        s.evict(b).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        s.settle_all().unwrap();
+        assert!(s.pending.is_empty());
+        assert_eq!(s.stats.parks, 2);
+        assert_eq!(s.stats.delta_parks, 1);
+        let eb = s.index.entry(b);
+        assert!(!eb.ram && eb.extra.file);
+        assert_eq!(eb.extra.job, None);
+        let d = s.disk.as_ref().unwrap();
+        assert_eq!(d.get(key_a).unwrap().refs, 1);
+        let rb = d.get(key_b).unwrap();
+        assert_ne!(rb.base, crate::session_disk::NONE);
+        assert_eq!(rb.first_page, 1);
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: queued jobs drain in submission order,
+    /// `settle_all` settles a restore into its slot, a corrupt restore fails
+    /// with the slot truncated and leaves later jobs pending for the next drain.
+    #[test]
+    fn queued_jobs_drain_in_order_and_restore_failure_rolls_back() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let root = std::env::temp_dir().join(format!("tf-store-drain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        let key_a = s.index.entry(a).key;
+        s.evict(a).unwrap();
+        s.settle_all().unwrap();
+        assert_eq!(s.stats.parks, 1);
+        assert!(s.pending.is_empty());
+
+        // a queued restore drains successfully through settle_all
+        let target = s.pool.new_slot(16).unwrap();
+        let restore = s.begin_restore(a, target).unwrap();
+        assert_ne!(restore.token, 0);
+        assert_eq!(s.pending.len(), 1);
+        s.settle_all().unwrap();
+        assert!(s.pending.is_empty());
+        assert_eq!(s.stats.hits_disk, 1);
+        assert_eq!(s.pool.slot(target).len, 1);
+        assert_eq!(
+            s.pool.slot(target).origin,
+            Some(crate::session_pool::Origin { key: key_a, pages: 1 })
+        );
+
+        // remove A's file: the next restore job fails at read time
+        let path = s.disk.as_ref().unwrap().dir.path().join(crate::session_disk::Disk::file_name(key_a, "tfs"));
+        std::fs::remove_file(path).unwrap();
+        let target2 = s.pool.new_slot(16).unwrap();
+        let stale = s.begin_restore(a, target2).unwrap();
+        assert_ne!(stale.token, 0);
+        let slot_e = s.pool.new_slot(16).unwrap();
+        s.pool.ensure(slot_e, 4).unwrap();
+        let e = s.save(slot_e, Box::new(TierBlob), &[5, 6, 7, 8], 0, 1).unwrap().unwrap();
+        s.evict(e).unwrap();
+        assert_eq!(s.pending.len(), 2);
+        assert_eq!(
+            s.pending.iter().map(|p| p.job.kind).collect::<Vec<_>>(),
+            [crate::session_jobs::Kind::Restore, crate::session_jobs::Kind::Park]
+        );
+        let park_token = s.pending[1].token;
+        assert_eq!(s.index.entry(e).extra.job, Some(park_token));
+
+        let err = s.settle_all().unwrap_err();
+        assert!(matches!(err, TierRestoreError::Disk(_)), "unexpected error: {err}");
+        assert_eq!(s.pending.len(), 1);
+        assert_eq!(s.pending[0].token, park_token);
+        assert_eq!(s.pending[0].job.kind, crate::session_jobs::Kind::Park);
+        assert_eq!(s.pool.slot(target2).len, 0);
+        assert_eq!(s.pool.slot(target2).capacity, 16);
+        assert!(s.index.entry(a).extra.file);
+        assert_eq!(s.stats.hits_disk, 1);
+        assert_eq!(s.stats.parks, 1);
+        // the stale restore handle is no longer pending
+        assert!(matches!(
+            s.settle(stale),
+            Err(TierRestoreError::NotPending)
+        ));
+
+        // the next drain settles the park left behind by the failed restore
+        s.settle_all().unwrap();
+        assert!(s.pending.is_empty());
+        assert_eq!(s.stats.parks, 2);
+        assert_eq!(s.index.entry(e).extra.job, None);
+        assert!(!s.index.entry(e).ram && s.index.entry(e).extra.file);
+        assert!(s.settle_all().is_ok());
+        drop(s);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The port adds this walk: `deinit` discards queued parks and restores,
+    /// clears entry job marks and drops pending payloads without running I/O.
+    #[test]
+    fn deinit_cleans_pending_jobs() {
+        let fams: [crate::session_pool::Family; 0] = [];
+        let root = std::env::temp_dir().join(format!("tf-store-deinit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        s.evict(a).unwrap();
+        assert_eq!(s.pending.len(), 1);
+        assert!(s.index.entry(a).extra.job.is_some());
+        s.deinit();
+        assert!(s.pending.is_empty());
+        assert_eq!(s.index.entry(a).extra.job, None);
+        assert!(!s.index.entry(a).extra.file);
+        assert!(s.disk.is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+
+        // pending restore payloads are discarded too
+        let root = std::env::temp_dir().join(format!("tf-store-deinit-r-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            16,
+            1,
+            0,
+        )
+        .unwrap();
+        let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+            root: &root_text,
+            world: 1,
+            min_tokens: 0,
+            ..crate::session_disk::Options::default()
+        })
+        .unwrap();
+        let mut s = Store::new(pool, Policy { async_io: true, ..Policy::default() })
+            .with_tier(disk)
+            .with_pages(Box::new(TierNoStore));
+        let slot = s.pool.new_slot(32).unwrap();
+        s.pool.ensure(slot, 4).unwrap();
+        let a = s.save(slot, Box::new(TierBlob), &[1, 2, 3, 4], 0, 1).unwrap().unwrap();
+        s.evict(a).unwrap();
+        s.settle_all().unwrap();
+        let target = s.pool.new_slot(16).unwrap();
+        let restore = s.begin_restore(a, target).unwrap();
+        assert_ne!(restore.token, 0);
+        assert_eq!(s.pending.len(), 1);
+        s.deinit();
+        assert!(s.pending.is_empty());
+        assert!(s.index.entry(a).extra.file);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
 }

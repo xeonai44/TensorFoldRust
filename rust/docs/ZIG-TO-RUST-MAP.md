@@ -11101,3 +11101,11 @@ Draft `draft_twin`/`draft_iface` audit fixes (auto check_ring mirror, empty-segm
 ## Gate follow-up to the three-thousand-three-hundred-and-thirty-fifth tranche
 
 T1742–T1743 were gated on `port-t1742-draft-twin-audit` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10101 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-thirty-sixth tranche -- session tier runner Tranche 1: typed jobs and inline-deferred pending queue)
+
+T1740–T1741: `session_jobs.rs` adds typed `JobError` (first-error retention kept, legacy `err()`/`finish` preserved), `Instant`-based `elapsed_ns`, owned `ParkTask`/`RestoreTask` `Task` payloads and `Job::run_task` while keeping `Runner::{init, submit, wait, deinit}` and inline `src`/`sink` paths; `session_store.rs` adds `pending` job tokens, `Policy.async_io` queueing for parks (`evict`) and restores (`begin_restore`), submission-order `settle_all` with first-error return and park/restore rollback, and pending cleanup in `deinit`. Port-added tests cover sync-vs-async identical trace/results, deferred park failure base-hold rollback/retry, drain order and restore failure rollback, deinit cleanup, typed error/Instant timing and owned tasks. Local verification (not the full workspace gate): core session_jobs 4 passed, core session_store 21 passed, deepseekv41 kv_sched_host 1 passed, kv_session_slots_host 2 passed, kv_resend_host 1 passed, kv_resume_host 1 passed; strict `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean (ADR-382). Gaps: raw-pointer tier thread and shared-Disk ownership under ADR-070, background wait/condvar.
+
+## Gate follow-up to the three-thousand-three-hundred-and-thirty-sixth tranche (session tier runner Tranche 1)
+
+T1740–T1741 were gated together with the merged twin/iface audit on `port-t1740-session-jobs-owned` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10107 passed / 0 failed / 19 ignored.
