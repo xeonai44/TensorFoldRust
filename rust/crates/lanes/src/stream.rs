@@ -547,6 +547,13 @@ impl<'a> Stream<'a> {
             {
                 s.think_close = &s.think_close[..=at];
             }
+            // grammar_budget counts the reply's tokens against the limits
+            // budgetLeft reads (stream.zig:310).
+            if let Some(b) = g.budget_mut() {
+                b.max_new = spec.max_new;
+                b.answer_max = spec.answer_max;
+                b.think_end = spec.think_end;
+            }
         }
         s
     }
