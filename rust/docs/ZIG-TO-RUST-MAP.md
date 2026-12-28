@@ -10937,3 +10937,7 @@ T1675–T1676 were gated on `port-t1675-myelin-policy` with `RUST_TEST_THREADS=8
 ## Ported (Phase 3, three-thousand-three-hundred-and-fifteenth tranche of the synced census -- Myelin explore evolutionary search)
 
 Core `myelin::explore` full host port (VisitedSet, count_reachable, ForageProposal, next_forage_candidate with elite/Hall breeding, mutateMulti, deterministicSweep, xorshift rng) with upstream exhaustion proof test + port-added visited/prefill/elite edges test; core explore 2 passed (ADR-361). Gaps: none for host search; live Myelin evolution-loop wiring stays runtime/device work.
+
+## Gate follow-up to the three-thousand-three-hundred-and-fifteenth tranche
+
+T1678–T1679 were gated on `port-t1678-myelin-explore` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10063 passed / 0 failed / 19 ignored.
