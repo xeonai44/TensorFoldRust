@@ -8,6 +8,7 @@ pub mod codegen_mgt1;
 pub mod exact;
 pub mod explore;
 pub mod genome;
+pub mod open_kernels;
 pub mod hive;
 pub mod policy;
 pub mod receipts;
