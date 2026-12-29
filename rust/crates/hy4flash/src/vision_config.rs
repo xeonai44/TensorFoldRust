@@ -1,12 +1,16 @@
 //! Hy4-flash vision config, image preprocessing, 128x128 bilinear position taps, and 3D M-RoPE layout.
 //!
-//! Port of `zig/src/families/hy4_flash/vision_config.zig` (271 lines). The
+//! Port of `zig/src/families/hy4_flash/vision_config.zig` (271 lines): the
 //! config parser, math constants, `tokensForGrid`, `patchifyRaster`,
-//! `positions`, `Run` and `layout` are ported. `prepare`/`prepareRgb` need the
-//! core picture decoder/resampler and stay in the device/host picture tranche;
-//! `prepareRgb`'s pure patchify half is exercised separately.
+//! `positions`, `Run`, `layout` and `prepareRgb` over the core picture
+//! geometry/resampler/identity modules. The `prepare` byte-decode entry is
+//! not wired yet.
 
 use serde_json::{Map, Value};
+use tensorfold_core::picture::Rgb;
+use tensorfold_core::picture_identity;
+use tensorfold_core::picture_patches::{self, Prepared};
+use tensorfold_core::picture_resample::{self, View};
 
 pub const PATCH: u32 = 16;
 pub const MERGE: u32 = 2;
@@ -86,6 +90,7 @@ pub enum Error {
     ImageTooSmall,
     Invalid,
     Oversized,
+    AspectRatio,
 }
 
 impl std::fmt::Display for Error {
@@ -100,6 +105,7 @@ impl std::fmt::Display for Error {
             Error::ImageTooSmall => "ImageTooSmall",
             Error::Invalid => "Invalid",
             Error::Oversized => "Oversized",
+            Error::AspectRatio => "AspectRatio",
         })
     }
 }
@@ -339,6 +345,87 @@ pub fn patchify_raster(
     out
 }
 
+/// Smart-resizes an RGB image onto 32-pixel multiples within `max_tokens` and patchifies in raster order.
+///
+/// Upstream: `vision_config.zig:148  pub fn prepareRgb`.
+///
+/// # Errors
+/// [`Error::Invalid`] for empty/malformed RGB, [`Error::ImageTooSmall`] below
+/// two tokens, [`Error::AspectRatio`] past the 200:1 bound, and
+/// [`Error::Oversized`] past [`MAX_PATCHES`].
+pub fn prepare_rgb(
+    img: Rgb,
+    bytes_hash: u64,
+    c: Config,
+    max_tokens: u32,
+) -> Result<Prepared, Error> {
+    if img.width == 0 || img.height == 0 {
+        return Err(Error::Invalid);
+    }
+    let expected_pixels = img.width.checked_mul(img.height).ok_or(Error::Invalid)?;
+    let expected_bytes = expected_pixels.checked_mul(3).ok_or(Error::Invalid)?;
+    if img.pixels.len() != expected_bytes {
+        return Err(Error::Invalid);
+    }
+    if max_tokens < 2 {
+        return Err(Error::ImageTooSmall);
+    }
+    let factor: u32 = PATCH * MERGE; // 32
+    let unit_px: u64 = u64::from(factor) * u64::from(factor); // 1024 px per merged spatial token
+    let mut ceiling: u64 = c.max_pixels.min(u64::from(max_tokens) * unit_px);
+    let mut floor_px: u64 = c.min_pixels.min(ceiling);
+    let height = u32::try_from(img.height).map_err(|_| Error::Invalid)?;
+    let width = u32::try_from(img.width).map_err(|_| Error::Invalid)?;
+    let mut size = picture_patches::smart_resize(height, width, factor, floor_px, ceiling)
+        .map_err(|_| Error::AspectRatio)?;
+    while tokens_for_grid(size.h / PATCH, size.w / PATCH) > max_tokens {
+        if size.h == factor {
+            let max_w: u64 = u64::from(max_tokens - 1) * u64::from(factor);
+            size.w = u64::from(size.w).min(max_w) as u32;
+            break;
+        }
+        if size.w == factor {
+            let max_h: u64 = u64::from(max_tokens / 2) * u64::from(factor);
+            size.h = u64::from(size.h).min(max_h) as u32;
+            break;
+        }
+        let cur_px: u64 = u64::from(size.h) * u64::from(size.w);
+        let cap = ceiling.min(cur_px);
+        if cap <= unit_px {
+            size.h = factor;
+            size.w = factor;
+            break;
+        }
+        ceiling = cap - unit_px;
+        floor_px = c.min_pixels.min(ceiling);
+        size = picture_patches::smart_resize(height, width, factor, floor_px, ceiling)
+            .map_err(|_| Error::AspectRatio)?;
+    }
+    let gh = size.h / PATCH;
+    let gw = size.w / PATCH;
+    if (gh as usize)
+        .checked_mul(gw as usize)
+        .ok_or(Error::Invalid)?
+        > MAX_PATCHES
+    {
+        return Err(Error::Oversized);
+    }
+    let resized = picture_resample::resize(
+        picture_resample::Kind::Pillow,
+        View::of(&img.pixels, img.width, img.height),
+        size.w as usize,
+        size.h as usize,
+    );
+    let pixels = patchify_raster(size.w as usize, size.h as usize, &resized, c);
+    Ok(Prepared {
+        pixels,
+        gh,
+        gw,
+        tokens: tokens_for_grid(gh, gw),
+        hash: picture_identity::with_grid(bytes_hash, [gh, gw]),
+    })
+}
+
 struct Taps {
     i: [i32; 2],
     w: [f32; 2],
@@ -561,8 +648,8 @@ mod tests {
     }
 
     #[test]
-    fn patchify_raster_normalizes_rgb_channels() {
-        // upstream vision_config_test.zig:57 (prepareRgb's budget half skipped: needs core picture)
+    fn patchify_raster_normalizes_rgb_channels_and_prepare_rgb_enforces_max_tokens_budget() {
+        // upstream vision_config_test.zig:56
         let c = Config::default();
         let mut pixels = vec![0u8; 32 * 32 * 3];
         for y in 0..32 {
@@ -579,6 +666,126 @@ mod tests {
         assert!((flat[256] - 1.0).abs() < 1e-6);
         assert!((flat[512] - -1.0).abs() < 1e-6);
         assert!((flat[PATCH_WIDTH + 512] - 1.0).abs() < 1e-6);
+
+        // Budget shrinking: a 96x64 image capped to max_tokens = 2 shrinks
+        // to 32x32 (gh=2, gw=2, tokens=2).
+        let big = vec![128u8; 96 * 64 * 3];
+        let prep = prepare_rgb(
+            Rgb {
+                width: 96,
+                height: 64,
+                pixels: big,
+            },
+            42,
+            c,
+            2,
+        )
+        .expect("budget-shrunk image");
+        assert_eq!(2, prep.gh);
+        assert_eq!(2, prep.gw);
+        assert_eq!(2, prep.tokens);
+        assert_eq!(4 * PATCH_WIDTH, prep.pixels.len());
+
+        // Refusal controls: max_tokens < 2 and malformed RGB buffer.
+        assert_eq!(
+            Err(Error::ImageTooSmall),
+            prepare_rgb(
+                Rgb {
+                    width: 32,
+                    height: 32,
+                    pixels: pixels.clone(),
+                },
+                42,
+                c,
+                1,
+            )
+        );
+        assert_eq!(
+            Err(Error::Invalid),
+            prepare_rgb(
+                Rgb {
+                    width: 32,
+                    height: 32,
+                    pixels: pixels[..10].to_vec(),
+                },
+                42,
+                c,
+                8,
+            )
+        );
+    }
+
+    #[test]
+    fn prepare_rgb_terminates_and_respects_max_tokens_for_narrow_portrait_and_landscape_clamped_to_32_px()
+    {
+        // upstream vision_config_test.zig:91
+        let c = Config::default();
+        // Narrow portrait (h=128, w=16) with 4-token budget: 1 merged col
+        // fits at most max_tokens/2 = 2 merged rows.
+        let port = prepare_rgb(
+            Rgb {
+                width: 16,
+                height: 128,
+                pixels: vec![64u8; 128 * 16 * 3],
+            },
+            7,
+            c,
+            4,
+        )
+        .expect("portrait");
+        assert_eq!(4, port.gh);
+        assert_eq!(2, port.gw);
+        assert_eq!(4, port.tokens);
+
+        // Narrow landscape (h=16, w=128) with 4-token budget: 1 merged row
+        // fits at most max_tokens-1 = 3 merged cols.
+        let land = prepare_rgb(
+            Rgb {
+                width: 128,
+                height: 16,
+                pixels: vec![192u8; 16 * 128 * 3],
+            },
+            8,
+            c,
+            4,
+        )
+        .expect("landscape");
+        assert_eq!(2, land.gh);
+        assert_eq!(6, land.gw);
+        assert_eq!(4, land.tokens);
+
+        // Extreme 100:1 strips and odd budget (max_tokens = 5): portrait ->
+        // 4 tokens (2x1), landscape -> 5 tokens (1x4).
+        let tall_px = vec![32u8; 800 * 8 * 3];
+        let tall = prepare_rgb(
+            Rgb {
+                width: 8,
+                height: 800,
+                pixels: tall_px.clone(),
+            },
+            9,
+            c,
+            5,
+        )
+        .expect("tall strip");
+        assert_eq!(4, tall.gh);
+        assert_eq!(2, tall.gw);
+        assert_eq!(4, tall.tokens);
+
+        let wide = prepare_rgb(
+            Rgb {
+                width: 800,
+                height: 8,
+                pixels: tall_px,
+            },
+            10,
+            c,
+            5,
+        )
+        .expect("wide strip");
+        assert_eq!(2, wide.gh);
+        assert_eq!(8, wide.gw);
+        assert_eq!(5, wide.tokens);
     }
 
     #[test]
