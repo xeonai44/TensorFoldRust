@@ -114,9 +114,93 @@ pub fn terms(x32: f32, k: Coeffs) -> [f64; 5] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tensorfold_core::contract::zig_random::Random;
 
-    /// Upstream has no walk for this file; this one pins the widening, the
-    /// relu edges, the kernel's steps and the reference's terms.
+    /// Upstream `multimax_test.zig:5 k`.
+    const K: Coeffs = Coeffs {
+        ranges: [-12.5, 15.25, -20.0, 25.0],
+        ts: [0.375, -0.5, 0.01953125, -0.0078125],
+    };
+
+    /// Upstream `multimax_test.zig:7 fn fused`: an FMA per term.
+    fn fused(x: f32, c: Coeffs) -> f32 {
+        let a = relu(c.ranges[0] - x);
+        let b = relu(x - c.ranges[1]);
+        let lo = relu(c.ranges[2] - x);
+        let hi = relu(x - c.ranges[3]);
+        let mut y = c.ts[0].mul_add(a, x);
+        y = c.ts[1].mul_add(b, y);
+        y = c.ts[2].mul_add(lo * lo, y);
+        c.ts[3].mul_add(hi * hi, y)
+    }
+
+    /// Upstream: `multimax_test.zig:18  test "each step rounds once in the
+    /// vendor's order: an fma per term gives another fp32 here"`.
+    #[test]
+    fn each_step_rounds_once_in_the_vendors_order_an_fma_per_term_gives_another_fp32() {
+        let x = f32::from_bits(0xc23dfa66);
+        assert_eq!(apply(x, K).to_bits(), 0xc19cdb08);
+        assert_ne!(fused(x, K).to_bits(), 0xc19cdb08);
+    }
+
+    /// Upstream: `multimax_test.zig:24  test "relu keeps NaN and turns -0 into
+    /// +0, as torch.relu"`.
+    #[test]
+    fn relu_keeps_nan_and_turns_negative_zero_into_positive_zero_as_torch_relu() {
+        assert!(relu(f32::NAN).is_nan());
+        assert_eq!(relu(-0.0f32).to_bits(), 0);
+        assert_eq!(relu(-3.0f32), 0.0);
+        assert_eq!(relu(2.5f32), 2.5);
+    }
+
+    /// Upstream: `multimax_test.zig:31  test "non-finite logits take float64's
+    /// classes"`.
+    #[test]
+    fn non_finite_logits_take_float64s_classes() {
+        for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let got = apply(x, K);
+            let want = reference(x, K).value;
+            assert_eq!(want.is_nan(), got.is_nan());
+            if !want.is_nan() {
+                assert_eq!(want, f64::from(got));
+            }
+        }
+        // +Inf meets t1 < 0: Inf + -Inf
+        assert!(apply(f32::INFINITY, K).is_nan());
+    }
+
+    /// Upstream: `multimax_test.zig:42  test "bf16 coefficients widen to fp32
+    /// exactly"`.
+    #[test]
+    fn bf16_coefficients_widen_to_fp32_exactly() {
+        let c = Coeffs::from_bf16(
+            [0xc148, 0x4174, 0xc1a0, 0x41c8],
+            [0x3ec0, 0xbf00, 0x3ca0, 0xbc00],
+        );
+        assert_eq!(c.ranges, K.ranges);
+        assert_eq!(c.ts, K.ts);
+    }
+
+    /// Upstream: `multimax_test.zig:48  test "the fp32 steps stay within
+    /// float64's value by gamma(8) of the terms' magnitude"`.
+    ///
+    /// Adaptation: Zig's `Random.float(f32)` draws f32 directly; the core
+    /// restatement exposes `float() -> f64`, so the uniform draw is cast to
+    /// f32 here. The bound is a property over the range, not a pinned stream.
+    #[test]
+    fn the_fp32_steps_stay_within_float64s_value_by_gamma_8_of_the_terms_magnitude() {
+        let mut prng = Random::new(0x6d6d);
+        let unit = 1.0f64 / 16_777_216.0; // 0x1p-24
+        let g8 = 8.0 * unit / (1.0 - 8.0 * unit);
+        for _ in 0..100_000 {
+            let x = ((prng.float() * 2.0 - 1.0) * 48.0) as f32;
+            let r = reference(x, K);
+            assert!((f64::from(apply(x, K)) - r.value).abs() <= g8 * r.mag);
+        }
+    }
+
+    /// Port-added: the earlier widening/relu/kernel/reference spot checks.
+    /// Upstream's five walks in `multimax_test.zig` are mirrored above.
     #[test]
     fn the_multimax_steps_and_reference() {
         let one = 0x3f80u16; // bf16 1.0

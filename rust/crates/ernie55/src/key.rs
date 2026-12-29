@@ -147,9 +147,192 @@ pub fn key(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tensorfold_core::contract::zig_random::Random;
 
-    /// Upstream has no walk for this file; this one pins the shape checks, the
-    /// angle and the norm/rope steps.
+    /// vLLM's `F.layer_norm`, then its NeoX `ApplyRotaryEmb` for dims below
+    /// 64: halves x1/x2, `cat(x1 c - x2 s, x2 c + x1 s)`.
+    ///
+    /// Upstream: `key_test.zig:8  fn vendor`.
+    fn vendor(
+        x: &[f64; HEAD_DIM],
+        w: &[f64; HEAD_DIM],
+        b: &[f64; HEAD_DIM],
+        inv: &[f32; ROPE / 2],
+        pos: i64,
+        out: &mut [f64; HEAD_DIM],
+    ) {
+        let mut mean = 0.0f64;
+        for &v in x {
+            mean += v / HEAD_DIM as f64;
+        }
+        let mut v2 = 0.0f64;
+        for &v in x {
+            v2 += (v - mean) * (v - mean) / HEAD_DIM as f64;
+        }
+        let mut y = [0f64; HEAD_DIM];
+        for ((o, &v), (&g, &h)) in y.iter_mut().zip(x).zip(w.iter().zip(b)) {
+            *o = (v - mean) / (v2 + f64::from(EPS)).sqrt() * g + h;
+        }
+        let half = ROPE / 2;
+        for (i, &f) in inv.iter().enumerate() {
+            // the cache's fp32 positions times fp32 inv_freq
+            let t = pos as f32;
+            let a = f64::from(t * f);
+            let (c, s) = (a.cos(), a.sin());
+            out[i] = y[i] * c - y[half + i] * s;
+            out[half + i] = y[half + i] * c + y[i] * s;
+        }
+        out[ROPE..].copy_from_slice(&y[ROPE..]);
+    }
+
+    /// Upstream: `key_test.zig:26  test "a key is the vendor's LayerNorm,
+    /// then its NeoX turn of the first 64 dims, at the start and deep in
+    /// context"`.
+    #[test]
+    fn a_key_is_vendors_layernorm_then_its_neox_turn_at_start_and_deep_in_context() {
+        let mut prng = Random::new(0x6b6579);
+        let mut inv = [0f32; ROPE / 2];
+        for (i, f) in inv.iter_mut().enumerate() {
+            let exp = (2 * i) as f32 / ROPE as f32;
+            *f = 1.0 / (8.0e6_f64.powf(f64::from(exp)) as f32);
+        }
+        let mut x = [0f64; HEAD_DIM];
+        let mut w = [0f64; HEAD_DIM];
+        let mut b = [0f64; HEAD_DIM];
+        // rows offset by 0, 64 and 128, then a row of one value: no variance,
+        // so its keys are its bias turned
+        for row in 0..4 {
+            for ((v, g), h) in x.iter_mut().zip(w.iter_mut()).zip(b.iter_mut()) {
+                *v = if row == 3 {
+                    2.5
+                } else {
+                    64.0 * row as f64 + prng.float() * 8.0 - 4.0
+                };
+                *g = prng.float() * 3.0 - 0.5;
+                *h = prng.float() * 6.0 - 3.0;
+            }
+            let n = norm(&x, &Exact);
+            for pos in [0i64, 1, 4095, 1_048_575] {
+                let mut got = [0f64; HEAD_DIM];
+                let mut want = [0f64; HEAD_DIM];
+                key(&x, &w, &b, &inv, pos, &Exact, &mut got);
+                vendor(&x, &w, &b, &inv, pos, &mut want);
+                for (&g, &v) in got.iter().zip(want.iter()) {
+                    assert!(
+                        (v - g).abs() <= 1e-12 * (1.0 + v.abs()),
+                        "got {g} want {v} at pos {pos}"
+                    );
+                }
+                if pos == 0 {
+                    for ((&g, &v), (&s, &h)) in got.iter().zip(x.iter()).zip(w.iter().zip(b.iter()))
+                    {
+                        assert_eq!((v - n.mean) * n.rstd * s + h, g);
+                    }
+                }
+                if row == 3 {
+                    for (&g, &h) in got[ROPE..].iter().zip(b[ROPE..].iter()) {
+                        assert_eq!(h, g);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Upstream: `key_test.zig:54  test "check refuses rows narrower than a
+    /// key and more rows than the grid"`.
+    #[test]
+    fn check_refuses_rows_narrower_than_a_key_and_more_rows_than_the_grid() {
+        check(Shape {
+            rows: 1,
+            ..Shape::default()
+        })
+        .expect("one row");
+        check(Shape {
+            rows: 4096,
+            ks: HEAD_DIM + 64,
+            os: HEAD_DIM,
+        })
+        .expect("padded strides");
+        assert_eq!(
+            check(Shape {
+                rows: 1,
+                ks: HEAD_DIM - 1,
+                ..Shape::default()
+            }),
+            Err(KeyShape)
+        );
+        assert_eq!(
+            check(Shape {
+                rows: 1,
+                os: ROPE,
+                ..Shape::default()
+            }),
+            Err(KeyShape)
+        );
+        assert_eq!(
+            check(Shape {
+                rows: i32::MAX as usize + 1,
+                ..Shape::default()
+            }),
+            Err(KeyShape)
+        );
+    }
+
+    /// Upstream: `key_test.zig:62  test "check refuses strides past i64 and
+    /// strides whose furthest offset, (rows - 1) stride + 127, would pass
+    /// it"`.
+    #[test]
+    fn check_refuses_strides_past_i64_and_furthest_offsets_that_would_pass_it() {
+        let top = i64::MAX as usize + 1;
+        // the launch's cast traps
+        assert_eq!(
+            check(Shape {
+                rows: 1,
+                ks: top,
+                os: HEAD_DIM
+            }),
+            Err(KeyShape)
+        );
+        check(Shape {
+            rows: 2,
+            ks: top - HEAD_DIM,
+            os: top - HEAD_DIM,
+        })
+        .expect("exact reach");
+        assert_eq!(
+            check(Shape {
+                rows: 2,
+                ks: top - HEAD_DIM + 1,
+                os: HEAD_DIM
+            }),
+            Err(KeyShape)
+        );
+        assert_eq!(
+            check(Shape {
+                rows: 2,
+                ks: HEAD_DIM,
+                os: top - HEAD_DIM + 1
+            }),
+            Err(KeyShape)
+        );
+        check(Shape {
+            rows: 3,
+            ks: (top - HEAD_DIM) / 2,
+            os: (top - HEAD_DIM) / 2,
+        })
+        .expect("half room");
+        assert_eq!(
+            check(Shape {
+                rows: 3,
+                ks: (top - HEAD_DIM) / 2 + 1,
+                os: HEAD_DIM
+            }),
+            Err(KeyShape)
+        );
+    }
+
+    /// Port-added: the earlier shape/angle/norm spot checks. Upstream's three
+    /// walks in `key_test.zig` are mirrored above.
     #[test]
     fn the_shape_angle_and_key_steps() {
         check(Shape::default()).expect("the default shape");

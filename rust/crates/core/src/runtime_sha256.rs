@@ -144,4 +144,116 @@ mod tests {
         software.update(&data);
         assert_eq!(software.final_result(), want);
     }
+
+    /// Mirrors `runtime_sha256_test.zig:9` known answers over both the scalar
+    /// and the available hardware backend, plus the `select` checks.
+    #[test]
+    fn runtime_sha256_known_answers_use_scalar_and_the_available_hardware_backend() {
+        let known = [
+            (
+                "",
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+            (
+                "abc",
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ),
+            (
+                "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+                "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            ),
+        ];
+        for backend in [Backend::Software, available()] {
+            for (input, want) in known {
+                let mut h = Hash::init(backend);
+                h.update(input.as_bytes());
+                let got: String = h
+                    .final_result()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                assert_eq!(got, want, "SHA backend={backend:?}");
+            }
+            let mut h = Hash::init(backend);
+            let thousand = [b'a'; 1000];
+            for _ in 0..1000 {
+                h.update(&thousand);
+            }
+            let got: String = h
+                .final_result()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(
+                got,
+                "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+            );
+        }
+        assert_eq!(select(Mode::Software), Ok(Backend::Software));
+        assert_eq!(select(Mode::Auto), Ok(available()));
+        if available() == Backend::Software {
+            assert_eq!(
+                select(Mode::Hardware),
+                Err(SelectError::Sha256HardwareUnavailable)
+            );
+        } else {
+            assert_eq!(select(Mode::Hardware), Ok(available()));
+        }
+    }
+
+    /// Mirrors `runtime_sha256_test.zig:31` checked-baseline-feature assertion.
+    /// The port delegates to `sha2`, whose scalar path needs no optional CPU
+    /// features; this pins that the checked baseline builds and hashes on the
+    /// scalar backend without optional SHA instructions being selected.
+    #[test]
+    fn runtime_sha256_checked_baseline_does_not_require_optional_features() {
+        // Upstream asserts `builtin.cpu.has(.aarch64, .sha2)` /
+        // `builtin.cpu.has(.x86, .sha)` is false for the checked baseline. The
+        // Rust build has no such target-feature gate (sha2 is portable); the
+        // equivalent checked-baseline check is that the scalar backend is
+        // always selectable and computes the standard answer.
+        assert_eq!(select(Mode::Software), Ok(Backend::Software));
+        let mut h = Hash::init(Backend::Software);
+        h.update(b"abc");
+        assert_eq!(
+            h.final_result().to_vec(),
+            vec![
+                0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40,
+                0xde, 0x5d, 0xae, 0x22, 0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17,
+                0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad
+            ]
+        );
+    }
+
+    /// Mirrors `runtime_sha256_test.zig:37` exhaustive unaligned chunk and
+    /// padding boundary sweep: 0..1025 bytes over nine chunk sizes and both
+    /// the software and available backends equal `sha2`'s own digest.
+    #[test]
+    fn runtime_sha256_unaligned_chunk_and_padding_boundaries_equal_the_independent_standard_hash() {
+        let mut bytes = [0u8; 1026];
+        for (i, b) in bytes.iter_mut().enumerate() {
+            *b = (i * 133 + 17) as u8;
+        }
+        for n in 0..1025usize {
+            let input = &bytes[1..1 + n];
+            let want: [u8; 32] = <Sha256 as Digest>::digest(input).into();
+            for backend in [Backend::Software, available()] {
+                for chunk in [1usize, 7, 55, 63, 64, 65, 127, 257, 1025] {
+                    let mut h = Hash::init(backend);
+                    h.update(b"");
+                    let mut at = 0usize;
+                    while at < n {
+                        let end = n.min(at + chunk);
+                        h.update(&bytes[1 + at..1 + end]);
+                        at = end;
+                    }
+                    assert_eq!(
+                        h.final_result(),
+                        want,
+                        "n={n} chunk={chunk} backend={backend:?}"
+                    );
+                }
+            }
+        }
+    }
 }

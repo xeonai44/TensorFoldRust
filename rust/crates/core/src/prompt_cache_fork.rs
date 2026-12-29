@@ -1,7 +1,9 @@
 //! A miss's fork: where a prompt parts from the kept prompt sharing the
 //! longest prefix, so a later pass resumes there.
 //!
-//! Port of `zig/src/core/prompt_cache_fork.zig` (52 lines).
+//! Port of `zig/src/core/prompt_cache_fork.zig` (52 lines). The store-level
+//! walks of `prompt_cache_fork_test.zig` live beside the prompt-cache store
+//! in `tensorfold_lanes::prompt_cache::tests::fork_store_walks`.
 
 /// A kept prompt entry the fork reads (upstream's `E`).
 pub trait ForkEntry {
