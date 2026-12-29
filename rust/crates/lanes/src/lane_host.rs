@@ -286,8 +286,13 @@ pub struct LaneHost {
     pub(crate) activity: Option<crate::lane_activity::Activity>,
     /// Restore before admission, release at idle.
     pub(crate) weight_release: Option<crate::lane_activity::WeightRelease>,
-    /// Hears a round's or request's error; None: off.
+    /// The backend's error observer (`lane_activity::Failure`).
     failure: Option<crate::lane_activity::Failure>,
+    /// Backend readiness (upstream `h.health: ?api.HealthSource`): None is
+    /// healthy; a false reading refuses submissions with `Closed`. Upstream's
+    /// raw ctx/read/reason/stop source is a safe closure here (the Rust
+    /// `Status` contract has no health fields).
+    health: Option<Box<dyn Fn() -> bool + Send + Sync>>,
     /// The KV ledger (upstream `kv: ?kv.Ledger` + Info.ledger's price).
     pub(crate) kv: Mutex<Option<crate::lane_host_ledger::ByteLedger>>,
     /// The engine thread, joined by `stop` (upstream joins its thread there).
@@ -420,6 +425,7 @@ impl LaneHost {
             activity: None,
             weight_release: None,
             failure: None,
+            health: None,
             kv: Mutex::new(None),
             thread: Mutex::new(None),
             on_thread: Mutex::new(None),
@@ -1138,10 +1144,22 @@ impl LaneHost {
         self
     }
 
-    /// The backend's failure observer (a round's or request's error).
+    /// A family's failure observer (a round's or request's error).
     pub fn with_failure(mut self, failure: crate::lane_activity::Failure) -> LaneHost {
         self.failure = Some(failure);
         self
+    }
+
+    /// A backend readiness source (upstream `h.health = .{ .ctx, .read }`):
+    /// a false reading refuses new submissions with `Closed` (labelled port
+    /// adaptation: a safe closure in place of the ctx/fn-pointer source).
+    pub fn with_health(mut self, read: impl Fn() -> bool + Send + Sync + 'static) -> LaneHost {
+        self.health = Some(Box::new(read));
+        self
+    }
+
+    fn healthy(&self) -> bool {
+        self.health.as_ref().is_none_or(|read| read())
     }
 
     /// A priced KV ledger: admitted jobs promise their caches' bytes and return
@@ -1417,6 +1435,52 @@ pub(crate) fn filling_jobs(h: &LaneHost) -> Vec<Arc<Mutex<Job>>> {
     h.lock().filling.clone()
 }
 
+/// Upstream: `lane_host_status.zig:149-187 fillTotals`: a filling prompt's
+/// total tokens, tokens left, unknown flag and fill marker from the
+/// admitted jobs whose pass has not yet reported (`fill_on`). The caller
+/// holds the host lock.
+fn fill_totals_locked(h: &LaneHost, shared: &Shared, out: &mut Status) {
+    let reports_fill = h.reports_fill();
+    let mut total: u64 = 0;
+    let mut left: u64 = 0;
+    let mut filling = false;
+    let mut run: u64 = 0;
+    for job in &shared.admitted {
+        let j = job.lock().unwrap_or_else(|e| e.into_inner());
+        if !j.fill_on.load(AtomicOrdering::Acquire) || j.request.background {
+            continue; // a warm pass prefills the next turn: no fill
+        }
+        filling = true;
+        let mut fields = [0u8; 16];
+        fields[..8].copy_from_slice(&j.id.to_le_bytes());
+        fields[8..].copy_from_slice(&j.seq.to_le_bytes());
+        let h = tensorfold_core::wyhash::Wyhash::hash(0, &fields);
+        run = run.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ h;
+        if !reports_fill {
+            continue;
+        }
+        let prompt = j.request.prompt.len() as u64;
+        let filled = j
+            .stream
+            .as_ref()
+            .map_or(0, |s| u64::from(s.fill_at.load(AtomicOrdering::Relaxed)));
+        total += prompt;
+        left += prompt.saturating_sub(filled);
+    }
+    if !filling {
+        return;
+    }
+    if reports_fill {
+        out.fill_prompt_tokens = Some(total.min(u64::from(u32::MAX)) as u32);
+        out.fill_tokens_left = Some(left.min(u64::from(u32::MAX)) as u32);
+    } else {
+        out.fill_unknown = true;
+    }
+    run &= (1u64 << 53) - 1; // JSON numbers stay exact to 2^53
+    out.fill_run = if run == 0 { 1 } else { run };
+}
+
+
 impl Engine for LaneHost {
     fn info(&self) -> Info {
         self.info.clone()
@@ -1572,7 +1636,7 @@ impl Engine for LaneHost {
         }
         let background = job.lock().unwrap().request.background;
         let mut shared = self.lock();
-        if shared.closing {
+        if shared.closing || self.closing.load(std::sync::atomic::Ordering::Acquire) || !self.healthy() {
             return Err(SubmitError::Closed);
         }
         if self.stale.load(std::sync::atomic::Ordering::Acquire) {
@@ -1604,17 +1668,17 @@ impl Engine for LaneHost {
 
     /// Upstream: `statusFn` (lane_host.zig:195).
     fn status(&self, stream_tokens: &mut [u32]) -> Status {
-        let (running, waiting) = {
-            let shared = self.lock();
-            (shared.admitted.len() as u32, shared.queued.len() as u32)
-        };
         let mut out = Status {
-            running,
-            waiting,
             preemptions: None,
             warming: false,
             ..Status::default()
         };
+        {
+            let shared = self.lock();
+            out.running = shared.admitted.len() as u32;
+            out.waiting = shared.queued.len() as u32;
+            fill_totals_locked(self, &shared, &mut out);
+        }
         self.st.read(&mut out, stream_tokens, std::time::Instant::now());
         out
     }
@@ -2274,12 +2338,14 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
                 }
                 let stats = stats_with_prefill(stats, &j);
                 let stats = h.recall_finished(&mut j, Reason::Failed, stats);
+                {
+                    let mut shared = h.lock();
+                    if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
+                        shared.admitted.remove(at);
+                    }
+                }
                 h.release_lease(&mut j);
                 emit_finished(h, &mut j, Reason::Failed, stats, message);
-                let mut shared = h.lock();
-                if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
-                    shared.admitted.remove(at);
-                }
                 return true;
             }
             if paused {
@@ -2740,7 +2806,14 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
             drop(j);
             if finished_now {
                 // The core released it during admission; the job delivers its
-                // tokens and finishes.
+                // tokens and finishes. Leave admitted before the event (and
+                // without the job guard: readers lock shared then job).
+                {
+                    let mut shared = h.lock();
+                    if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
+                        shared.admitted.remove(at);
+                    }
+                }
                 let mut j = job.lock().unwrap();
                 send(&mut j);
                 let mut stats = Stats::default();
@@ -2753,36 +2826,27 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
                 j.stream.take();
                 h.release_lease(&mut j);
                 emit_finished(h, &mut j, reason, stats, "");
-                let mut shared = h.lock();
-                if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
-                    shared.admitted.remove(at);
-                }
             }
         }
         Err(e) => {
             crate::lane_host_load::ended(&mut j);
-            j.stream = None;
-            drop(j);
             if matches!(e, crate::Error::LaneMemory) {
+                j.stream = None;
+                drop(j);
                 // A lane's memory is not free yet: the job goes back to the
                 // queue's front and runs once a lane ends (lane_host.zig:447).
                 crate::lane_host_end::requeue(h, &job);
                 return true;
             }
-            if matches!(e, crate::Error::MemoryRestoreFailed)
-                && job
-                    .lock()
-                    .unwrap_or_else(|x| x.into_inner())
-                    .memory_snap
-                    .is_some()
-            {
+            if matches!(e, crate::Error::MemoryRestoreFailed) && j.memory_snap.is_some() {
+                j.stream = None;
+                drop(j);
                 // A folded-memory prefix its backend could not restore: the
                 // job runs its own prompt without memory (`lane_host_end
                 // .dropFailed` -> `unfold`).
                 crate::lane_host_end::unfold(h, &job);
                 return true;
             }
-            let mut j = job.lock().unwrap();
             let cancelled = matches!(e, crate::Error::Cancelled);
             let (reason, message) = if cancelled {
                 match h.halt_reason() {
@@ -2801,13 +2865,17 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
                 );
                 h.failure_hook(&message);
             }
-            let stats = h.recall_finished(&mut j, reason, Stats::default());
-            h.release_lease(&mut j);
-            emit_finished(h, &mut j, reason, stats, &message);
-            let mut shared = h.lock();
-            if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
-                shared.admitted.remove(at);
+            drop(j);
+            {
+                let mut shared = h.lock();
+                if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, &job)) {
+                    shared.admitted.remove(at);
+                }
             }
+            // Upstream `failedPass`'s dropFailed/drop discards a started
+            // stream (backend release) before finishing; a cancel already
+            // released it inside the core, so only the host drops the box.
+            crate::lane_host_end::finish_job(h, &job, reason, &message, !cancelled);
         }
     }
     true
@@ -2970,6 +3038,15 @@ pub(crate) fn deliver(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     }
     drop(j);
     h.planner_left(Arc::as_ptr(job) as usize);
+    // The finishing job leaves the host's lists before its event fires
+    // (upstream lane_host.zig:297-310 remove then finish); take the shared
+    // lock without the job guard (status/load readers lock shared then job).
+    {
+        let mut shared = h.lock();
+        if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
+            shared.admitted.remove(at);
+        }
+    }
     let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
     finish_reported(h, &mut j);
     let mut stats = Stats::default();
