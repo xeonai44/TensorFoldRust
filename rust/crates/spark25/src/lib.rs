@@ -8,6 +8,8 @@
 
 pub mod backend;
 pub mod config;
+pub mod cuda_disk;
+pub mod cuda_load_prefetch;
 pub mod forward;
 pub mod metal_budget;
 pub mod metal_snapshot;
