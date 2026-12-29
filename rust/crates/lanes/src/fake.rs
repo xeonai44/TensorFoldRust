@@ -428,11 +428,13 @@ impl Fake {
                 // fake cannot restore it and refuses the fallback before a
                 // placeholder row is fed as text (memory_restore.zig:5).
                 stream.reuse_failed = true;
+                stream.reuse_error = Some(crate::prompt_cache::StoreError::RestoreRejected);
                 return crate::memory_restore::refuse_fallback(stream)
                     .map_err(|_| Error::MemoryRestoreFailed);
             }
             if self.refuse_restores || self.refuse_restore_at == Some(stream.reuse.at) {
                 stream.reuse_failed = true;
+                stream.reuse_error = Some(crate::prompt_cache::StoreError::RestoreRejected);
             } else {
                 // The kept state's tokens stand in for the prompt's first `at`.
                 // Safety: the saved pointer is this fake's own save_for_test product.

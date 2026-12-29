@@ -193,21 +193,11 @@ pub struct Held {
 /// One image of a prompt: `tokens` placeholder rows from `at`, its grid, and
 /// the visible size before padding; `hash` keys the cache.
 ///
-/// Upstream: `stream.zig:104  pub const Image`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Image<'a> {
-    pub pixels: &'a [f32],
-    pub gh: u32,
-    pub gw: u32,
-    pub at: u32,
-    pub tokens: u32,
-    /// Visible pixel height and width before padding, for towers with
-    /// content-normalized positions.
-    pub content_size: Option<[u32; 2]>,
-    /// Core/picture/identity.zig's: the bytes and the grid, as the prompt
-    /// cache's key names the image.
-    pub hash: u64,
-}
+/// Upstream: `stream.zig:104  pub const Image`. The engine crate keeps the
+/// matching request record below lanes in the dependency graph; the lane core
+/// re-exports it so a request's images forward into `Spec.images` without a
+/// copy or lifetime bridge.
+pub use tensorfold_engine::Image;
 
 /// Upstream: `stream.zig:99  pub const Spec` — what a stream is asked to be.
 #[derive(Default)]
@@ -259,6 +249,10 @@ pub struct Spec<'a> {
     /// The reply's grammar, followed at each committed token (None: free).
     /// The creator frees it.
     pub grammar: Option<*mut grammar::Constraint>,
+    /// A host-owned reply grammar: the stream drops it with the stream
+    /// (`lane_job.zig`'s `s.grammar.deinit` at finish). Sets `grammar` when
+    /// that is none.
+    pub grammar_owned: Option<Box<grammar::Constraint>>,
     /// OpenAI's presence and frequency penalties (upstream `stream.zig:137`).
     pub penalties: Penalties,
     /// Recall's reader of the record while the request drafts from it (None:
@@ -299,6 +293,7 @@ impl Spec<'_> {
             reuse: Reuse::default(),
             logprobs: None,
             grammar: None,
+            grammar_owned: None,
             recall: None,
             penalties: Penalties::default(),
         }
@@ -355,6 +350,9 @@ pub struct Stream<'a> {
     pub cache_why: Option<tensorfold_core::why::Why>,
     /// The backend's restore of `reuse` failed: it prefilled from 0.
     pub reuse_failed: bool,
+    /// Why the restore was refused, logged once when the borrow is reported
+    /// (`stream.zig:211  reuse_error`).
+    pub reuse_error: Option<crate::prompt_cache::StoreError>,
     pub context: Vec<u32>,
     pub pending: Option<u32>,
     pub force: Vec<u32>,
@@ -405,6 +403,9 @@ pub struct Stream<'a> {
     pub memory_active: bool,
     /// The reply's grammar, followed at each committed token.
     pub grammar: Option<*mut grammar::Constraint>,
+    /// The stream's own reply grammar, dropped with it (upstream finish
+    /// frees the job's `s.grammar` after the finished event).
+    grammar_owned: Option<Box<grammar::Constraint>>,
     /// Host grammar work over the reply (`grammar_time.zig`).
     pub grammar_time: tensorfold_engine::grammar_time::Sum,
     /// Host grammar work in the current step (`grammar_time.zig` Round).
@@ -483,6 +484,12 @@ impl<'a> Stream<'a> {
         let initial_fill = if spec.reuse.saved.is_null() { 0 } else { spec.reuse.at };
         let mut context = Vec::with_capacity(spec.prompt.len());
         context.extend_from_slice(spec.prompt);
+        let mut owned_grammar = spec.grammar_owned;
+        let grammar = spec.grammar.or_else(|| {
+            owned_grammar
+                .as_deref_mut()
+                .map(|g| g as *mut grammar::Constraint)
+        });
         let mut s = Stream {
             id: spec.id,
             prompt_len: spec.prompt.len(),
@@ -518,6 +525,7 @@ impl<'a> Stream<'a> {
             cached: 0,
             cache_why: None,
             reuse_failed: false,
+            reuse_error: None,
             context,
             pending: None,
             force: Vec::new(),
@@ -567,7 +575,8 @@ impl<'a> Stream<'a> {
             copy_broke: [0.0, 0.0],
             copied_landed: [-1.0, -1.0],
             copied_broke: [0.0, 0.0],
-            grammar: spec.grammar,
+            grammar,
+            grammar_owned: owned_grammar,
             grammar_time: tensorfold_engine::grammar_time::Sum::default(),
             grammar_round: tensorfold_engine::grammar_time::Round::default(),
             penalties: spec.penalties,
@@ -578,7 +587,7 @@ impl<'a> Stream<'a> {
         };
         // under a grammar a forced close ends at the think end: the grammar
         // takes the reply from the next token (stream.zig:306)
-        if let Some(g) = spec.grammar {
+        if let Some(g) = s.grammar {
             // SAFETY: the constraint is the creator's, live for the stream.
             let g = unsafe { &mut *g };
             if let Some(end) = g.after()
@@ -595,6 +604,34 @@ impl<'a> Stream<'a> {
             }
         }
         s
+    }
+
+    /// A reply grammar the stream owns: it follows committed tokens and drops
+    /// with the stream (upstream finish's `s.grammar.deinit`). The think-end
+    /// trim and budget limits `Stream.init` applies to a creator grammar apply
+    /// here too.
+    pub fn set_grammar(&mut self, constraint: Box<grammar::Constraint>) {
+        let mut owned = Some(constraint);
+        let ptr = owned
+            .as_deref_mut()
+            .map(|g| g as *mut grammar::Constraint);
+        self.grammar_owned = owned;
+        self.grammar = ptr;
+        if let Some(g) = ptr {
+            // SAFETY: the boxed constraint lives in `self.grammar_owned` for
+            // the stream's life.
+            let g = unsafe { &mut *g };
+            if let Some(end) = g.after()
+                && let Some(at) = self.think_close.iter().position(|t| *t == end)
+            {
+                self.think_close = &self.think_close[..=at];
+            }
+            if let Some(b) = g.budget_mut() {
+                b.max_new = self.max_new;
+                b.answer_max = self.answer_max;
+                b.think_end = self.think_end;
+            }
+        }
     }
 
     /// Forget the round loop's state (Python `_release_stream_state`).

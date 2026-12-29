@@ -250,4 +250,51 @@ mod tests {
         assert_eq!(1, x.rows().states.len());
         x.close();
     }
+
+    /// Port-added: a scoped restore's refusal keeps the backend's reason
+    /// through `scoped_resumed_with_reason` (upstream `lane_job.zig:122`'s
+    /// `resumedWithReason`), not the shared `resumed` fallback.
+    #[test]
+    fn a_scoped_restore_failure_reports_the_reason_through_the_scoped_resume_seam() {
+        let prompt = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        let f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules {
+                min_prompt: 0,
+                ..Rules::default()
+            },
+            1000,
+        );
+        let mut scoped = std::mem::take(&mut s.scoped);
+        let idx = scoped.open(&mut s, 7).expect("scope open");
+        let log = Log::default();
+        scoped.slots[idx].store.restore_log = Some(Box::new(log.clone()));
+        s.scoped = scoped;
+        let plan = s.scoped.slots[idx]
+            .store
+            .begin(&prompt, 4, &[], &[], std::ptr::null_mut(), &[]);
+        let mut f = f;
+        let _ = f.pass(&mut s.scoped.slots[idx].store, &prompt, &plan);
+        let id = {
+            let slot = &mut s.scoped.slots[idx];
+            slot.store
+                .lookup(&prompt, 4, &[], &[], &[])
+                .entry
+                .expect("the kept state")
+        };
+        s.scoped_resumed_with_reason(idx, id, &prompt, Some(StoreError::SnapshotStale));
+        let state = log.0.lock().unwrap();
+        assert_eq!(1, state.calls);
+        assert_eq!(0, state.legacy);
+        let last = state.last.clone().expect("the captured details");
+        assert_eq!(StoreError::SnapshotStale, last.err);
+        assert_eq!(4, last.kept);
+        assert_eq!(prompt.len(), last.prompt);
+        drop(state);
+        let g = &s.scoped.slots[idx].store;
+        assert_eq!(1, g.counts.failed);
+        assert_eq!(0, f.0.borrow().live);
+    }
+
 }
