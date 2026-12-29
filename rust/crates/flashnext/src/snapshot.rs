@@ -11,6 +11,7 @@ use crate::engine::Engine;
 use crate::marks::Passed;
 use crate::prompt::Prompt;
 use crate::replay::{Buf, CS_ROW, PLE_TAIL, SO_ROW, WIDE};
+use crate::shape::Shape;
 
 const KEY_ROW: usize = 256 * 2; // a key or value row of one head (bf16)
 const RAW_ROW: usize = 128 * 2; // an indexer key row (bf16)
@@ -226,11 +227,45 @@ fn layout_of(_e: &Engine) -> Layout {
     Layout::Slots
 }
 
+/// A state's buffer layout for the disk: DeltaNet states, each layer's two
+/// key and two value heads and indexer keys, a tail (upstream
+/// `snapshot.zig:149  ShapeLayout`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShapeLayout {
+    pub deltanet: usize,
+    pub layers: usize,
+    pub key_row: usize,
+    pub raw_row: usize,
+    pub tail: usize,
+}
+
+/// The shape-specific row sizes and layer counts of a state
+/// (`snapshot.zig:151  shapeFor`).
+#[must_use]
+pub fn shape_for(s: Shape, has_mtp: bool) -> ShapeLayout {
+    ShapeLayout {
+        deltanet: s.linear_layers() * (s.cs_row_bytes() + s.so_row_bytes()),
+        layers: s.attention_layer_count(has_mtp),
+        key_row: s.head_dim * 2,
+        raw_row: s.index_dim * 2,
+        tail: PLE_TAIL * s.wide() * 2,
+    }
+}
+
+/// Bytes of a state after `at` tokens for shape `s`: the DeltaNet states,
+/// attention layers' keys, values and indexer keys, the tail
+/// (`snapshot.zig:169  bytesFor`).
+#[must_use]
+pub fn bytes_for(s: Shape, has_mtp: bool, at: usize) -> usize {
+    let l = shape_for(s, has_mtp);
+    l.deltanet + l.layers * at * (4 * l.key_row + l.raw_row) + l.tail
+}
+
 /// Bytes of a state after `at` tokens: 36 DeltaNet states, 13 layers of
-/// keys, values and indexer keys, the tail (upstream snapshot.zig:121
-/// bytes).
+/// keys, values and indexer keys, the tail (upstream `snapshot.zig:174
+/// bytes`, which delegates to `bytesFor` for the 125B shape with MTP).
 pub fn bytes(at: usize) -> usize {
-    36 * (CS_ROW + SO_ROW) + 13 * at * (4 * KEY_ROW + RAW_ROW) + TAIL
+    bytes_for(crate::shape::FLASHNEXT_125B, true, at)
 }
 
 /// The pieces in one order: DeltaNet states (from the pass's mark when it

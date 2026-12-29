@@ -179,6 +179,7 @@ pub mod window_config;
 
 pub mod fsr_layout;
 pub mod replay_buffers;
+pub mod session;
 pub mod rows_load;
 pub mod sample;
 pub mod session_binding;
