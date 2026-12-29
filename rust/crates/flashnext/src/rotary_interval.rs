@@ -1,12 +1,16 @@
 //! Signed pointwise BF16 endpoints from measured scalar extrema and the exact
 //! measured normalized pair.
 //!
-//! Port of `zig/src/families/flashnext/rotary_interval.zig` (90 lines), with
-//! the subset of `rotary_accuracy`'s `Maximum`/`Row`/`Norm` records it reads.
-//! Upstream carries no test in this module; a port-added host check exercises
-//! the rotation interval and pooling path.
+//! Port of `zig/src/families/flashnext/rotary_interval.zig` (90 lines), over
+//! the shared `rotary_accuracy::{Maximum, Norm, Row, ulp}` records (upstream
+//! `rotary_interval.zig` imports `rotary_accuracy.zig` directly). Upstream
+//! carries no test in this module; the mirrored receipt host walk in
+//! `rotary_accuracy` exercises this interval path with synthetic tables, and
+//! a port-added host check exercises the rotation interval and pooling path.
 
-use crate::rotary_domain::{self, Mode, Role};
+use crate::rotary_accuracy::{Maximum, Norm, Row};
+pub use crate::rotary_accuracy::ulp;
+use crate::rotary_domain::{self, Mode};
 use crate::rotary_fixture;
 
 /// One pointwise BF16 interval (upstream `rotary_interval.zig:5  Interval`).
@@ -14,52 +18,6 @@ use crate::rotary_fixture;
 pub struct Interval {
     pub low: f64,
     pub high: f64,
-}
-
-/// The measured scalar extrema (upstream `rotary_accuracy.zig:29  Maximum`,
-/// fields read by `rotary_interval`).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Maximum {
-    pub absolute: f64,
-    pub ulps: f64,
-}
-
-/// A recorded normalization (upstream `rotary_accuracy.zig:57  Norm`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Norm {
-    pub width: usize,
-    pub weight: u32,
-    pub epsilon: u32,
-    pub input: [u16; 256],
-    pub output: [u16; 256],
-}
-
-/// A recorded row (upstream `rotary_accuracy.zig:66  Row` fields read here).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Row {
-    pub role: Role,
-    pub mode: Mode,
-    pub frequency_bits: [u32; 32],
-    pub cosine: MaximumBits,
-    pub sine: MaximumBits,
-    pub normalization: Vec<Norm>,
-}
-
-/// Bit-exact storage for a `Maximum` inside an `Eq` row.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MaximumBits {
-    pub absolute: f64,
-    pub ulps: f64,
-}
-
-impl MaximumBits {
-    #[must_use]
-    pub fn get(self) -> Maximum {
-        Maximum {
-            absolute: self.absolute,
-            ulps: self.ulps,
-        }
-    }
 }
 
 /// Why the interval builder refused (upstream error names).
@@ -91,20 +49,6 @@ fn r32(x: f64) -> f32 {
 fn bf(x: f32) -> f64 {
     f64::from(rotary_fixture::from(rotary_fixture::bf(x)))
 }
-
-/// Upstream `rotary_accuracy.zig:49  ulp`.
-#[must_use]
-pub fn ulp(value: f64) -> f64 {
-    let magnitude = value.abs();
-    if magnitude < f64::from_bits(0x3810_0000_0000_0000) {
-        // 0x1p-126
-        return f64::from_bits(0x0000_0000_0000_0001);
-    }
-    let bits = magnitude.to_bits();
-    let exponent = (bits >> 52) & 2047;
-    f64::from_bits((exponent - 23) << 52)
-}
-
 
 /// `nextAfter(x, +inf)` for f64 without the 1.86 `next_up` API.
 fn next_up_f64(x: f64) -> f64 {
@@ -290,8 +234,8 @@ pub fn normalized(
         let frequency = f32::from_bits(row.frequency_bits[i]);
         let angle = position as f32 * frequency;
         let scale: f32 = if row.mode == Mode::Yarn { rotary[2] } else { 1.0 };
-        let co = coefficients(row.cosine.get(), f64::from(angle).cos(), scale)?;
-        let si = coefficients(row.sine.get(), f64::from(angle).sin(), scale)?;
+        let co = coefficients(row.cosine, f64::from(angle).cos(), scale)?;
+        let si = coefficients(row.sine, f64::from(angle).sin(), scale)?;
         let other = if d < 32 { d + 32 } else { d - 32 };
         let b = f64::from(rotary_fixture::from(n.output[other]));
         *out = rotation(a as f32, b as f32, co, si, d >= 32);
@@ -348,6 +292,7 @@ pub fn pooled_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rotary_domain::Role;
 
     /// Port-added (upstream has no test in rotary_interval.zig): a unit
     /// rotation holds its endpoints, and pooled_at averages four rows.
@@ -362,6 +307,7 @@ mod tests {
             Maximum {
                 absolute: 0.01,
                 ulps: 1.0,
+                ..Maximum::default()
             },
             1.0,
             1.0,
@@ -374,15 +320,25 @@ mod tests {
         let row = Row {
             role: Role::Pooled,
             mode: Mode::Normal,
+            cases: 0,
+            exp2_cases: 0,
+            axis_cases: [0; 3],
+            table_bits: [0; 35],
             frequency_bits: [0; 32],
-            cosine: MaximumBits {
+            exp2: Maximum::default(),
+            phase: Maximum::default(),
+            cosine: Maximum {
                 absolute: 0.01,
                 ulps: 1.0,
+                ..Maximum::default()
             },
-            sine: MaximumBits {
+            sine: Maximum {
                 absolute: 0.01,
                 ulps: 1.0,
+                ..Maximum::default()
             },
+            coefficient_cosine: Maximum::default(),
+            coefficient_sine: Maximum::default(),
             normalization: Vec::new(),
         };
         let rotary = rotary_domain::table(Mode::Normal);

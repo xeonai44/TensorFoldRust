@@ -129,4 +129,60 @@ mod tests {
         wrong[7] += 1.0;
         assert_eq!(mode_of(&wrong), Err(UnrecordedRotaryTable));
     }
+
+    /// Mirrors `zig/rotary_sweep_tests.zig:58`: an exact table identity
+    /// rejects a one-ulp mutation.
+    #[test]
+    fn rotary_sweep_exact_table_identity_rejects_a_one_ulp_mutation() {
+        for mode in [Mode::Normal, Mode::Yarn] {
+            let mut table = table(mode);
+            assert_eq!(mode, mode_of(&table).unwrap());
+            let bits = table[12].to_bits();
+            table[12] = f32::from_bits(bits + 1);
+            assert_eq!(Err(UnrecordedRotaryTable), mode_of(&table));
+        }
+    }
+
+    /// Mirrors `zig/rotary_sweep_tests.zig:7`: Cartesian enumeration covers
+    /// every position, frequency, image axis and pooled endpoint.
+    #[test]
+    fn rotary_sweep_cartesian_enumeration_covers_every_position_frequency_image_axis_and_pooled_endpoint(
+    ) {
+        let mut total: u64 = 0;
+        for role in [
+            Role::Mrope,
+            Role::Target,
+            Role::Mtp,
+            Role::Pooled,
+            Role::Absolute,
+            Role::Positioned,
+        ] {
+            let n = count(role);
+            assert_eq!(
+                if stride(role) == 4 { 512 } else { 2048 },
+                n % CHUNK_CASES
+            );
+            assert_eq!(MAXIMUM as u64 / u64::from(stride(role)), n / 32);
+            let mut linear: u64 = 0;
+            let mut axes = [0usize; 3];
+            for i in 0..32 {
+                axes[point(role, i).axis as usize] += 1;
+            }
+            if role == Role::Mrope || role == Role::Positioned {
+                assert_eq!([11, 11, 10], axes);
+            }
+            while linear < n {
+                let first = point(role, linear);
+                let last = point(role, linear + 31);
+                assert_eq!(0, first.index);
+                assert_eq!(31, last.index);
+                assert_eq!(first.position, last.position);
+                assert_eq!(linear / 32, u64::from(first.position / stride(role)));
+                linear += 32;
+            }
+            assert_eq!(MAXIMUM as u32 - stride(role), point(role, n - 1).position);
+            total += 2 * n;
+        }
+        assert_eq!(302_008_320, total);
+    }
 }
