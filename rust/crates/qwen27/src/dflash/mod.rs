@@ -15,6 +15,7 @@ pub mod runtime_context;
 pub mod runtime_head;
 pub mod runtime_lattice;
 pub mod runtime_model;
+pub mod target;
 pub mod session;
 pub mod selector;
 pub mod weights;

@@ -110,6 +110,30 @@ impl Default for Geometry {
 }
 
 impl Geometry {
+    /// Read the target's attention geometry; the current kernel
+    /// qualification still applies (attention_plan.zig:40 fromConfig).
+    pub fn from_config(c: &crate::config::Config, shared_prefix: bool) -> Result<Geometry, Error> {
+        let geometry = Geometry {
+            heads: u32::try_from(c.heads).map_err(|_| Error::TargetAttentionShape)?,
+            kv_heads: u32::try_from(c.kv_heads).map_err(|_| Error::TargetAttentionShape)?,
+            dim: u32::try_from(c.head_dim).map_err(|_| Error::TargetAttentionShape)?,
+            rotary: u32::try_from(c.rope_dims).map_err(|_| Error::TargetAttentionShape)?,
+            shared_prefix,
+            wide_prompt: c.looped,
+            ..Geometry::default()
+        };
+        geometry.check()?;
+        Ok(geometry)
+    }
+
+    /// The numeric shape comparison (attention_plan.zig:49 sameShape).
+    pub fn same_shape(&self, other: Geometry) -> bool {
+        self.heads == other.heads
+            && self.kv_heads == other.kv_heads
+            && self.dim == other.dim
+            && self.rotary == other.rotary
+    }
+
     pub fn check(&self) -> Result<(), Error> {
         // The GQA group is a shader constant: 6 (24/4, 12/2 on a rank), or on
         // one Mac 16 (32/2), 4 (16/4) or 8 (16/2) (attention_plan.zig:55 check).

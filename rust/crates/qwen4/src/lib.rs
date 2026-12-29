@@ -19,6 +19,7 @@ pub mod graph;
 pub mod hc_act_reference;
 pub mod hc_control_source;
 pub mod ple_control_source;
+pub mod ple_rows;
 pub mod qsa_backward;
 pub mod qsa_attn_contract;
 pub mod qsa_backward_reference;
