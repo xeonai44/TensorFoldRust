@@ -11,6 +11,9 @@ use crate::session_pagestore::PageStore;
 use crate::session_pool::Family;
 use crate::session_disk_pages::{logical_of, owned_in, ReadSink};
 use crate::session_prefix::Digest;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// No page or record.
 ///
@@ -271,6 +274,8 @@ pub struct Disk<'a> {
     pub staging: std::sync::Arc<Staging>,
     /// The lane threads hashing and writing chunks.
     pub lanes: std::sync::Arc<Lanes>,
+    /// The sendable file-I/O half (also cloned into [`DiskIo`] handles).
+    io: DiskIo,
     pub recs: Vec<Rec>,
     pub free_recs: Vec<u32>,
     pub by_key: std::collections::HashMap<Digest, u32>,
@@ -303,11 +308,25 @@ impl<'a> Disk<'a> {
                 .map_err(|_| Error::BadStaging)?,
         );
         let lanes = Lanes::start(std::sync::Arc::clone(&staging), opts.lanes.max(1));
+        let io = DiskIo {
+            dir: path,
+            compat: opts.compat,
+            rank: opts.rank,
+            world: opts.world,
+            #[cfg(target_os = "linux")]
+            direct: opts.direct,
+            chunk: opts.chunk,
+            staging: std::sync::Arc::clone(&staging),
+            lanes: std::sync::Arc::clone(&lanes),
+            bytes_read: Arc::new(AtomicU64::new(0)),
+            bytes_written: Arc::new(AtomicU64::new(0)),
+        };
         Ok(Disk {
             opts,
             dir,
             staging,
             lanes,
+            io,
             recs: Vec::new(),
             free_recs: Vec::new(),
             by_key: std::collections::HashMap::new(),
@@ -475,6 +494,49 @@ impl<'a> Disk<'a> {
     }
 }
 
+/// The sendable file-I/O half of the NVMe tier: the owned rank-directory path,
+/// file options, shared staging/lanes and atomic byte counters. The round
+/// thread keeps the index (`Disk.recs`/`by_key`/`stats`); a tier worker can own
+/// a clone of this handle for [`DiskIo::write_file`]/[`DiskIo::read_file`]
+/// without touching the index or a [`PageStore`] (the remaining Phase B
+/// blocker, ADR-413).
+///
+/// `DiskIo` takes `&self` for all file I/O, so its methods compose with a
+/// shared `Arc<DiskIo>` or a worker thread.
+#[derive(Clone)]
+pub struct DiskIo {
+    dir: PathBuf,
+    compat: Digest,
+    rank: u32,
+    world: u32,
+    #[cfg(target_os = "linux")]
+    direct: bool,
+    chunk: u32,
+    staging: std::sync::Arc<Staging>,
+    lanes: std::sync::Arc<Lanes>,
+    bytes_read: std::sync::Arc<AtomicU64>,
+    bytes_written: std::sync::Arc<AtomicU64>,
+}
+
+impl DiskIo {
+    /// The locked rank directory's path (the lock itself stays with `Disk`).
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
+    /// Bytes read by successful file reads so far (all handles sharing this
+    /// counter, including the owning disk's).
+    pub fn bytes_read(&self) -> u64 {
+        self.bytes_read.load(Ordering::Relaxed)
+    }
+
+    /// Bytes written by completed file writes so far (file I/O counter; the
+    /// index's `Disk.stats.bytes_written` is still updated by `register`).
+    pub fn bytes_written(&self) -> u64 {
+        self.bytes_written.load(Ordering::Relaxed)
+    }
+}
+
 /// One opened file: the handle and whether the platform took O_DIRECT.
 ///
 /// Upstream: `openFile`'s anonymous record.
@@ -499,6 +561,53 @@ impl Disk<'_> {
         )
     }
 
+    /// A sendable clone of the file-I/O handle (shares staging, lanes and the
+    /// byte counters; the index and lock stay with `Disk`).
+    pub fn io_handle(&self) -> DiskIo {
+        self.io.clone()
+    }
+
+    /// Merges the shared file-I/O byte read counter into `Disk.stats.bytes_read`.
+    pub fn sync_io_stats(&mut self) {
+        self.stats.bytes_read = self.io.bytes_read();
+    }
+
+    /// The file `name` opened for reading or writing (direct when the
+    /// filesystem takes it), never through a link.
+    ///
+    /// Upstream: `disk.zig:188  fn openFile`.
+    ///
+    /// # Errors
+    /// [`Error::Io`] with the OS refusal.
+    pub fn open_file(&self, name: &str, write: bool) -> Result<Opened, Error> {
+        self.io.open_file(name, write)
+    }
+
+    /// The layout a `WriteSrc` gets: segments, chunk sizes (whole pages a chunk
+    /// for pool segments).
+    ///
+    /// Upstream: `disk.zig:206  pub fn plan`.
+    ///
+    /// # Errors
+    /// [`Error::PageTooLarge`], [`Error::BadStaging`] or [`Error::BadHeader`]
+    /// from the layout.
+    pub fn plan(&self, src: &WriteSrc<'_>) -> Result<Layout, Error> {
+        self.io.plan(src)
+    }
+
+    /// A file's header, checked.
+    ///
+    /// Upstream: `disk.zig:281  pub fn readHead`.
+    ///
+    /// # Errors
+    /// A positional read's failure, [`Error::BadHeader`] for a short or
+    /// malformed header, or the layout's refusal.
+    pub fn read_head(&self, file: &std::fs::File) -> Result<Layout, Error> {
+        self.io.read_head(file)
+    }
+}
+
+impl DiskIo {
     /// The file `name` opened for reading or writing (direct when the
     /// filesystem takes it), never through a link.
     ///
@@ -508,7 +617,7 @@ impl Disk<'_> {
     /// [`Error::Io`] with the OS refusal.
     pub fn open_file(&self, name: &str, write: bool) -> Result<Opened, Error> {
         use std::os::unix::fs::OpenOptionsExt;
-        let path = self.dir.path().join(name);
+        let path = self.dir.join(name);
         let options = || {
             let mut o = std::fs::OpenOptions::new();
             if write {
@@ -519,7 +628,7 @@ impl Disk<'_> {
             o
         };
         #[cfg(target_os = "linux")]
-        if self.opts.direct {
+        if self.direct {
             let direct = options()
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECT)
@@ -545,7 +654,7 @@ impl Disk<'_> {
     /// [`Error::PageTooLarge`], [`Error::BadStaging`] or [`Error::BadHeader`]
     /// from the layout.
     pub fn plan(&self, src: &WriteSrc<'_>) -> Result<Layout, Error> {
-        let cap = self.opts.chunk;
+        let cap = self.chunk;
         let mut segs: Vec<Seg> = Vec::with_capacity(1 + src.families.len() + src.blobs.len());
         segs.push(Seg {
             name: format::seg_name(b"ids"),
@@ -583,12 +692,12 @@ impl Disk<'_> {
         let head = Head {
             key: src.key,
             base: src.base.unwrap_or([0; 16]),
-            compat: self.opts.compat,
+            compat: self.compat,
             tag: src.tag,
             kind: src.kind,
             page: src.page,
-            world: self.opts.world,
-            rank: self.opts.rank,
+            world: self.world,
+            rank: self.rank,
             first_page: src.first_page,
             npages: src.npages,
             pos: src.pos,
@@ -598,7 +707,7 @@ impl Disk<'_> {
             format::Error::BadSegment => Error::BadStaging,
             _ => Error::BadHeader,
         })?;
-        lay.head.charge = crate::session_disk_charge::charge(src, self.opts.world, lay.head.total);
+        lay.head.charge = crate::session_disk_charge::charge(src, self.world, lay.head.total);
         Ok(lay)
     }
 
@@ -636,7 +745,6 @@ impl Disk<'_> {
     }
 }
 
-
 impl Disk<'_> {
     /// Writes an entry's file streamed (the pump copies pages to staging, the
     /// lanes hash and write); the file's bytes.
@@ -646,6 +754,19 @@ impl Disk<'_> {
     /// # Errors
     /// The plan's, the page store's, a lane job's, or the file's I/O.
     pub fn write_file(&mut self, src: &mut WriteSrc<'_>) -> Result<u64, Error> {
+        self.io.write_file(src)
+    }
+}
+
+impl DiskIo {
+    /// Writes an entry's file streamed (the pump copies pages to staging, the
+    /// lanes hash and write); the file's bytes.
+    ///
+    /// Upstream: `disk.zig:225  pub fn writeFile`.
+    ///
+    /// # Errors
+    /// The plan's, the page store's, a lane job's, or the file's I/O.
+    pub fn write_file(&self, src: &mut WriteSrc<'_>) -> Result<u64, Error> {
         use std::os::fd::AsRawFd;
         let mut lay = self.plan(src)?;
         let tmp = Disk::file_name(src.key, "tmp");
@@ -656,19 +777,20 @@ impl Disk<'_> {
         let total = match written {
             Ok(total) => total,
             Err(e) => {
-                let _ = std::fs::remove_file(self.dir.path().join(&tmp));
+                let _ = std::fs::remove_file(self.dir.join(&tmp));
                 return Err(e);
             }
         };
         opened.file.sync_data().map_err(Error::Io)?;
-        std::fs::rename(self.dir.path().join(&tmp), self.dir.path().join(&target))
+        std::fs::rename(self.dir.join(&tmp), self.dir.join(&target))
             .map_err(Error::Io)?;
+        let _ = self.bytes_written.fetch_add(total, Ordering::Relaxed);
         Ok(total)
     }
 
     /// Every section's chunks queued to the lanes, then the header written.
     fn write_stream(
-        &mut self,
+        &self,
         src: &mut WriteSrc<'_>,
         lay: &mut Layout,
         fd: std::os::fd::RawFd,
@@ -765,9 +887,29 @@ impl Disk<'_> {
     ///
     /// # Errors
     /// A file or header refusal, a lane job's, or the sink's write.
-    #[allow(clippy::too_many_lines)]
     pub fn read_file(
         &mut self,
+        ext: Extent,
+        sink: &mut ReadSink<'_>,
+        want_blobs: bool,
+    ) -> Result<Option<Restored>, Error> {
+        let result = self.io.read_file(ext, sink, want_blobs);
+        self.stats.bytes_read = self.io.bytes_read();
+        result
+    }
+}
+
+impl DiskIo {
+    /// Reads pages [lo, hi) of one restore file into the sink, each chunk
+    /// checked first; blobs too when `want_blobs`.
+    ///
+    /// Upstream: `disk.zig:294  pub fn readFile`.
+    ///
+    /// # Errors
+    /// A file or header refusal, a lane job's, or the sink's write.
+    #[allow(clippy::too_many_lines)]
+    pub fn read_file(
+        &self,
         ext: Extent,
         sink: &mut ReadSink<'_>,
         want_blobs: bool,
@@ -887,7 +1029,7 @@ impl Disk<'_> {
         }
         result?;
         waited?;
-        self.stats.bytes_read += bytes;
+        let _ = self.bytes_read.fetch_add(bytes, Ordering::Relaxed);
         if !want_blobs {
             return Ok(None);
         }

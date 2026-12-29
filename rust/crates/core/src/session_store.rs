@@ -16,7 +16,7 @@
 
 use crate::prompt_radix::{self, Handed, Key, KeepState, Kept, Plan, Query, Radix, RadixError, Retained, State};
 use crate::session_disk::{OwnedBlob, NONE};
-use crate::session_jobs::{Job, JobState, Kind as JobKind, ParkTask, RestoreTask, Task};
+use crate::session_jobs::{JobState, Kind as JobKind, ParkTask, QueuedJob, RestoreTask, Task};
 use crate::session_pool::Origin;
 use crate::session_pagestore::PageStore;
 use crate::session_prefix::{self as prefix, Digest, Index, Look};
@@ -441,8 +441,9 @@ pub struct RestoreJob {
 pub struct PendingJob {
     /// Unique pending token (also the entry's `Extra.job` for a park).
     pub token: u32,
-    /// The owned job payload and shared state.
-    pub job: Job<'static>,
+    /// The sendable owned job payload and shared state (no borrowed page
+    /// store fields; ADR-413).
+    pub job: QueuedJob,
 }
 
 impl From<crate::session_pool::Error> for RestoreError {
@@ -757,7 +758,7 @@ impl<'a> Store<'a> {
     }
 
     /// Queues an owned job and returns its token.
-    fn enqueue_job(&mut self, job: Job<'static>) -> u32 {
+    fn enqueue_job(&mut self, job: QueuedJob) -> u32 {
         let token = self.next_job;
         self.next_job = self.next_job.wrapping_add(1);
         if self.next_job == 0 {
@@ -1275,13 +1276,13 @@ impl<'a> Store<'a> {
                 extents: restore.extents.clone(),
                 lists: restore.lists.clone(),
             };
-            let job = Job {
+            let job = QueuedJob {
                 state: JobState::new(),
                 kind: JobKind::Restore,
                 entry: id,
                 slot,
                 task: Some(Task::Restore(task)),
-                ..Job::default()
+                ..QueuedJob::default()
             };
             let token = self.enqueue_job(job);
             if let Some(e) = self.index.entries.get_mut(id as usize) {
@@ -1366,13 +1367,13 @@ impl<'a> Store<'a> {
             extents: job.extents,
             lists: job.lists,
         };
-        let job = Job {
+        let job = QueuedJob {
             state: JobState::new(),
             kind: JobKind::Restore,
             entry: task.entry,
             slot: task.slot,
             task: Some(Task::Restore(task)),
-            ..Job::default()
+            ..QueuedJob::default()
         };
         self.settle_restore_job(job, 0)
     }
@@ -1386,7 +1387,7 @@ impl<'a> Store<'a> {
     /// Upstream: `store.zig:347  settle`'s restore arm and `jobs.zig:69  restore`.
     fn settle_restore_job(
         &mut self,
-        mut job: Job<'static>,
+        mut job: QueuedJob,
         token: u32,
     ) -> Result<Option<crate::session_disk::Restored>, TierRestoreError> {
         let (entry, slot, key, pos, empty) = match job.task.as_ref() {
@@ -1875,13 +1876,13 @@ impl<'a> Store<'a> {
             fence,
             measure,
         };
-        let job = Job {
+        let job = QueuedJob {
             state: JobState::new(),
             kind: JobKind::Park,
             entry: id,
             task: Some(Task::Park(task)),
             base_hold,
-            ..Job::default()
+            ..QueuedJob::default()
         };
         let token = self.enqueue_job(job);
         if let Some(e) = self.index.entries.get_mut(id as usize) {
@@ -1902,7 +1903,7 @@ impl<'a> Store<'a> {
     /// Upstream: `store.zig:327  settle`'s park arm.
     fn settle_park_job(
         &mut self,
-        mut job: Job<'static>,
+        mut job: QueuedJob,
         token: u32,
     ) -> Result<(), TierRestoreError> {
         // release the exact held base record even when the task payload is

@@ -8,7 +8,7 @@
 //! Disk is shared between the store and the thread upstream by a raw pointer,
 //! whose Rust ownership needs its own decision -- ADR-070).
 
-use crate::session_disk::{Blob, Disk, Error as DiskError, Extent, OwnedBlob, Restored, WriteSrc};
+use crate::session_disk::{Blob, Disk, DiskIo, Error as DiskError, Extent, OwnedBlob, Restored, WriteSrc};
 use crate::session_disk_pages::ReadSink;
 use crate::session_pagestore::PageStore;
 use crate::session_pool::Family;
@@ -395,6 +395,21 @@ impl ParkTask {
         self.with_src(store, families, |src| disk.write_file(src))
     }
 
+    /// Streams the park's file through a sendable [`DiskIo`] handle (the
+    /// Phase A worker-facing half; the page store is still supplied by the
+    /// round thread, ADR-413).
+    ///
+    /// # Errors
+    /// As [`ParkTask::write`].
+    pub fn write_io(
+        &self,
+        io: &DiskIo,
+        store: &mut dyn PageStore,
+        families: &[Family<'_>],
+    ) -> Result<u64, DiskError> {
+        self.with_src(store, families, |src| io.write_file(src))
+    }
+
     /// Records the written file in the disk index (the settle-point register).
     ///
     /// Upstream: `store.zig:332  d.register(&j.src, j.size)`.
@@ -456,6 +471,37 @@ impl RestoreTask {
         for (i, e) in self.extents.iter().enumerate() {
             let last = i + 1 == self.extents.len();
             let r = disk.read_file(*e, &mut sink, last)?;
+            if last {
+                restored = r;
+            }
+        }
+        sink.store
+            .publish()
+            .map_err(|e| DiskError::Io(std::io::Error::other(e)))?;
+        Ok(restored)
+    }
+
+    /// Every extent read through a sendable [`DiskIo`] handle into the sink,
+    /// the last one's blobs kept, then the sink published (the Phase A
+    /// worker-facing half; the page store stays on the round thread, ADR-413).
+    ///
+    /// # Errors
+    /// As [`RestoreTask::read`].
+    pub fn read_io(
+        &self,
+        io: &DiskIo,
+        store: &mut dyn PageStore,
+        families: &[Family<'_>],
+        page: u32,
+        world: u32,
+        rank: u32,
+    ) -> Result<Option<Restored>, DiskError> {
+        let refs: Vec<&[u32]> = self.lists.iter().map(Vec::as_slice).collect();
+        let mut sink = ReadSink { store, families, page, world, rank, pages: &refs };
+        let mut restored = None;
+        for (i, e) in self.extents.iter().enumerate() {
+            let last = i + 1 == self.extents.len();
+            let r = io.read_file(*e, &mut sink, last)?;
             if last {
                 restored = r;
             }
@@ -643,6 +689,150 @@ impl Job<'_> {
             .map_err(|e| DiskError::Io(std::io::Error::other(e)))?;
         self.restored = restored;
         Ok(())
+    }
+}
+
+/// A queued tier job: the sendable owned payload and shared state the store's
+/// pending queue holds. Unlike [`Job`], it carries no legacy borrowed
+/// `src`/`sink` fields (whose `WriteSrc`/`ReadSink` hold `&mut dyn PageStore`),
+/// so it is `Send + Sync` and is the unit a future background runner can move
+/// across threads (Phase A; ADR-413). The borrowed inline [`Job`] path remains
+/// for legacy callers and walks.
+///
+/// Upstream: the store-owned `jobs.Job` payload/state (`jobs.zig:11`) while the
+/// disk index and page store stay on the round thread.
+#[derive(Debug)]
+pub struct QueuedJob {
+    pub state: JobState,
+    pub kind: Kind,
+    /// The store's entry.
+    pub entry: u32,
+    /// Owned payload; `None` is an invariant-broken job (settle rolls back).
+    pub task: Option<Task>,
+    /// Park: disk record id of the held delta base, if any.
+    pub base_hold: Option<u32>,
+    /// Park: the written size.
+    pub size: u64,
+    /// Restore: the bounded state read.
+    pub restored: Option<Restored>,
+    /// Restore: the slot it fills.
+    pub slot: u32,
+}
+
+impl Default for QueuedJob {
+    fn default() -> Self {
+        QueuedJob {
+            state: JobState::new(),
+            kind: Kind::Park,
+            entry: 0,
+            task: None,
+            base_hold: None,
+            size: 0,
+            restored: None,
+            slot: 0,
+        }
+    }
+}
+
+impl QueuedJob {
+    /// Takes the held delta-base record id out of the queued job/task, so a
+    /// settle or cleanup releases the exact record once.
+    pub fn take_base_hold(&mut self) -> Option<u32> {
+        let from_task = match self.task.as_mut() {
+            Some(Task::Park(task)) => task.base_hold.take(),
+            _ => None,
+        };
+        let from_job = self.base_hold.take();
+        from_task.or(from_job)
+    }
+
+    /// Runs the queued job's owned [`Task`] against the disk's file-I/O half
+    /// and the store's page store/families now, recording the same life, size,
+    /// restored state and monotonic timing as [`Job::run_task`].
+    ///
+    /// # Errors
+    /// The disk's, the page store's or the payload's refusal.
+    pub fn run_task(
+        &mut self,
+        disk: &mut Disk<'_>,
+        store: &mut dyn PageStore,
+        families: &[Family<'_>],
+        page: u32,
+        world: u32,
+        rank: u32,
+    ) -> Result<(), DiskError> {
+        let t0 = Instant::now();
+        self.state.start_instant(t0);
+        let result = match self.task.as_ref() {
+            Some(Task::Park(task)) => match task.write(disk, store, families) {
+                Ok(n) => {
+                    self.size = n;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+            Some(Task::Restore(task)) => {
+                match task.read(disk, store, families, page, world, rank) {
+                    Ok(restored) => {
+                        self.restored = restored;
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            None => Err(DiskError::BadHeader),
+        };
+        self.state.finish_instant(
+            result.as_ref().err().map(JobError::from),
+            self.size,
+            Instant::now(),
+        );
+        result
+    }
+
+    /// Runs the queued job's owned [`Task`] through a sendable [`DiskIo`]
+    /// handle instead of borrowing the whole [`Disk`] index (the Phase A
+    /// worker-facing run path; the page store is still supplied by the round
+    /// thread until Phase B, ADR-413).
+    ///
+    /// # Errors
+    /// The disk I/O handle's, the page store's or the payload's refusal.
+    pub fn run_task_io(
+        &mut self,
+        io: &DiskIo,
+        store: &mut dyn PageStore,
+        families: &[Family<'_>],
+        page: u32,
+        world: u32,
+        rank: u32,
+    ) -> Result<(), DiskError> {
+        let t0 = Instant::now();
+        self.state.start_instant(t0);
+        let result = match self.task.as_ref() {
+            Some(Task::Park(task)) => match task.write_io(io, store, families) {
+                Ok(n) => {
+                    self.size = n;
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+            Some(Task::Restore(task)) => {
+                match task.read_io(io, store, families, page, world, rank) {
+                    Ok(restored) => {
+                        self.restored = restored;
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            None => Err(DiskError::BadHeader),
+        };
+        self.state.finish_instant(
+            result.as_ref().err().map(JobError::from),
+            self.size,
+            Instant::now(),
+        );
+        result
     }
 }
 
@@ -1123,4 +1313,123 @@ mod tests {
         drop(d);
         std::fs::remove_dir_all(&root).unwrap();
     }
+    /// The port adds this compile-time walk: the queued tier job (owned task,
+    /// no borrowed `PageStore` fields) and the sendable disk I/O handle are
+    /// `Send + Sync`, along with their payload/state pieces. This is the
+    /// Phase A thread-safety precondition for a background tier runner
+    /// (ADR-413); the borrowed legacy `Job` is intentionally not asserted.
+    #[test]
+    fn queued_job_and_disk_io_handle_are_send_and_sync() {
+        fn assert_send<T: Send>() {}
+        fn assert_sync<T: Sync>() {}
+        assert_send::<QueuedJob>();
+        assert_sync::<QueuedJob>();
+        assert_send::<Task>();
+        assert_sync::<Task>();
+        assert_send::<ParkTask>();
+        assert_sync::<ParkTask>();
+        assert_send::<RestoreTask>();
+        assert_sync::<RestoreTask>();
+        assert_send::<JobState>();
+        assert_sync::<JobState>();
+        assert_send::<DiskIo>();
+        assert_sync::<DiskIo>();
+    }
+
+    /// The port adds this walk: a queued park/restore task runs through a
+    /// cloned sendable `DiskIo` handle while the index stays on the disk; the
+    /// handle's shared byte counters reflect the I/O and can be merged back
+    /// into `Disk.stats`.
+    #[test]
+    fn a_queued_job_runs_through_the_disk_io_handle() {
+        use crate::session_disk::Options;
+        use crate::session_pagestore::Error as StoreError;
+        struct NoStore;
+        impl PageStore for NoStore {
+            fn read(&mut self, _fam: u32, _pages: &[u32], _dst: &mut [u8]) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn write(&mut self, _fam: u32, _pages: &[u32], _src: &[u8]) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn copy_page(&mut self, _fam: u32, _src: u32, _dst: u32) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn fence(&mut self) -> Result<u64, StoreError> {
+                Ok(0)
+            }
+            fn wait_fence(&mut self, _token: u64) -> Result<(), StoreError> {
+                Ok(())
+            }
+            fn publish(&mut self) -> Result<(), StoreError> {
+                Ok(())
+            }
+        }
+        let mut store = NoStore;
+        let root = std::env::temp_dir().join(format!("tf-jobs-io-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let root_text = root.to_string_lossy().into_owned();
+        let mut d = Disk::open(Options { root: &root_text, world: 1, ..Options::default() }).unwrap();
+        let io = d.io_handle();
+        let task = ParkTask {
+            entry: 3,
+            key: [6; 16],
+            base: None,
+            base_hold: None,
+            tag: 0,
+            kind: 0,
+            page: 256,
+            pos: 2,
+            first_page: 0,
+            npages: 2,
+            ids: vec![1, 2],
+            lists: Vec::new(),
+            blobs: vec![OwnedBlob { name: "taps".into(), bytes: vec![7, 8, 9] }],
+            fence: 0,
+            measure: 0,
+        };
+        let mut park = QueuedJob {
+            kind: Kind::Park,
+            entry: 3,
+            task: Some(Task::Park(task)),
+            ..QueuedJob::default()
+        };
+        park.run_task_io(&io, &mut store, &[], 256, 1, 0).unwrap();
+        assert_eq!(park.state.state(), State::Done);
+        assert!(park.size > 0);
+        assert!(io.bytes_written() > 0);
+        assert_eq!(io.bytes_read(), 0);
+        match park.task.as_ref() {
+            Some(Task::Park(task)) => {
+                task.register(&mut d, park.size, &mut store, &[]).unwrap();
+            }
+            _ => panic!("park task"),
+        }
+        let restore = RestoreTask {
+            entry: 3,
+            slot: 0,
+            key: [6; 16],
+            pos: 2,
+            extents: vec![Extent { key: [6; 16], first_page: 0, lo: 0, hi: 2 }],
+            lists: Vec::new(),
+        };
+        let mut back = QueuedJob {
+            kind: Kind::Restore,
+            entry: 3,
+            task: Some(Task::Restore(restore)),
+            ..QueuedJob::default()
+        };
+        back.run_task_io(&io, &mut store, &[], 256, 1, 0).unwrap();
+        assert_eq!(back.state.state(), State::Done);
+        assert_eq!(
+            back.restored.as_ref().unwrap().blobs,
+            vec![OwnedBlob { name: "taps".into(), bytes: vec![7, 8, 9] }]
+        );
+        assert!(io.bytes_read() > 0);
+        d.sync_io_stats();
+        assert_eq!(d.stats.bytes_read, io.bytes_read());
+        drop(d);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
 }
