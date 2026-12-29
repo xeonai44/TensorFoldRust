@@ -7,6 +7,9 @@
 use crate::gdn_contract::{Keep, Params, Segment, Shape};
 use crate::state::Window;
 
+/// The most rows a frame takes (upstream gpu_frame.zig:10 max_rows).
+pub const MAX_ROWS: usize = 2048;
+
 /// Why a plan or pool record refused (upstream gdn_plan/gdn_pool's error
 /// set, folded into the contract's).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,7 +248,6 @@ pub struct Budget {
     pub decay: usize,
     pub mixing: usize,
     pub snapshots: usize,
-    pub conv_tails: usize,
     pub scratch: usize,
 }
 
@@ -256,7 +258,7 @@ impl Budget {
             || slots == 0
             || slots > 64
             || rows == 0
-            || rows > 128
+            || rows > MAX_ROWS
         {
             return Err(PlanError::BadGdnPool);
         }
@@ -270,16 +272,14 @@ impl Budget {
         let value = count(shape.value, layer_rows, 2)?;
         let decay = count(shape.c.v_heads, layer_rows, 4)?;
         let mixing = count(shape.c.v_heads, layer_rows, 2)?;
-        let snapshot = count(shape.state, rows, 4)?;
-        let tails = count(shape.conv, rows, 2)?;
+        let snapshot = count(shape.state, rows.min(crate::gdn_contract::SNAPSHOT_ROWS), 4)?;
         let outputs = count(shape.value, rows * 2, 2)?;
         Ok(Budget {
             state: count(shape.state, layer_slots, 4)?,
             history: count(shape.conv, layer_slots, 2)?,
             projections: count(shape.qkv, layer_rows, 2)?,
             scratch: snapshot
-                .checked_add(tails)
-                .and_then(|s| s.checked_add(outputs))
+                .checked_add(outputs)
                 .ok_or(PlanError::BadGdnPool)?,
             shape,
             layers,
@@ -291,8 +291,28 @@ impl Budget {
             decay,
             mixing,
             snapshots: snapshot,
-            conv_tails: tails,
         })
+    }
+
+    /// The pool's allocation slab widths (upstream gdn_pool.zig:98
+    /// allocationSizes): live state, two history slabs, per-layer
+    /// projections/logs, the capped tree snapshot slab, and the output rows.
+    /// Unused conv tails are not allocated; the device pool's rollback bank
+    /// is separate.
+    pub fn allocation_sizes(&self) -> [usize; 11] {
+        [
+            self.state,
+            self.history,
+            self.history,
+            self.projections,
+            self.query,
+            self.key,
+            self.value,
+            self.decay,
+            self.mixing,
+            self.snapshots,
+            self.rows * self.shape.value * 2,
+        ]
     }
 
     pub fn state_offset(&self, layer: usize, slot: usize) -> Result<usize, PlanError> {
@@ -429,9 +449,29 @@ mod tests {
         assert_eq!(48 * 786432 * 4 * 4, four.state);
         assert!(matches!(four.state_offset(48, 0), Err(PlanError::BadGdnPoolIndex)));
         assert!(matches!(
-            Budget::init(shape, 48, 4, 129),
+            Budget::init(shape.clone(), 48, 4, MAX_ROWS + 1),
             Err(PlanError::BadGdnPool)
         ));
+        // a prompt chain's rows past a tree's keep no snapshots: the slab stays at the tree's
+        let tree = Budget::init(shape.clone(), 48, 1, 128).unwrap();
+        let chain = Budget::init(shape, 48, 1, 512).unwrap();
+        assert_eq!(tree.snapshots, chain.snapshots);
+        assert_eq!(4 * tree.projections, chain.projections);
+    }
+
+    /// Mirrors `gdn_test.zig:199` test "GDN prompt budget releases only the
+    /// unused conv tails at 2048 rows": three BF16 taps per conv channel and
+    /// row are no longer part of scratch or totalBytes; live state and logs
+    /// stay unchanged and allocationSizes has its 11 slabs.
+    #[test]
+    fn gdn_prompt_budget_releases_only_the_unused_conv_tails_at_2048_rows() {
+        let shape = Shape::init(config()).unwrap();
+        let b = Budget::init(shape.clone(), 48, 1, 2048).unwrap();
+        let released = (shape.c.conv_kernel - 1) * shape.qkv * 2 * b.rows;
+        assert_eq!(125_829_120, released);
+        assert_eq!(578_813_952 - released, b.scratch);
+        assert_eq!(4_941_545_472 - released, b.total_bytes());
+        assert_eq!(11, b.allocation_sizes().len());
     }
 
     /// A plan from a larger slot pool cannot index the committed state bank

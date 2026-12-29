@@ -79,7 +79,6 @@ pub struct Buffers {
     pub value: Span,
     pub decay: Span,
     pub mixing: Span,
-    pub tails: Span,
     pub snapshots: Span,
     pub recurrent: Span,
     pub output: Span,
@@ -129,7 +128,6 @@ impl Buffers {
             name.check(sizes.value)?;
         }
         self.decay.check(sizes.decay)?;
-        self.tails.check(sizes.tails)?;
         self.snapshots.check(sizes.snapshots)?;
         self.parents.check(c(p.rows as usize, 1, 4)?)?;
         self.windows
@@ -188,7 +186,6 @@ impl Buffers {
             &self.value,
             &self.decay,
             &self.mixing,
-            &self.tails,
             &self.snapshots,
             &self.recurrent,
             &self.output,
@@ -285,7 +282,6 @@ impl Round {
             &self.b.value,
             &self.b.decay,
             &self.b.mixing,
-            &self.b.tails,
         ]
         .iter()
         .enumerate()

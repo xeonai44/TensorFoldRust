@@ -16,8 +16,23 @@
 //! serve admission: unsupported switches name their refusal before backend
 //! construction"`. The port adds a walk asserting every refusal wording,
 //! the valid boundary values, `formats` and `default_mtp_depth`.
+//!
+//! Bounded pure-host helpers from `native_host.zig:40-132` are ported below
+//! (`cache_bytes`, `embedding_residency`, `embedding_placement_refusal`,
+//! `mtp_drafting_depth`, `mtp_lone_only`, `mtp_absorb_rows`). Upstream's
+//! `native_host_test.zig` walks (:48 startup/capabilities/failed-completion
+//! recovery, :76 explicit pinned embedding bound, :134 shared core/kept
+//! prompt state, :172 MTP draft source, :252/:256/:260 cached MTP resume)
+//! still need the unported Qwen4 `Engine`/`Gpu`/`Drawer`/`Mtp`/`Lanes`
+//! lane-host stack: `Host::open` parses the checkpoint, opens a platform
+//! (`room`, `pinnedRoom`, `sharedPool`), installs `native_admission` and
+//! `mapped_admission`, constructs the prompt-cache store, lane core and lane
+//! host, and `Host::recover` drains retained parent chains. The pure policy
+//! predicates below mirror the host decisions that do not need that stack.
 
-use tensorfold_engine::open::{Open, Precision};
+use crate::input_embedding::Residency;
+use crate::native_admission::{AdmissionError, Backend};
+use tensorfold_engine::open::{EmbeddingResidency, Open, Precision};
 
 /// The checkpoint formats Qwen4 serves (`native_host.zig:4  pub const formats`).
 pub const FORMATS: [&str; 10] = [
@@ -111,6 +126,76 @@ pub fn refusal(o: &Open<'_>) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// `--prompt-cache-gib` resolved against the platform room
+/// (`native_host.zig:75-80`): an explicit value converts at `0x1p30` bytes
+/// per GiB, otherwise `min(8 GiB, room / 10)`. A cache larger than the room
+/// refuses with `Qwen4PathDoesNotFit` (upstream runs the platform fit hint
+/// before returning that error).
+pub fn cache_bytes(o: &Open<'_>, room: u64) -> Result<u64, AdmissionError> {
+    let cache = match o.prompt_cache_gib {
+        Some(g) => (g * (1u64 << 30) as f64) as u64,
+        None => (8u64 << 30).min(room / 10),
+    };
+    if cache > room {
+        return Err(AdmissionError::Qwen4PathDoesNotFit);
+    }
+    Ok(cache)
+}
+
+/// The input embedding placement parsed from `Open.embedding_residency`
+/// (`native_host.zig:69`): `None` is `auto`.
+#[must_use]
+pub fn embedding_residency(o: &Open<'_>) -> Residency {
+    match o.embedding_residency {
+        None | Some(EmbeddingResidency::Auto) => Residency::Auto,
+        Some(EmbeddingResidency::Device) => Residency::Device,
+        Some(EmbeddingResidency::Host) => Residency::Host,
+    }
+}
+
+/// The explicit placement gate (`native_host.zig:70`): only CUDA serves a
+/// non-auto embedding placement, otherwise the named field refuses.
+#[must_use]
+pub fn embedding_placement_refusal(mode: Residency, backend: Backend) -> Option<&'static str> {
+    if mode != Residency::Auto && backend != Backend::Cuda {
+        Some("--embedding-residency: explicit Qwen4 placement requires CUDA")
+    } else {
+        None
+    }
+}
+
+/// The pack's MTP head depth when drafting is selected (`native_host.zig:126`):
+/// copied drafts must be on, the checkpoint must carry an MTP layer, and
+/// `--mtp-drafts` (default [`DEFAULT_MTP_DEPTH`]) must be positive. The
+/// loaded drafter can still refuse and fall back to copied drafts.
+#[must_use]
+pub fn mtp_drafting_depth(o: &Open<'_>, mtp_layers: usize) -> Option<u32> {
+    if !o.drafts || mtp_layers == 0 {
+        return None;
+    }
+    let depth = o.mtp_drafts.unwrap_or(DEFAULT_MTP_DEPTH);
+    (depth > 0).then_some(depth)
+}
+
+/// `--mtp-drafts` not given keeps the default head lone-only
+/// (`native_host.zig:134`).
+#[must_use]
+pub fn mtp_lone_only(o: &Open<'_>) -> bool {
+    o.mtp_drafts.is_none()
+}
+
+/// The head's raw absorb rows (`native_host.zig:129`): the default reads a
+/// prompt in [`crate::mtp_drafter::PROMPT_ROWS`] rows; an explicit depth
+/// keeps one pass a prompt step (`window`).
+#[must_use]
+pub fn mtp_absorb_rows(o: &Open<'_>, window: usize) -> usize {
+    if o.mtp_drafts.is_none() {
+        crate::mtp_drafter::PROMPT_ROWS
+    } else {
+        window
+    }
 }
 
 #[cfg(test)]
@@ -323,5 +408,73 @@ mod tests {
         assert_eq!(FORMATS.len(), 10);
         assert_eq!(FORMATS[0], "exlr8");
         assert_eq!(FORMATS[9], "modelopt-nvfp4");
+    }
+
+    /// Port-added pure-host walk mirroring `native_host.zig:40-80` and the
+    /// pure half of `native_host_test.zig:76` (explicit placement gate and
+    /// cache-room admission); the pinned-memory measurement and platform
+    /// fitHint stay with the unported `Host::open`.
+    #[test]
+    fn host_cache_and_embedding_placement_policy_match_open() {
+        let mut o = base_open();
+        assert_eq!(cache_bytes(&o, 0).unwrap(), 0);
+        let room32 = 32u64 << 30;
+        assert_eq!(cache_bytes(&o, room32).unwrap(), room32 / 10);
+        let room256 = 256u64 << 30;
+        assert_eq!(cache_bytes(&o, room256).unwrap(), 8u64 << 30);
+        o.prompt_cache_gib = Some(2.0);
+        assert_eq!(cache_bytes(&o, room32).unwrap(), 2u64 << 30);
+        assert!(matches!(
+            cache_bytes(&o, (1u64 << 30) - 1),
+            Err(AdmissionError::Qwen4PathDoesNotFit)
+        ));
+        o.prompt_cache_gib = None;
+        assert_eq!(embedding_residency(&o), Residency::Auto);
+        assert_eq!(
+            embedding_placement_refusal(Residency::Auto, Backend::Metal),
+            None
+        );
+        for residency in [EmbeddingResidency::Device, EmbeddingResidency::Host] {
+            o.embedding_residency = Some(residency);
+            let mode = embedding_residency(&o);
+            assert_ne!(mode, Residency::Auto);
+            assert_eq!(
+                embedding_placement_refusal(mode, Backend::Metal),
+                Some("--embedding-residency: explicit Qwen4 placement requires CUDA")
+            );
+            assert_eq!(embedding_placement_refusal(mode, Backend::Cuda), None);
+            assert_eq!(
+                embedding_placement_refusal(mode, Backend::Vulkan),
+                Some("--embedding-residency: explicit Qwen4 placement requires CUDA")
+            );
+        }
+        o.embedding_residency = Some(EmbeddingResidency::Auto);
+        assert_eq!(embedding_residency(&o), Residency::Auto);
+    }
+
+    /// Port-added pure-host walk mirroring the selection table in
+    /// `native_host_test.zig:172`: a pack's MTP head drafts at default depth
+    /// or the explicit positive depth, `--mtp-drafts 0` or a pack without
+    /// the head keeps copied drafts, and the default is lone-only with a
+    /// 128-row absorb pass.
+    #[test]
+    fn mtp_drafting_policy_matches_the_pack_default_and_copied_fallback() {
+        let mut o = base_open();
+        assert_eq!(mtp_drafting_depth(&o, 1), Some(DEFAULT_MTP_DEPTH));
+        assert!(mtp_lone_only(&o));
+        assert_eq!(mtp_absorb_rows(&o, 16), 128);
+        o.mtp_drafts = Some(2);
+        assert_eq!(mtp_drafting_depth(&o, 1), Some(2));
+        assert!(!mtp_lone_only(&o));
+        assert_eq!(mtp_absorb_rows(&o, 16), 16);
+        o.mtp_drafts = Some(0);
+        assert_eq!(mtp_drafting_depth(&o, 1), None);
+        o.mtp_drafts = None;
+        assert_eq!(mtp_drafting_depth(&o, 0), None);
+        o.drafts = false;
+        assert_eq!(mtp_drafting_depth(&o, 1), None);
+        o.drafts = true;
+        o.mtp_drafts = Some(15);
+        assert_eq!(mtp_drafting_depth(&o, 1), Some(15));
     }
 }
