@@ -384,9 +384,9 @@ mod tests {
     use super::*;
     use crate::key::Exact;
 
-    /// Upstream has no walk for this file; this one pins the shape checks, the
-    /// window math, the pool/compress row, attention and VHA on analytic
-    /// inputs, and the rope's round trip.
+    /// Port-added: pins the shape checks, the window math, the pool/compress
+    /// row, attention and VHA on analytic inputs, and the rope's round trip.
+    /// (Upstream's `hca_test.zig` walks are outside this five-file tranche.)
     #[test]
     fn the_hca_steps_are_analytic() {
         assert_eq!(angle(1.0, 3), 3.0);
