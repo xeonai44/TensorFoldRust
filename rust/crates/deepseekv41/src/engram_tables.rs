@@ -2,33 +2,13 @@
 //! rows.
 //!
 //! Port of `zig/src/families/deepseek_v41/engram_tables.zig` (27 lines).
-//! Upstream reads a [`pack.zig`] [`Pack`], whose header parser is the
-//! safetensors crate's; here a minimal header-only [`Pack`] keeps the same
-//! dtype/shape checks so the identity rules are host-testable without the
-//! full pack folder reader.
+//! Uses the full [`crate::pack`] registry (`pack.zig`'s `Pack`/`Info`) so the
+//! packer and manifest read the same tensor records as upstream; the earlier
+//! header-only duplicate of `Pack`/`Info` was replaced.
 
-use std::collections::BTreeMap;
+use tensorfold_core::DType;
 
-use serde_json::Value;
-
-/// The safetensors element type names this module compares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DType {
-    F8E4M3,
-    F8E8M0,
-    Other,
-}
-
-impl DType {
-    fn parse(name: &str) -> Result<DType, Error> {
-        match name {
-            "F8_E4M3" => Ok(DType::F8E4M3),
-            "F8_E8M0" => Ok(DType::F8E8M0),
-            "" => Err(Error::BadSafetensors),
-            _ => Ok(DType::Other),
-        }
-    }
-}
+use crate::pack::{Info, Pack};
 
 /// Why a table identity is refused (upstream's error set).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,114 +34,11 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// One stored tensor's header identity (`pack.zig:15  Info`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Info {
-    pub file: u32,
-    pub dtype: DType,
-    pub shape: Vec<usize>,
-    pub start: u64,
-    pub nbytes: u64,
-}
-
-impl Info {
-    /// Upstream: `pack.zig:25  Info.is`.
-    #[must_use]
-    pub fn is(&self, dtype: DType, shape: &[usize]) -> bool {
-        self.dtype == dtype && self.shape == shape
-    }
-}
-
-/// A header-only pack folder registry: the subset of `pack.zig`'s `Pack`
-/// `engram_tables.zig` needs (`addHeader`, `need`).
-#[derive(Clone, Debug, Default)]
-pub struct Pack {
-    pub files: Vec<String>,
-    pub names: BTreeMap<String, Info>,
-}
-
-impl Pack {
-    #[must_use]
-    pub fn new() -> Pack {
-        Pack::default()
-    }
-
-    /// Upstream: `pack.zig:122  Pack.addHeader`: parse the shard header JSON
-    /// (tensor name -> dtype, shape, data_offsets) and register each tensor.
-    ///
-    /// # Errors
-    /// [`Error::BadSafetensors`] for malformed JSON or offsets past
-    /// `data_len`, [`Error::DuplicateTensor`] for a repeated name.
-    pub fn add_header(
-        &mut self,
-        file_name: &str,
-        json: &str,
-        data_len: u64,
-    ) -> Result<(), Error> {
-        let value: Value = serde_json::from_str(json).map_err(|_| Error::BadSafetensors)?;
-        let obj = value.as_object().ok_or(Error::BadSafetensors)?;
-        let id = self.files.len() as u32;
-        let mut parsed = Vec::new();
-        for (name, entry) in obj {
-            if name == "__metadata__" {
-                continue;
-            }
-            let e = entry.as_object().ok_or(Error::BadSafetensors)?;
-            let dtype = DType::parse(
-                e.get("dtype")
-                    .and_then(Value::as_str)
-                    .ok_or(Error::BadSafetensors)?,
-            )?;
-            let shape_arr = e
-                .get("shape")
-                .and_then(Value::as_array)
-                .ok_or(Error::BadSafetensors)?;
-            let mut shape = Vec::with_capacity(shape_arr.len());
-            for d in shape_arr {
-                shape.push(d.as_u64().ok_or(Error::BadSafetensors)? as usize);
-            }
-            let offsets = e
-                .get("data_offsets")
-                .and_then(Value::as_array)
-                .ok_or(Error::BadSafetensors)?;
-            if offsets.len() != 2 {
-                return Err(Error::BadSafetensors);
-            }
-            let begin = offsets[0].as_u64().ok_or(Error::BadSafetensors)?;
-            let end = offsets[1].as_u64().ok_or(Error::BadSafetensors)?;
-            if end < begin || end > data_len {
-                return Err(Error::BadSafetensors);
-            }
-            if self.names.contains_key(name) {
-                return Err(Error::DuplicateTensor);
-            }
-            parsed.push((
-                name.clone(),
-                Info {
-                    file: id,
-                    dtype,
-                    shape,
-                    start: begin,
-                    nbytes: end - begin,
-                },
-            ));
-        }
-        self.files.push(file_name.to_owned());
-        for (name, info) in parsed {
-            if self.names.insert(name, info).is_some() {
-                return Err(Error::DuplicateTensor);
-            }
-        }
-        Ok(())
-    }
-
-    /// Upstream: `pack.zig:186  Pack.need`: a required tensor; a missing name
-    /// is refused.
-    ///
-    /// # Errors
-    /// [`Error::MissingTensor`].
-    pub fn need(&self, name: &str) -> Result<Info, Error> {
-        self.names.get(name).cloned().ok_or(Error::MissingTensor)
+fn map_pack_error(e: crate::pack::Error) -> Error {
+    match e {
+        crate::pack::Error::MissingTensor => Error::MissingTensor,
+        crate::pack::Error::DuplicateTensor => Error::DuplicateTensor,
+        _ => Error::BadSafetensors,
     }
 }
 
@@ -185,9 +62,13 @@ impl Plan {
         if rows == 0 || rows > u64::from(u32::MAX) {
             return Err(Error::InvalidEngramTable);
         }
-        let weight = pack.need(&format!("layers.{layer}.engram.embed.weight"))?;
-        let scale = pack.need(&format!("layers.{layer}.engram.embed.scale"))?;
-        let r = rows as usize;
+        let weight = pack
+            .need(&format!("layers.{layer}.engram.embed.weight"))
+            .map_err(map_pack_error)?;
+        let scale = pack
+            .need(&format!("layers.{layer}.engram.embed.scale"))
+            .map_err(map_pack_error)?;
+        let r = usize::try_from(rows).map_err(|_| Error::InvalidEngramTable)?;
         if !weight.is(DType::F8E4M3, &[r, 256]) || !scale.is(DType::F8E8M0, &[r, 8]) {
             return Err(Error::InvalidEngramTable);
         }
@@ -220,10 +101,7 @@ mod tests {
         assert_eq!(plan.rows, 4);
         assert_eq!(plan.weight.nbytes, 1024);
         assert_eq!(plan.scale.nbytes, 32);
-        assert_eq!(
-            Plan::from_pack(&p, 1, 5),
-            Err(Error::InvalidEngramTable)
-        );
+        assert_eq!(Plan::from_pack(&p, 1, 5), Err(Error::InvalidEngramTable));
     }
 
     /// Port-added: a missing tensor and a matrix-grid scale shape are refused.
@@ -236,10 +114,7 @@ mod tests {
             1056,
         )
         .unwrap();
-        assert_eq!(
-            Plan::from_pack(&p, 1, 4),
-            Err(Error::InvalidEngramTable)
-        );
+        assert_eq!(Plan::from_pack(&p, 1, 4), Err(Error::InvalidEngramTable));
         assert_eq!(Plan::from_pack(&p, 2, 4), Err(Error::MissingTensor));
     }
 }
