@@ -133,7 +133,77 @@ mod tests {
         out
     }
 
-    /// shard_header.zig's own test file is upstream's; this pins the admission.
+    /// A safetensors image with the header padded to 8 bytes with spaces, as
+    /// `shard_header_test.zig:4 sample` builds it.
+    fn sample(json: &str, data_len: usize) -> Vec<u8> {
+        let n = (json.len() + 7) & !7;
+        let mut bytes = vec![0u8; 8 + n + data_len];
+        bytes[..8].copy_from_slice(&(n as u64).to_le_bytes());
+        bytes[8..8 + json.len()].copy_from_slice(json.as_bytes());
+        bytes[8 + json.len()..8 + n].fill(b' ');
+        bytes
+    }
+
+    /// Upstream: `shard_header_test.zig:14  test "security: Kimi refuses
+    /// tensors whose claimed shape exceeds their stored payload"`.
+    #[test]
+    fn security_kimi_refuses_tensors_whose_claimed_shape_exceeds_their_stored_payload() {
+        let bytes = sample(
+            r#"{"language_model.model.x":{"dtype":"BF16","shape":[8],"data_offsets":[0,2]}}"#,
+            2,
+        );
+        assert_eq!(parse(&bytes), Err(Error::BadSafetensors));
+    }
+
+    /// Upstream: `shard_header_test.zig:22  test "security: Kimi refuses short
+    /// headers and overflowing header lengths without trapping"`.
+    #[test]
+    fn security_kimi_refuses_short_headers_and_overflowing_header_lengths_without_trapping() {
+        assert_eq!(parse(&[]), Err(Error::BadSafetensors));
+        let bytes = u64::MAX.to_le_bytes();
+        assert_eq!(parse(&bytes), Err(Error::BadSafetensors));
+    }
+
+    /// Upstream: `shard_header_test.zig:31  test "security: Kimi refuses
+    /// malformed tensor fields before using union members"`.
+    #[test]
+    fn security_kimi_refuses_malformed_tensor_fields_before_using_union_members() {
+        for json in [
+            "[]",
+            r#"{"language_model.x":42}"#,
+            r#"{"language_model.x":{"dtype":"BF16","shape":[1],"data_offsets":[0]}}"#,
+            r#"{"language_model.x":{"dtype":"BF16","shape":[-1],"data_offsets":[0,2]}}"#,
+        ] {
+            assert_eq!(
+                parse(&sample(json, 2)),
+                Err(Error::BadSafetensors),
+                "json {json}"
+            );
+        }
+    }
+
+    /// Upstream: `shard_header_test.zig:41  test "Kimi preserves admitted
+    /// zero-copy offsets and skips vision layouts"`.
+    #[test]
+    fn kimi_preserves_admitted_zero_copy_offsets_and_skips_vision_layouts() {
+        let bytes = sample(
+            concat!(
+                r#"{"vision.patch":{"dtype":"BF16","shape":[1,1,1,1,1,1],"data_offsets":[0,8]},"#,
+                r#""language_model.model.x":{"dtype":"BF16","shape":[2,2],"data_offsets":[8,16]}}"#
+            ),
+            16,
+        );
+        let entries = parse(&bytes).expect("the header is admitted");
+        assert_eq!(entries.len(), 1);
+        let entry = entries.get("x").expect("x is admitted");
+        assert_eq!(entry.offset, bytes.len() - 8);
+        assert_eq!(entry.bytes, 8);
+        assert_eq!(&entry.shape[..entry.rank as usize], &[2, 2]);
+        assert_eq!(entry.dtype, DType::BF16);
+    }
+
+    /// Port-added: pins the admission and further refusals; upstream's four
+    /// security walks in `shard_header_test.zig` are mirrored above.
     #[test]
     fn a_shard_admits_its_model_tensors_and_refuses_every_malformed_one() {
         let good = image(

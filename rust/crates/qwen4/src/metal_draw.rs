@@ -41,7 +41,7 @@ mod tests {
 
     #[test]
     fn the_draw_bytes_cover_the_metadata_and_the_rows_plus_the_streams() {
-        // upstream carries no test in this half; the walk pins the formula
+        // upstream's mapped_admission_test.zig exercises drawBytes; this walk pins the formula and refusals
         assert_eq!(draw_bytes(32, 4, 2), Ok((4 * (1 + 1) + (4 + 2)) * 4));
         assert_eq!(draw_bytes(33, 1, 1), Ok(((1 + 2) + 2) * 4));
         assert_eq!(draw_bytes(0, 1, 1), Err(Qwen4DrawShape));

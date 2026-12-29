@@ -401,6 +401,263 @@ pub fn gate_backward<T: Scalar>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::qsa_backward_reference::{self as reference, Point};
+
+    fn all_zero(values: &[f64]) -> bool {
+        values.iter().all(|v| *v == 0.0)
+    }
+
+    fn any_nonzero(values: &[f64]) -> bool {
+        values.iter().any(|v| *v != 0.0)
+    }
+
+    fn gradients<T: Scalar>(
+        p: &Point<'_>,
+        q: &[T],
+        k: &[T],
+        v: &[T],
+        dy: &[T],
+    ) -> (Vec<T>, Vec<T>, Vec<T>) {
+        let mut dq = vec![T::zero(); q.len()];
+        let mut dk = vec![T::zero(); k.len()];
+        let mut dv = vec![T::zero(); v.len()];
+        backward(p.shape, p.rows, q, k, v, dy, &mut dq, &mut dk, &mut dv).unwrap();
+        (dq, dk, dv)
+    }
+
+    fn directional_dot<T: Scalar>(dq: &[T], dk: &[T], dv: &[T], dirs: &[Vec<f64>]) -> f64 {
+        let mut dot = 0.0;
+        for (gradient, values) in [(dq, &dirs[0]), (dk, &dirs[1]), (dv, &dirs[2])] {
+            for (v, d) in gradient.iter().zip(values.iter()) {
+                dot += v.to_f64() * d;
+            }
+        }
+        dot
+    }
+
+    /// Mirrors `qsa_backward_test.zig:102` `directional`: one random direction
+    /// over q, k and v checked against the independent float64 central slopes.
+    fn directional<T: Scalar + reference::FromF64 + Into<f64>>(p: &mut Point<'_>) {
+        let q: Vec<T> = reference::cast(&p.q);
+        let k: Vec<T> = reference::cast(&p.k);
+        let v: Vec<T> = reference::cast(&p.v);
+        let dy: Vec<T> = reference::cast(&p.dy);
+        let (dq, dk, dv) = gradients::<T>(p, &q, &k, &v, &dy);
+        let saved = [p.q.clone(), p.k.clone(), p.v.clone()];
+        let mut dirs = [
+            vec![0.0; saved[0].len()],
+            vec![0.0; saved[1].len()],
+            vec![0.0; saved[2].len()],
+        ];
+        let mut norm = 0.0;
+        for (part, dir) in dirs.iter_mut().enumerate() {
+            for (i, x) in dir.iter_mut().enumerate() {
+                *x = ((((i * 17 + part * 13) % 31) as i64) - 15) as f64 / 16.0;
+                norm += *x * *x;
+            }
+        }
+        for dir in &mut dirs {
+            for x in dir.iter_mut() {
+                *x /= norm.sqrt();
+            }
+        }
+        let analytic = directional_dot(&dq, &dk, &dv, &dirs);
+        let mut errors = reference::Error::default();
+        for step in [1.0 / 256.0, 1.0 / 1024.0, 1.0 / 4096.0] {
+            for (i, x) in p.q.iter_mut().enumerate() {
+                *x = saved[0][i] + step * dirs[0][i];
+            }
+            for (i, x) in p.k.iter_mut().enumerate() {
+                *x = saved[1][i] + step * dirs[1][i];
+            }
+            for (i, x) in p.v.iter_mut().enumerate() {
+                *x = saved[2][i] + step * dirs[2][i];
+            }
+            let plus = p.loss(false);
+            for (i, x) in p.q.iter_mut().enumerate() {
+                *x = saved[0][i] - step * dirs[0][i];
+            }
+            for (i, x) in p.k.iter_mut().enumerate() {
+                *x = saved[1][i] - step * dirs[1][i];
+            }
+            for (i, x) in p.v.iter_mut().enumerate() {
+                *x = saved[2][i] - step * dirs[2][i];
+            }
+            let central = (plus - p.loss(false)) / (2.0 * step);
+            errors
+                .check(central, <T as Scalar>::from_f64(analytic))
+                .unwrap();
+        }
+        p.q = saved[0].clone();
+        p.k = saved[1].clone();
+        p.v = saved[2].clone();
+    }
+
+    /// Mirrors `qsa_backward_test.zig:144` test "Qwen4 QSA backward: served 24
+    /// by 4 heads width 256 crosses dense 128 and sparse 2048 plus tail".
+    #[test]
+    fn served_24_by_4_heads_width_256_crosses_dense_128_and_sparse_2048_plus_tail() {
+        let dense_shape = Shape {
+            rows: 1,
+            heads: 24,
+            kv: 4,
+            width: 256,
+            capacity: 131,
+            ..Shape::default()
+        };
+        let dense_rows = [Row::dense(129)];
+        let mut dense = Point::init(dense_shape, &dense_rows);
+        directional::<f64>(&mut dense);
+        directional::<f32>(&mut dense);
+        let mut ids = [0u32; 2051];
+        for block in 0..512 {
+            for j in 0..4 {
+                ids[4 * block + j] = (4 * (514 - block) + j) as u32;
+            }
+        }
+        for j in 0..3 {
+            ids[2048 + j] = (2060 + j) as u32;
+        }
+        let sparse_shape = Shape {
+            rows: 1,
+            heads: 24,
+            kv: 4,
+            width: 256,
+            capacity: 2065,
+            ..Shape::default()
+        };
+        let sparse_rows = [Row::sparse(2063, &ids)];
+        let mut sparse = Point::init(sparse_shape, &sparse_rows);
+        directional::<f64>(&mut sparse);
+        directional::<f32>(&mut sparse);
+    }
+
+    /// Mirrors `qsa_backward_test.zig:160` test "Qwen4 QSA backward: unused and
+    /// future NaNs are never read and their adjoints stay zero".
+    #[test]
+    fn unused_and_future_nans_are_never_read_and_their_adjoints_stay_zero() {
+        let ids0 = [2u32, 0];
+        let ids1 = [0u32, 2, 3];
+        let rows = [Row::sparse(3, &ids0), Row::sparse(4, &ids1)];
+        let shape = Shape {
+            rows: 2,
+            heads: 4,
+            kv: 2,
+            width: 4,
+            capacity: 6,
+            ..Shape::default()
+        };
+        let mut p = Point::init(shape, &rows);
+        for key in [1usize, 4, 5] {
+            p.k[key * 8..][..8].fill(f64::NAN);
+            p.v[key * 8..][..8].fill(f64::NAN);
+        }
+        let q: Vec<f64> = reference::cast(&p.q);
+        let k: Vec<f64> = reference::cast(&p.k);
+        let v: Vec<f64> = reference::cast(&p.v);
+        let dy: Vec<f64> = reference::cast(&p.dy);
+        let (dq, dk, dv) = gradients::<f64>(&p, &q, &k, &v, &dy);
+        let _ = dq;
+        for key in [1usize, 4, 5] {
+            for (dkv, dvv) in dk[key * 8..][..8].iter().zip(dv[key * 8..][..8].iter()) {
+                assert_eq!(*dkv, 0.0);
+                assert_eq!(*dvv, 0.0);
+            }
+        }
+        assert!(any_nonzero(&dk[0..8]));
+        assert!(any_nonzero(&dv[0..8]));
+    }
+
+    /// Mirrors `qsa_backward_test.zig:178` test "Qwen4 QSA backward: one
+    /// selected key has zero score adjoint and every GQA use accumulates".
+    #[test]
+    fn one_selected_key_has_zero_score_adjoint_and_every_gqa_use_accumulates() {
+        let shape = Shape {
+            rows: 2,
+            heads: 4,
+            kv: 2,
+            width: 4,
+            capacity: 3,
+            ..Shape::default()
+        };
+        let ids0 = [1u32];
+        let ids1 = [1u32];
+        let rows = [Row::sparse(2, &ids0), Row::sparse(3, &ids1)];
+        let p = Point::init(shape, &rows);
+        let q: Vec<f64> = reference::cast(&p.q);
+        let k: Vec<f64> = reference::cast(&p.k);
+        let v: Vec<f64> = reference::cast(&p.v);
+        let dy: Vec<f64> = reference::cast(&p.dy);
+        let (dq, dk, dv) = gradients::<f64>(&p, &q, &k, &v, &dy);
+        assert!(all_zero(&dq));
+        assert!(all_zero(&dk));
+        for head in 0..shape.kv {
+            for d in 0..shape.width {
+                let mut sum = 0.0;
+                for r in 0..shape.rows {
+                    for h in 0..2 {
+                        sum += p.dy[(r * shape.heads + 2 * head + h) * shape.width + d];
+                    }
+                }
+                assert_eq!(sum, dv[(shape.kv + head) * shape.width + d]);
+            }
+        }
+        assert!(all_zero(&dv[0..8]));
+        assert!(all_zero(&dv[16..]));
+    }
+
+    /// Mirrors `qsa_backward_test.zig:198` test "Qwen4 QSA backward: repeated
+    /// calls overwrite adjoints and never mutate the forward tape".
+    #[test]
+    fn repeated_calls_overwrite_adjoints_and_never_mutate_the_forward_tape() {
+        let shape = Shape {
+            rows: 3,
+            heads: 4,
+            kv: 2,
+            width: 4,
+            capacity: 8,
+            ..Shape::default()
+        };
+        let sparse0 = [2u32, 3];
+        let sparse1 = [4u32, 5, 6];
+        let rows = [
+            Row::dense(2),
+            Row::sparse(6, &sparse0),
+            Row::sparse(7, &sparse1),
+        ];
+        let p = Point::init(shape, &rows);
+        let q: Vec<f32> = reference::cast(&p.q);
+        let k: Vec<f32> = reference::cast(&p.k);
+        let v: Vec<f32> = reference::cast(&p.v);
+        let dy: Vec<f32> = reference::cast(&p.dy);
+        let before = q.clone();
+        let mut dq = vec![0f32; q.len()];
+        let mut dk = vec![0f32; k.len()];
+        let mut dv = vec![0f32; v.len()];
+        backward(shape, p.rows, &q, &k, &v, &dy, &mut dq, &mut dk, &mut dv).unwrap();
+        let kept = [dq.clone(), dk.clone(), dv.clone()];
+        for _ in 0..5 {
+            dq.fill(f32::NAN);
+            dk.fill(f32::NAN);
+            dv.fill(f32::NAN);
+            backward(shape, p.rows, &q, &k, &v, &dy, &mut dq, &mut dk, &mut dv).unwrap();
+            for (kept_values, values) in kept.iter().zip([&dq, &dk, &dv]) {
+                for (a, b) in kept_values.iter().zip(values.iter()) {
+                    assert_eq!(a.to_bits(), b.to_bits());
+                }
+            }
+        }
+        assert_eq!(before, q);
+        for (a, b) in k.iter().zip(p.k.iter()) {
+            assert_eq!(*a, *b as f32);
+        }
+        for (a, b) in v.iter().zip(p.v.iter()) {
+            assert_eq!(*a, *b as f32);
+        }
+        for (a, b) in dy.iter().zip(p.dy.iter()) {
+            assert_eq!(*a, *b as f32);
+        }
+    }
 
     /// A tiny dense case: the adjoints match central slopes of the forward
     /// attention value (upstream qsa_backward_test.zig:84's slope check).

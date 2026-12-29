@@ -800,6 +800,63 @@ impl LaneHost {
         )
     }
 
+    /// A job for the prompt-progress walks: the caller owns the request,
+    /// the sink and the stream (upstream's `Host.Job` literal in
+    /// `lane_host_progress_test.zig`).
+    #[cfg(test)]
+    pub(crate) fn progress_test_job(
+        id: Id,
+        request: Box<Request<'static>>,
+        sink: Box<dyn EventSink + Send>,
+        stream: Box<Stream<'static>>,
+    ) -> Job {
+        Job {
+            id,
+            request,
+            sink: Some(sink),
+            stream: Some(stream),
+            delivered: 0,
+            rows_delivered: 0,
+            began: None,
+            prefilled: None,
+            decoded_mark: None,
+            entry: None,
+            marks: Vec::new(),
+            reached: 0,
+            prefix: crate::lane_host_prefix::Waiting::default(),
+            kept0: 0,
+            started: false,
+            lone_prefill_sent: false,
+            progress_rows: 0,
+            recall: RecallSlot::default(),
+            fetch: crate::lane_host_fetch::Ticket::default(),
+            backlog: crate::lane_host_backlog::Watch::default(),
+            lease: tensorfold_core::kv_ledger::Lease::default(),
+            fill_began: false,
+            fill_wait: 0,
+            fill_on: AtomicBool::new(false),
+            load: crate::lane_host_load::Pass::default(),
+            fell_back: false,
+            wait_reason: tensorfold_core::wait_reason::Wait::EngineBusy,
+            submitted: 0,
+            admitted_ns: None,
+            fill_lent_ns: 0.0,
+            seq: 0,
+            waits_since: None,
+            lent: None,
+            cache_promise: crate::prompt_cache_reserve::Room::default(),
+            request_gen: 0,
+            frame: 0,
+            key: Vec::new(),
+            memory_snap: None,
+            memory_prompt: Vec::new(),
+            memory_refused: false,
+            memory_version: None,
+            scoped: None,
+            handover_refused: false,
+        }
+    }
+
     /// A job for the fetch-queue tests (the fields `submit` fills, no sink).
     #[cfg(test)]
     pub(crate) fn test_job(&self, id: Id, request: Box<Request<'static>>) -> Arc<Mutex<Job>> {
@@ -2012,7 +2069,9 @@ fn lone_prefill_yield(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
             ),
             None => (0, 0, 0),
         };
-        crate::lane_host_progress::chunk(&mut j, done, total, cached);
+        if h.reports_fill() {
+            crate::lane_host_progress::chunk(&mut j, done, total, cached);
+        }
     }
     lone_yield(h, job)
 }
@@ -2522,7 +2581,9 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
         let progress_job = Arc::clone(&job);
         let mut progress = move |done: u32, total: u32, cached: u32| {
             let mut j = progress_job.lock().unwrap();
-            crate::lane_host_progress::chunk(&mut j, done, total, cached);
+            if reports_fill {
+                crate::lane_host_progress::chunk(&mut j, done, total, cached);
+            }
             crate::lane_host_load::progress_with(&progress_host, &mut j, reports_fill);
         };
         // Safety: the job owns the box and outlives the core's live-list entry;

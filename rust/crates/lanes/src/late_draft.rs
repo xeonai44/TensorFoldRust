@@ -145,9 +145,15 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::FixedClock;
+    use crate::config::{Config, Model};
+    use crate::engine::Engine;
+    use crate::fake::{self, Fake};
     use crate::stream::{Spec, Stream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
-    /// Mirrors `late_draft_test.zig:95` test "late draft: retained rows own their
+    /// Mirrors `late_draft_test.zig:83` test "late draft: retained rows own their
     /// bytes and an ask failure clears the request".
     #[test]
     fn retained_rows_own_their_bytes_and_an_ask_failure_clears_the_request() {
@@ -200,11 +206,16 @@ mod tests {
         assert!(state.put(true, &request));
         let live = [&mut s as *mut Stream<'_>];
         let err = state
-            .flush(&live, |_| Err(Error::Backend("InjectedDraftFailure".into())))
+            .flush(&live, |r| {
+                calls += 1;
+                assert_eq!(r.follow, [7, 8]);
+                assert_eq!(r.rows, Some(&[0u32, 3][..]));
+                Err(Error::Backend("InjectedDraftFailure".into()))
+            })
             .unwrap_err();
         assert_eq!(err, Error::Backend("InjectedDraftFailure".into()));
         assert!(!state.has_request());
-        assert_eq!(calls, 1);
+        assert_eq!(calls, 2);
         assert!(!state.put(false, &request));
     }
 
@@ -260,5 +271,130 @@ mod tests {
             .unwrap();
         assert!(!asked);
         assert!(!state.has_request());
+    }
+
+    fn engine_config() -> Config {
+        Config::new(
+            &Model {
+                exact_width: 16,
+                mtp: true,
+                speculate: true,
+                speculate_early: false,
+                drafts: 15,
+                hidden_rows: true,
+                batch_rows: 16,
+                ..Model::default()
+            },
+            16,
+            15,
+        )
+        .unwrap()
+    }
+
+    const PROMPT: [u32; 3] = [3, 1, 4];
+
+    /// The fake's draft calls are counted through its `draft_hook` because the
+    /// engine holds the target mutably for its lifetime (upstream reads
+    /// `target.drafts_calls` directly).
+    fn counting_fake(calls: &Arc<AtomicUsize>, defer: bool) -> Fake {
+        let mut target = Fake::new();
+        target.defer_lone_draft = defer;
+        let c = calls.clone();
+        target.draft_hook = Some(Box::new(move |_| {
+            c.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }));
+        target
+    }
+
+    /// Mirrors `late_draft_test.zig:12` test "late draft: a greedy step returns
+    /// before drafting again, then owns its rows across arena reset".
+    #[test]
+    fn a_greedy_step_returns_before_drafting_again_then_owns_its_rows_across_arena_reset() {
+        let cfg = engine_config();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut target = counting_fake(&calls, true);
+        let mut clock = FixedClock::default();
+        let mut e = Engine::init(&cfg, &mut target, &mut clock);
+        let mut s = Box::new(Stream::init(Spec::new("deferred", &PROMPT, 48)));
+        let ptr = &mut *s as *mut Stream<'_>;
+        unsafe { e.add_stream(ptr) }.unwrap();
+        let initial = calls.load(Ordering::Relaxed);
+        e.step().unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), initial);
+        assert!(e.late.has_request());
+        let request = e.late.request.as_ref().expect("a retained request");
+        assert_eq!(s.pending.unwrap(), e.late.follow[request.follow_len - 1]);
+        e.step().unwrap();
+        assert_eq!(calls.load(Ordering::Relaxed), initial + 1);
+        while e.active_count() > 0 {
+            e.step().unwrap();
+        }
+        assert!(!e.late.has_request());
+        for (i, t) in s.emitted().iter().enumerate() {
+            assert_eq!(
+                *t,
+                fake::next(
+                    &s.context[..s.prompt_len + i],
+                    None,
+                    (s.prompt_len + i) as u64
+                )
+            );
+        }
+    }
+
+    /// Mirrors `late_draft_test.zig:38` test "late draft: detach and cancellation
+    /// drop the retained request before a stream can be freed".
+    #[test]
+    fn detach_and_cancellation_drop_the_retained_request_before_a_stream_can_be_freed() {
+        let cfg = engine_config();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut target = counting_fake(&calls, true);
+        let mut clock = FixedClock::default();
+        let mut e = Engine::init(&cfg, &mut target, &mut clock);
+        let mut s = Box::new(Stream::init(Spec::new("released", &PROMPT, 48)));
+        let ptr = &mut *s as *mut Stream<'_>;
+        unsafe { e.add_stream(ptr) }.unwrap();
+        e.step().unwrap();
+        assert!(e.late.has_request());
+        assert!(unsafe { e.detach(ptr) });
+        assert!(!e.late.has_request());
+        unsafe { e.adopt(ptr) }.unwrap();
+        e.step().unwrap();
+        assert!(e.late.has_request());
+        unsafe { e.discard(ptr) };
+        assert!(!e.late.has_request());
+    }
+
+    /// Mirrors `late_draft_test.zig:62` test "late draft: default and sampled
+    /// paths keep their immediate scheduling".
+    #[test]
+    fn default_and_sampled_paths_keep_their_immediate_scheduling() {
+        for enabled in [false, true] {
+            let cfg = engine_config();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mut target = counting_fake(&calls, enabled);
+            let mut clock = FixedClock::default();
+            let mut e = Engine::init(&cfg, &mut target, &mut clock);
+            let mut spec = Spec::new("unchanged", &PROMPT, 48);
+            spec.sampling = if enabled {
+                Some(crate::Sampling {
+                    seed: 9,
+                    temperature: 1.0,
+                    top_k: 0,
+                    top_p: 1.0,
+                    min_p: 0.0,
+                })
+            } else {
+                None
+            };
+            let mut s = Box::new(Stream::init(spec));
+            let ptr = &mut *s as *mut Stream<'_>;
+            unsafe { e.add_stream(ptr) }.unwrap();
+            let initial = calls.load(Ordering::Relaxed);
+            e.step().unwrap();
+            assert_eq!(calls.load(Ordering::Relaxed), initial + 1);
+            assert!(!e.late.has_request());
+        }
     }
 }

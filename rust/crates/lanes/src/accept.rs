@@ -112,7 +112,14 @@ mod tests {
         assert_eq!(row_parents(3, None), [-1, 0, 1]);
     }
 
-    /// Mirrors accept.zig:92 "sanitize drops orphans".
+    /// Mirrors accept.zig:97 "accept path keeps root when every draft differs".
+    #[test]
+    fn accept_path_keeps_root_when_every_draft_differs() {
+        let path = accept_path(&[5, 6, 7, 8], &[-1, 0, 0, 1], &[9, 9, 9, 9]);
+        assert_eq!(path, [0]);
+    }
+
+    /// Mirrors accept.zig:104 "sanitize drops orphans".
     #[test]
     fn sanitize_drops_orphans() {
         let t = sanitize_tree(&[1, 2, 3, 4], &[-1, 0, 5, 2], 4);
