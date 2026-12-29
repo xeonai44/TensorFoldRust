@@ -1,5 +1,6 @@
 //! Drama 3: the host side (port of `zig/src/families/drama3`).
 
+pub mod codec_load;
 pub mod codec_map;
 pub mod codec_net;
 pub mod codec_schema;
