@@ -202,5 +202,7 @@ pub mod config_dsa;
 pub mod dflash;
 pub mod dflash_load;
 pub mod dflash_select;
+pub mod pocket;
+pub mod slot_masks;
 #[cfg(target_os = "macos")]
 pub mod page_cache;

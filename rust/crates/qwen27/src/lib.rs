@@ -113,9 +113,11 @@ mod family_root {
     //! moe_gpu, tap_ring, stage_planes, myelin_open. Still missing host
     //! modules from upstream: gguf/gguf_config, disk's sourceHash (needs kernel_sources; its texts rule is ported),
     //! image_rows (needs qwen_vl rope), sn_mtp, kv_pages/kv_slots, loop's
-    //! remainder, partial_tap, quant_qk; geometry's safetensors-header test
-    //! half and loop_affine's SenseNova admit test need the SenseNova config
-    //! plan and widths.admit (also missing).
+    //! remainder, partial_tap; quant_qk's bounded dispatch loop is ported
+    //! host-side (quant_qk.rs) while its live GPU dispatch still rides
+    //! quant_gpu. Geometry's safetensors-header test half and loop_affine's
+    //! SenseNova admit test need the SenseNova config plan and widths.admit
+    //! (also missing).
 
     #[test]
     fn the_family_root_aggregates() {
@@ -158,6 +160,7 @@ mod family_root {
 pub mod tied_head;
 #[cfg(target_os = "macos")]
 pub mod quant_schedule;
+pub mod quant_qk;
 #[cfg(target_os = "macos")]
 pub mod prompt_rows;
 pub mod round_fingerprint;

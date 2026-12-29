@@ -28,16 +28,12 @@ use crate::weights::Ref;
 pub const RING_LEN: usize = 64;
 
 /// One stream's rows in a shared window: its pending token, then the
-/// drafts the slot holds, then host drafts.
+/// drafts the slot holds, then host drafts, plus optional grammar masks.
+/// Defined in the host-portable `slot_masks` module (which stages the
+/// masks) and re-exported here under its upstream path.
 ///
 /// Upstream: slots.zig:17  Win.
-#[derive(Clone)]
-pub struct Win<'w> {
-    pub slot: u32,
-    pub pending: u32,
-    pub held: u32,
-    pub tokens: &'w [u32],
-}
+pub use crate::slot_masks::Win;
 
 /// One stream's head: it absorbs the prompt's last row or the last
 /// window's first rows (a next token each), drafts.
@@ -1164,7 +1160,15 @@ mod tests {
         // a window over the slot's next row: the pending token is the
         // prompt's last, the pick the window's first
         let pending = prompt[prompt.len() - 1];
-        slots.window(&[Win { slot: 0, pending, held: 0, tokens: &[] }]).unwrap();
+        slots
+            .window(&[Win {
+                slot: 0,
+                pending,
+                held: 0,
+                tokens: &[],
+                masks: &[],
+            }])
+            .unwrap();
         assert!(slots.digest != 0);
         // the window's row stands unsettled: pos (20) + rows (1)
         assert_eq!(prompt.len() as u32 + 1, slots.length(0));

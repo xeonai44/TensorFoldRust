@@ -160,6 +160,10 @@ impl Runner {
             streams: slots,
             keys: capacity,
             shared_prefix: m.device.tensor_units(),
+            geometry: attn_plan::Geometry {
+                shared_prefix: m.device.tensor_units(),
+                ..attn_plan::Geometry::default()
+            },
         };
         let mut scratch = attn::Scratch::init(&m.device, limits).map_err(|_| Error::BadGpuInit)?;
         let _ = &mut scratch;
@@ -185,6 +189,7 @@ impl Runner {
                 capacity,
                 key_stride: 0,
                 value_stride: 0,
+                pages: None,
             });
         }
         let offsets = vec![0u32; slots as usize];
@@ -1031,7 +1036,9 @@ fn attention_fn(runner: *mut Runner) -> AttnFn {
                 offset: g.offset,
             };
             let qg = to_attn(&f.get(Field::QGate));
+            let mixed = to_attn(&f.get(Field::Mixed));
             let key = to_attn(&f.get(Field::Key));
+            let value = to_attn(&f.get(Field::Value));
             let q_gain = to_attn(&crate::gpu_weights::ref_of(&weights.q_norm));
             let k_gain = to_attn(&crate::gpu_weights::ref_of(&weights.k_norm));
             let norm_q = to_attn(&f.get(Field::NormQuery));
@@ -1044,7 +1051,7 @@ fn attention_fn(runner: *mut Runner) -> AttnFn {
                     e,
                     &attn::Preprocess {
                         qg: &qg,
-                        key: &key,
+                        mixed: &mixed,
                         q_gain: &q_gain,
                         k_gain: &k_gain,
                         norm_q: &norm_q,
@@ -1055,6 +1062,13 @@ fn attention_fn(runner: *mut Runner) -> AttnFn {
                         rows,
                         eps: model.config.eps,
                         theta: model.config.rope_theta,
+                        h_end: 0,
+                        w_end: 0,
+                        plane: 0,
+                        geometry: plan.geometry,
+                        key_row_stride: 0,
+                        key: Some(&key),
+                        value: Some(&value),
                     },
                 )
                 .map_err(|err| Box::new(err) as Box<dyn std::error::Error>)?;
@@ -1190,6 +1204,7 @@ mod cache_scratch_tests {
             capacity: 1,
             key_stride: 0,
             value_stride: 0,
+            pages: None,
         };
         let caches = vec![cache];
         let round = Round {

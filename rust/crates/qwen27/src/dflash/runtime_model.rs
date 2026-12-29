@@ -418,7 +418,8 @@ fn binding(
     let w_t = t.checkpoint.get(&format!("{stem}.weight")).map_err(|_| ModelError::MissingTensor)?;
     let s_t = t.checkpoint.get(&format!("{stem}.scales")).map_err(|_| ModelError::MissingTensor)?;
     let b_t = t.checkpoint.get(&format!("{stem}.biases")).map_err(|_| ModelError::MissingTensor)?;
-    let w = Backend::cpu(&w_t);
+    let w = crate::dflash::target::word_view(Backend::cpu(&w_t))
+        .map_err(|_| ModelError::BadAffine)?;
     let s = Backend::cpu(&s_t);
     let b = Backend::cpu(&b_t);
     let linear = ck::validate(

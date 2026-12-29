@@ -19,6 +19,8 @@ tensorfold-fabric = { path = "../fabric" }
 # the checksummed snapshot envelope (snapshot_file.zig's own)
 tensorfold-core = { path = "../core" }
 tensorfold-safetensors = { path = "../safetensors" }
+# the Living Weights family/layout types the GLM pocket host half writes
+tensorfold-living = { path = "../living" }
 memmap2.workspace = true
 
 # loadLimit reads the RAM through sysctl and the GPU's recommended working

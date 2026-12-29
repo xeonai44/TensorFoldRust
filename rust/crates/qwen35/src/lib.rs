@@ -95,7 +95,11 @@ pub mod cuda_shard;
 pub mod cuda_shapes;
 pub mod cuda_shard_plan;
 pub mod stages;
+pub mod cuda_wide;
 pub mod weights;
+
+#[cfg(test)]
+mod pocket_shards_test;
 
 /// The family's errors, one flat set like the Zig error unions it mirrors. The
 /// kernel variant carries the compile or lookup message; the rest are exact names.
