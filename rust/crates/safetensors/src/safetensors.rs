@@ -320,6 +320,13 @@ impl<'a> SafeTensors<'a> {
     /// no-dump pack's language_model walk, which must not stop on a
     /// vision tower's rank-five entry). Entries outside the prefix skip.
     pub fn parse_prefix(bytes: &'a [u8], prefix: &str) -> Result<SafeTensors<'a>, Error> {
+        Self::parse_prefixes(bytes, &[prefix])
+    }
+
+    /// The multi-prefix parse (upstream `st.File.openPrefixes`): only entries
+    /// naming one of `prefixes`; an empty list keeps every name. Entries
+    /// outside the prefixes skip, as in `parse_prefix`.
+    pub fn parse_prefixes(bytes: &'a [u8], prefixes: &[&str]) -> Result<SafeTensors<'a>, Error> {
         let header_len = header_size(
             u64::from_le_bytes(bytes[0..8.min(bytes.len())].try_into().unwrap_or([0; 8])),
             bytes.len() as u64,
@@ -331,7 +338,9 @@ impl<'a> SafeTensors<'a> {
         let object = value.as_object().ok_or(Error::BadSafetensors)?;
         let mut entries = Vec::new();
         for (name, spec) in object {
-            if name == "__metadata__" || !name.starts_with(prefix) {
+            if name == "__metadata__"
+                || (!prefixes.is_empty() && !prefixes.iter().any(|p| name.starts_with(p)))
+            {
                 continue;
             }
             if let Ok(entry) = parse_entry(name, spec, bytes.len() - header_end) {

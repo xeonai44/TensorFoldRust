@@ -158,20 +158,29 @@ fn shard_at(path: &Path) -> Result<Shard, OpenError> {
 /// no-dump pack's language_model walk, which must not stop on a vision
 /// tower's rank-five entry). Upstream: checkpoint.zig's `openModelPrefix`.
 fn shard_at_prefix(path: &Path, prefix: &str) -> Result<Shard, OpenError> {
-    shard_at_impl(path, Some(prefix))
+    shard_at_impl(path, Some(&[prefix]))
 }
 
-fn shard_at_impl(path: &Path, prefix: Option<&str>) -> Result<Shard, OpenError> {
+/// The multi-prefix shard (upstream `st.File.openPrefixes`): only entries
+/// naming one of `prefixes` load; an empty list loads every entry.
+fn shard_at_prefixes(path: &Path, prefixes: &[&str]) -> Result<Shard, OpenError> {
+    if prefixes.is_empty() {
+        shard_at_impl(path, None)
+    } else {
+        shard_at_impl(path, Some(prefixes))
+    }
+}
+
+fn shard_at_impl(path: &Path, prefixes: Option<&[&str]>) -> Result<Shard, OpenError> {
     let file = fs::File::open(path).map_err(|e| OpenError::Io(path.to_path_buf(), e))?;
     let map = unsafe { Mmap::map(&file) }.map_err(|e| OpenError::Io(path.to_path_buf(), e))?;
     // Safety: the mmap is owned by the Shard; SafeTensors borrows its bytes and
     // the Shard keeps both for exactly as long.
     let st = {
         let bytes: &'static [u8] = unsafe { std::slice::from_raw_parts(map.as_ptr(), map.len()) };
-        match prefix {
-            Some(p) => {
-                SafeTensors::parse_prefix(bytes, p).map_err(|e| OpenError::Shard(path.to_path_buf(), e))?
-            }
+        match prefixes {
+            Some(p) => SafeTensors::parse_prefixes(bytes, p)
+                .map_err(|e| OpenError::Shard(path.to_path_buf(), e))?,
             None => SafeTensors::parse(bytes).map_err(|e| OpenError::Shard(path.to_path_buf(), e))?,
         }
     };
@@ -312,6 +321,29 @@ impl Checkpoint {
             scope: String::new(),
             coded: None,
         })
+    }
+
+    /// Every shard of `dir`, mapped, with only names under `prefixes` indexed
+    /// (an empty list: every name), and the index bindings of the selected
+    /// names validated. Upstream: `checkpoint.zig:92  pub fn openModelPrefixes`.
+    pub fn open_prefixes(dir: &Path, prefixes: &[&str]) -> Result<Checkpoint, OpenError> {
+        crate::save_guard::check(dir).map_err(|_| OpenError::CheckpointSaveUncertain)?;
+        let shard_paths = shard_files(dir)?;
+        let mut shards = Vec::with_capacity(shard_paths.len());
+        for path in shard_paths {
+            shards.push(shard_at_prefixes(&path, prefixes)?);
+        }
+        let ck = Checkpoint {
+            dir: dir.to_path_buf(),
+            shards,
+            used: RefCell::new(HashSet::new()),
+            copies: RefCell::new(None),
+            scope: String::new(),
+            coded: None,
+        };
+        ck.validate_bindings(prefixes)
+            .map_err(|_| OpenError::BadIndex)?;
+        Ok(ck)
     }
 
     pub fn dir(&self) -> &Path {
