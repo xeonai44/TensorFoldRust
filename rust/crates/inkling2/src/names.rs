@@ -25,7 +25,7 @@ pub fn dtype_size(dtype: DType) -> usize {
     match dtype {
         DType::U8 | DType::F8E4M3 => 1,
         DType::BF16 | DType::F16 | DType::I16 => 2,
-        DType::F32 => 4,
+        DType::F32 | DType::I32 => 4,
     }
 }
 
@@ -37,6 +37,7 @@ fn dtype_tag(dtype: DType) -> &'static str {
         DType::F16 => "F16",
         DType::I16 => "I16",
         DType::F32 => "F32",
+        DType::I32 => "I32",
     }
 }
 
@@ -817,6 +818,7 @@ mod tests {
             "U8" => DType::U8,
             "F16" => DType::F16,
             "I16" => DType::I16,
+            "I32" => DType::I32,
             other => panic!("unexpected dtype tag {other}"),
         }
     }

@@ -145,7 +145,7 @@ fn blocks(n: usize) -> usize {
 
 fn dtype_size(dtype: DType) -> Option<usize> {
     match dtype {
-        DType::F32 => Some(4),
+        DType::F32 | DType::I32 => Some(4),
         DType::BF16 | DType::F16 | DType::I16 => Some(2),
         DType::F8E4M3 | DType::U8 => Some(1),
     }
