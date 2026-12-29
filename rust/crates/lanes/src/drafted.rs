@@ -6,11 +6,14 @@
 //! implements it directly (the 32 comptime vtable shapes are runtime checks)
 //! and the wrapper owns its target and drafter as trait objects. The
 //! per-stream lanes are a `HashMap` over the raw stream pointers, as upstream
-//! keys them. The stepped prompt pass (`prefill_step`), the proposal routing
-//! and the Mock walk are deferred: they read stream fields the port has not
-//! reached.
+//! keys them. The stepped prompt pass (`prefill_step`, absorbed chunk by
+//! chunk, and the lazy `prompt_held` wait) is ported; the proposal routing and
+//! the Mock walk remain deferred because they read fields the port has not
+//! reached. Upstream's `s.fed` replay frontier has no Rust stream field, so the
+//! stepped pass reads `fill_at` only.
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
 use crate::Error;
 use crate::backend::{Alternative, Backend, DraftRequest, Features, Feed, Verified, Window};
@@ -37,7 +40,6 @@ struct Lane {
     offered: u32,
     /// A prompt pass going a step at a time: the prompt rows the drafter has
     /// been given.
-    #[expect(dead_code, reason = "the stepped prompt pass is deferred")]
     stepped: Option<u64>,
     /// The first kept row the drafter has not absorbed (`owed_n` of them,
     /// depth-0 rounds').
@@ -47,7 +49,6 @@ struct Lane {
     owed_follow: [u32; OWED_MAX],
     /// A lazy drafter's prompt chunks from here wait in the target, absorbed
     /// at the last.
-    #[expect(dead_code, reason = "the lazy prompt path is deferred")]
     prompt_from: Option<u64>,
     /// True when prefill `take()` already absorbed `prompt_len - 1`.
     warmed_last: bool,
@@ -263,6 +264,104 @@ impl<'a> Drafted<'a> {
         } else {
             Ok(())
         }
+    }
+
+    /// A lazy drafter's earlier chunk rows wait for the last chunk's where the
+    /// target holds them (`prompt_held`).
+    ///
+    /// Upstream: `drafted.zig:233  fn waits`.
+    fn waits(&mut self, s: *mut Stream<'_>, from: u64) -> bool {
+        let d = self.drafter.facts();
+        if d.lazy_rows == 0 {
+            return false;
+        }
+        // Safety: the caller passes a live stream.
+        let Some(kept) = self.target.prompt_held(s) else {
+            return false;
+        };
+        // Safety: the caller passes a live stream.
+        let len = unsafe { (*s).prompt().len() } as u64;
+        d.prompt_reach > 0
+            && kept
+                <= from.max(
+                    len.saturating_sub(1)
+                        .saturating_sub(u64::from(d.prompt_reach)),
+                )
+    }
+
+    /// One step of the target's prompt pass, then the drafter absorbs the
+    /// chunk's rows (as `take`); it opens the stream at the first step.
+    ///
+    /// Upstream: `drafted.zig:208  fn prefillStep`.
+    ///
+    /// # Errors
+    /// The target's, drafter's or feature-read refusal; a failed step drops both
+    /// lanes as upstream's `errdefer dropStream` does.
+    fn prefill_step_inner(
+        &mut self,
+        s: *mut Stream<'_>,
+        max_rows: u32,
+    ) -> Result<Option<bool>, Error> {
+        // Safety: the caller passes a live stream.
+        if !unsafe { &*s }.drafts {
+            return self.target.prefill_step(s, max_rows);
+        }
+        let done = match self.target.prefill_step(s, max_rows) {
+            Ok(Some(more)) => !more,
+            Ok(None) => return Ok(None),
+            Err(e) => {
+                self.drop_stream(s);
+                return Err(e);
+            }
+        };
+        let key = s as usize;
+        if !self.lanes.contains_key(&key) {
+            // the target's lane is open now: the drafter that keeps its
+            // stream's rows finds it
+            if let Err(e) = self.drafter.open(s) {
+                self.drop_stream(s);
+                return Err(e);
+            }
+            self.lanes.insert(key, Lane::default());
+        }
+        // Safety: the caller passes a live stream.
+        let s_ref = unsafe { &*s };
+        let lane = self.lanes.get(&key).expect("the lane was just inserted");
+        let from = lane.stepped.unwrap_or_else(|| u64::from(Drafted::pass_from(s_ref)));
+        let to: u64 = if done {
+            s_ref.prompt().len() as u64
+        } else {
+            u64::from(s_ref.fill_at.load(Ordering::Relaxed))
+        };
+        if let Some(lane) = self.lanes.get_mut(&key) {
+            lane.stepped = if done { None } else { Some(to) };
+        }
+        if !Drafted::drafting(s_ref) || self.restored(s_ref) {
+            return Ok(Some(!done));
+        }
+        let waits = to > from && !done && self.waits(s, from);
+        if waits {
+            if let Some(lane) = self.lanes.get_mut(&key) {
+                if lane.prompt_from.is_none() {
+                    // absorbed with the last chunk's rows
+                    lane.prompt_from = Some(from);
+                }
+            }
+        } else if to > from {
+            let kept = self
+                .lanes
+                .get(&key)
+                .and_then(|lane| lane.prompt_from)
+                .unwrap_or(from);
+            if let Some(lane) = self.lanes.get_mut(&key) {
+                lane.prompt_from = None;
+            }
+            if let Err(e) = self.absorb_prompt(s, kept, to) {
+                self.drop_stream(s);
+                return Err(e);
+            }
+        }
+        Ok(Some(!done))
     }
 
     /// Absorb one feature view's rows, keeping the follow tokens the stream's
@@ -796,6 +895,36 @@ impl<'a> Backend for Drafted<'a> {
 
     fn unspeculate(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
         self.target.unspeculate(s)
+    }
+
+    /// The wrapper steps prompts when the target steps, reports fill and serves
+    /// taps (upstream's `steps` vtable condition).
+    fn has_fill_step(&self) -> bool {
+        self.target.has_fill_step() && self.target.reports_fill() && self.target.has_features()
+    }
+
+    /// The wrapper reports fill under the same condition as its stepped pass.
+    fn reports_fill(&self) -> bool {
+        self.target.has_fill_step() && self.target.reports_fill() && self.target.has_features()
+    }
+
+    /// One step of the target's prompt pass, then the drafter absorbs the
+    /// chunk's rows.
+    ///
+    /// Upstream: `drafted.zig:208  fn prefillStep`.
+    fn prefill_step(&mut self, s: *mut Stream<'_>, max_rows: u32) -> Result<Option<bool>, Error> {
+        self.prefill_step_inner(s, max_rows)
+    }
+
+    /// A cancelled prompt pass forwards to the target's own cancel slot.
+    ///
+    /// Upstream: `drafted.zig:91  fn cancelPrefill`.
+    fn cancel_prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        if self.target.has_cancel_prefill() {
+            self.target.cancel_prefill(s)
+        } else {
+            Ok(())
+        }
     }
 
     fn probabilities(&mut self, _s: *mut Stream<'_>, _out: &mut [f64]) -> Result<bool, Error> {

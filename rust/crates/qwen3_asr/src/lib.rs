@@ -11,11 +11,14 @@ pub mod names;
 pub mod prompt;
 pub mod ref_ops;
 pub mod tower;
+pub mod tower_ref;
 pub mod wav;
 
 /// The package root (upstream `qwen3_asr.zig`, 24 lines): every host module
-/// is reachable and its tests are aggregated. `tower_ref` (float64 reference
-/// tower), `schedule_test` and `lm_test`'s device bindings are GPU follow-ups.
+/// is reachable and its tests are aggregated. The float64 reference tower
+/// (`tower_ref`), the host schedule/weights/buffers seams (`tower`, `lm`) and
+/// the `schedule_test`/`lm_test` host walks are ported; only the real device
+/// runners, backend caches and allocators remain GPU follow-ups.
 #[cfg(test)]
 mod family_root {
     /// Mirrors `qwen3_asr.zig:15`.
