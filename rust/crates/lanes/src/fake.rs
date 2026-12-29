@@ -355,10 +355,34 @@ impl Default for Fake {
     }
 }
 
+/// A test seam's view of one fake lane (upstream tests read
+/// `fake.lanes.get(stream)` directly).
+#[doc(hidden)]
+pub struct LaneView<'a> {
+    pub history: &'a [u32],
+    pub base: usize,
+    pub rows: &'a [u32],
+    pub held: &'a [u32],
+}
+
 impl Fake {
     /// The live lanes' count (upstream's `target.lanes.count()` reads).
     pub fn lanes_count(&self) -> usize {
         self.lanes.len()
+    }
+
+    /// A test seam reading a stream's fake lane (upstream tests reach
+    /// `f.lanes.get(stream)` for its history, base, rows and held drafts).
+    #[doc(hidden)]
+    pub fn lane_for_test(&self, s: *const Stream<'_>) -> Option<LaneView<'_>> {
+        self.lanes
+            .get(&(s as usize))
+            .map(|l| LaneView {
+                history: &l.history,
+                base: l.base,
+                rows: &l.rows,
+                held: &l.held,
+            })
     }
 
     pub fn new() -> Fake {
