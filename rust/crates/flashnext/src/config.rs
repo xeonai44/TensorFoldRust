@@ -5,6 +5,7 @@
 
 use crate::affine::{self, Spec};
 use serde_json::Value;
+use tensorfold_core::rope_config;
 
 /// Upstream: config.zig:3  Kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -436,16 +437,13 @@ pub fn parse(bytes: &[u8]) -> Result<Config, Error> {
         }
     }
     let empty = serde_json::Map::new();
-    let rope = match text.get("rope_parameters") {
-        Some(v) if !v.is_null() => object(v)?,
-        _ => &empty,
-    };
-    for key in ["rope_type", "type"] {
-        if let Some(v) = rope.get(key) {
-            if v.as_str() != Some("default") {
-                return Err(Error::UnsupportedFlashRope);
-            }
-        }
+    let rope = rope_config::params(text)
+        .map_err(|_| Error::InvalidFlashConfig)?
+        .unwrap_or(&empty);
+    // `--context` sets Metal's YaRN factor, never the config (config.zig:209):
+    // both `rope_parameters`' type and a legacy `rope_scaling` ask for scaled RoPE.
+    if rope_config::scaled(text, Some(rope)).is_some() {
+        return Err(Error::UnsupportedFlashRope);
     }
     let hidden = required(text, "hidden_size")?;
     let heads = required(text, "num_attention_heads")?;
@@ -796,4 +794,41 @@ pub fn ple_ref(c: &Config) -> Result<PleRef, Error> {
         },
     };
     Ok(PleRef { eos, multipliers, sizes, offsets })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Upstream `rope_refusal_test.zig:5`: the Metal/HIP reader refuses a
+    /// config that asks for scaled RoPE; plain configs keep theta and rotary
+    /// dims. `zig/src/families/flashnext/fixtures/config.json` is copied
+    /// byte-identically to `fixtures/config.json` (`cmp`).
+    #[test]
+    fn scaled_rope_is_refused_in_either_form_plain_and_null_rope_scaling_keep_theta_and_rotary_dims() {
+        let bytes = include_str!("../fixtures/config.json");
+        let plain = "\"rope_parameters\": {";
+        let keep = bytes.replace(plain, "\"rope_scaling\": null, \"rope_parameters\": {");
+        for accepted in [bytes, keep.as_str()] {
+            let c = parse(accepted.as_bytes()).unwrap();
+            assert_eq!(c.rope_theta, 10_000_000.0);
+            assert_eq!(c.rotary_dim, 64);
+        }
+        let yarn = "{\"rope_type\": \"yarn\", \"factor\": 4.0, \"original_max_position_embeddings\": 262144}";
+        let direct = bytes.replace(
+            "\"type\": \"default\"",
+            "\"rope_type\": \"yarn\", \"factor\": 4.0, \"original_max_position_embeddings\": 262144",
+        );
+        let legacy = bytes.replace(
+            plain,
+            &format!("\"rope_scaling\": {yarn}, \"rope_parameters\": {{"),
+        );
+        for changed in [direct, legacy] {
+            assert_ne!(changed, bytes);
+            assert!(matches!(
+                parse(changed.as_bytes()),
+                Err(Error::UnsupportedFlashRope)
+            ));
+        }
+    }
 }
