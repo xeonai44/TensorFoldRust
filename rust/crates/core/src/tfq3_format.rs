@@ -296,6 +296,31 @@ pub fn shared_expert(meta: &[u8], experts: usize, hidden: usize, inter: usize) -
     first_shared(experts, &ctx, |c, i| expert_ranges(c.meta, c.hidden, c.inter, i))
 }
 
+/// Lists sorted sidecar paths in `dir`: files and symlinks ending `.tffpw`
+/// or `.tffp5` (upstream `cuda_checkpoint_identity.zig:35  listSidecars`,
+/// the listing `tfq3_format.freePaths` accepts).
+///
+/// # Errors
+/// The directory read's I/O errors.
+pub fn list_sidecars(dir: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if !kind.is_file() && !kind.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.ends_with(".tffpw") && !name.ends_with(".tffp5") {
+            continue;
+        }
+        paths.push(dir.join(name));
+    }
+    paths.sort();
+    Ok(paths)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,5 +520,34 @@ mod tests {
         // an exact copy is a dedup, not sharing
         let copy: [[Range; 2]; 2] = [[r(0, 0, 8), r(1, 0, 8)], [r(0, 0, 8), r(1, 0, 8)]];
         assert_eq!(first_shared(2, &copy, |x, i| Some(x[i])), None);
+    }
+
+    /// Port-added: the sidecar listing keeps sorted files and symlinks ending
+    /// `.tffpw`/`.tffp5` and ignores directories and other names
+    /// (`cuda_checkpoint_identity.zig:35`).
+    #[test]
+    fn sidecar_listing_is_sorted_and_filters_extensions_and_kinds() {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-tfq3-sidecars-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["z.tffpw", "a.tffp5", "notes.txt", "b.tfw"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::create_dir(dir.join("ignored.tffp5")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.join("z.tffpw"), dir.join("link.tffp5")).unwrap();
+        let names: Vec<String> = list_sidecars(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        #[cfg(unix)]
+        assert_eq!(names, ["a.tffp5", "link.tffp5", "z.tffpw"]);
+        #[cfg(not(unix))]
+        assert_eq!(names, ["a.tffp5", "z.tffpw"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
