@@ -270,11 +270,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.jsonl");
         let t = Trace::open(path.to_str().unwrap()).unwrap();
-        let ok = Event::complete(&t, 5, 9, 3, 128, true);
+        let t0 = t.now();
+        let ok = Event::complete(&t, t0, 9, 3, 128, true);
         assert_eq!(ok.kind, Kind::Complete);
         assert_eq!((ok.rows_from, ok.rows_to), (128, 128));
         assert!(ok.ok && ok.t1_ns >= ok.t0_ns);
-        let failed = Event::complete(&t, 7, 10, 4, 64, false);
+        let failed = Event::complete(&t, t0, 10, 4, 64, false);
         assert!(!failed.ok);
         t.line(ok);
         t.line(failed);
