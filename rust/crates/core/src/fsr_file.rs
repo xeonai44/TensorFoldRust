@@ -145,7 +145,7 @@ impl FsrReader for File {
 
     /// Only one file exists here; the size is checked against the open's
     /// (file.zig:34 fileSize).
-    fn file_size(&mut self, which: usize) -> Result<u64, FileError> {
+    fn file_size(&self, which: usize) -> Result<u64, FileError> {
         if which != 0 {
             return Err(ReadError::NoFile.into());
         }
@@ -157,7 +157,7 @@ impl FsrReader for File {
     }
 
     /// Positional reads, retrying `EINTR` (file.zig:41 readAt).
-    fn read_at(&mut self, which: usize, out: &mut [u8], offset: u64) -> Result<usize, FileError> {
+    fn read_at(&self, which: usize, out: &mut [u8], offset: u64) -> Result<usize, FileError> {
         if which != 0 {
             return Err(ReadError::NoFile.into());
         }
@@ -224,10 +224,10 @@ mod tests {
     fn a_real_uncached_file_reads_exact_bytes_and_refuses_a_file_truncated_after_open() {
         let path = temp_path("weights");
         std::fs::write(&path, "stored-components").unwrap();
-        let mut file = File::open(&path).unwrap();
+        let file = File::open(&path).unwrap();
         let mut bytes = [0u8; 6];
         reader::read(
-            &mut file,
+            &file,
             Span {
                 file: 0,
                 offset: 7,
@@ -240,7 +240,7 @@ mod tests {
         std::fs::write(&path, "short").unwrap();
         assert_eq!(
             reader::read(
-                &mut file,
+                &file,
                 Span {
                     file: 0,
                     offset: 0,
