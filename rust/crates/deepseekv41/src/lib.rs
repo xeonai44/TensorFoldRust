@@ -92,6 +92,7 @@ pub mod forms_inplace;
 pub mod image_opts;
 pub mod l2pf;
 pub mod phases;
+pub mod phases_timed;
 pub mod forward_follow;
 pub mod prefill_contract_pages;
 pub mod prefill_contract;

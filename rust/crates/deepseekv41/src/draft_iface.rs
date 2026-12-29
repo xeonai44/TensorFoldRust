@@ -114,6 +114,13 @@ pub fn miss_why(m: Miss) -> Why {
 
 /// `iface.zig:23  pub const Target` (verify-window model contract).
 pub trait Target {
+    /// `iface.zig:29` optional `scored_prompt` slot: whether the target
+    /// provides the scored prompt path. Rust's capability query for Zig's
+    /// nullable vtable slot (used by wrappers such as `phases_timed`).
+    fn has_scored_prompt(&self) -> bool {
+        false
+    }
+
     /// Prompt plus its first raw logprob row; `finish` runs only the last row
     /// after pieces (`iface.zig:29` optional `scored_prompt` slot).
     ///
@@ -821,6 +828,7 @@ mod tests {
         assert!(t.finish(0, &[], None, 0).unwrap_err().to_string().contains("NoPieces"));
         // tail with absent slot falls through to finish (which is absent here)
         assert!(t.tail(0, &[], None, 0).unwrap_err().to_string().contains("NoPieces"));
+        assert!(!t.has_scored_prompt());
         assert!(t.scored_prompt(0, &[], None, 0, 5, &mut LogprobRow::default(), false)
             .unwrap_err()
             .to_string()
@@ -861,6 +869,7 @@ mod tests {
 
         // full target exercises every optional path
         let mut f = FullTarget;
+        assert!(!f.has_scored_prompt());
         assert!(f.keeps_history());
         assert_eq!(Some(3), f.history(0, 5, 3).map(|x| x.rows));
         assert_eq!(Some(7), f.last_miss(7).map(|m| m.shared));
