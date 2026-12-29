@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn the_layout_reserves_aligned_spans_per_layer_kind() {
-        // upstream carries no test in the file; the walk pins the spans
+        // upstream state_layout_test.zig pins the spans and overlap; this walk pins the reserved fields
         let c = tiny();
         let l = Layout::of(&c, 8).unwrap();
         assert_eq!(l.count, 2);

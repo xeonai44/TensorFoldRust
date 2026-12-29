@@ -97,7 +97,7 @@ impl Weights {
 
 /// One admitted selection: the options, the plan, the cache and room, and
 /// what the mapping reduced (upstream mapped_admission.zig:24 Selection).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Selection {
     pub options: admission::Options<'static>,
     pub plan: Plan,
@@ -344,10 +344,273 @@ pub fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{Config, Kind};
+    use crate::fields::Problem;
+    use crate::native_admission::{AdmissionError, Backend, Options, Plan};
+    use crate::state_layout::Layout;
+
+    const GIB: u64 = 1 << 30;
+
+    fn mapped() -> u64 {
+        (35.76_f64 * (1u64 << 30) as f64) as u64
+    }
+
+    fn weights() -> Weights {
+        let base = (26.92_f64 * (1u64 << 30) as f64) as u64;
+        Weights {
+            fixed: base - 248_320 * 2048 * 2 + 40 * 3 * 257 * 40,
+            tfp6: true,
+        }
+    }
+
+    /// Mirrors `mapped_admission_test.zig:13` `ultra`: a conditional Ultra
+    /// geometry from the native-dense fixture, without device allocation.
+    fn ultra() -> Config {
+        let mut p = Problem::new();
+        let mut c = crate::config::parse(
+            include_bytes!("../tests/fixtures/native-dense.json"),
+            &mut p,
+        )
+        .expect("the fixture admits");
+        c.hidden = 2048;
+        c.vocab = 248320;
+        c.layers = 40;
+        c.intermediate = 512;
+        c.experts = 256;
+        c.top_k = 8;
+        c.context = 262144;
+        c.streams = 4;
+        c.lowrank = 256;
+        c.heads = 16;
+        c.kv_heads = 2;
+        c.head_dim = 256;
+        c.key_heads = 16;
+        c.value_heads = 32;
+        c.key_dim = 128;
+        c.value_dim = 128;
+        c.index_heads = 4;
+        c.index_dim = 128;
+        c.index_budget = 2048;
+        c.index_ratio = 4;
+        c.rotary = 64;
+        c.ple_dim = 2048;
+        c.ple_conv = 4;
+        c.ngram = 3;
+        c.ple.fill(false);
+        c.ple[1] = true;
+        c.ple_count = 1;
+        for (i, kind) in c.kinds[..40].iter_mut().enumerate() {
+            *kind = if i % 4 == 3 {
+                Kind::IndexedAttention
+            } else {
+                Kind::LinearAttention
+            };
+        }
+        c
+    }
+
+    fn request(ram: u64) -> Request {
+        let room = ram * 3 / 4 - 2 * GIB;
+        Request {
+            physical: Physical::new(ram),
+            room,
+            cache: (8 * GIB).min(room / 10),
+            ..Request::default()
+        }
+    }
+
+    fn options(r: Request) -> Options<'static> {
+        Options {
+            capacity: 262144,
+            streams: 8,
+            budget: r.room,
+            ..Options::default()
+        }
+    }
+
+    fn held(c: &Config, s: &Selection) -> u64 {
+        s.plan.device
+            + s.cache
+            + draw_bytes(c.vocab, s.plan.rows, s.options.streams).unwrap() as u64
+    }
+
+    fn expect_reserve(c: &Config, s: &Selection, r: Request) {
+        assert!(held(c, s) <= r.physical.ram - r.physical.margin - reserve(mapped()));
+        assert_eq!(
+            Layout::of(c, s.options.capacity).unwrap().device_bytes(16).unwrap(),
+            s.plan.state
+        );
+        assert_eq!(s.options.window, 16);
+        assert_eq!(weights().at_rows(s.plan.rows), s.plan.weights);
+    }
+
+    fn smaller64(c: &Config) {
+        let mut p = Problem::new();
+        let r = request(64 * GIB);
+        let o = options(r);
+        let old = legacy(c, weights(), &o, r, &mut p).unwrap();
+        let s = select(c, Backend::Metal, weights(), &o, r, mapped(), &mut p).unwrap();
+        assert!(held(c, &old) > room(r, mapped()));
+        assert!(s.options.streams < old.options.streams);
+        assert_eq!(old.options.capacity, s.options.capacity);
+        assert_eq!(old.cache, s.cache);
+        assert!(s.reduced);
+        expect_reserve(c, &s, r);
+    }
+
+    /// Mirrors `mapped_admission_test.zig:74` test "Qwen4 mapped admission: 64
+    /// GiB leaves the lexical reserve by reducing automatic lanes first".
+    #[test]
+    fn qwen4_mapped_admission_64_gib_leaves_the_lexical_reserve_by_reducing_automatic_lanes_first() {
+        let c = ultra();
+        smaller64(&c);
+    }
+
+    /// Mirrors `mapped_admission_test.zig:79` test "Qwen4 mapped admission:
+    /// explicit settings remain fixed while the automatic companion reserves
+    /// RAM".
+    #[test]
+    fn qwen4_mapped_admission_explicit_settings_remain_fixed_while_the_automatic_companion_reserves_ram() {
+        let c = ultra();
+        let mut p = Problem::new();
+        let mut r = request(64 * GIB);
+        r.parallel_fixed = true;
+        r.context_fixed = true;
+        r.cache_fixed = true;
+        let mut o = options(r);
+        o.streams = 2;
+        let old = legacy(&c, weights(), &o, r, &mut p).unwrap();
+        let s = select(&c, Backend::Metal, weights(), &o, r, mapped(), &mut p).unwrap();
+        assert_eq!(old.plan, s.plan);
+        assert_eq!(old.values(), s.values());
+        assert!(s.reserve_unmet);
+        o.streams = 8;
+        assert!(matches!(
+            select(&c, Backend::Metal, weights(), &o, r, mapped(), &mut p),
+            Err(AdmissionError::Qwen4PathDoesNotFit)
+        ));
+        smaller64(&c);
+    }
+
+    /// Mirrors `mapped_admission_test.zig:98` test "Qwen4 mapped admission: 256
+    /// GiB is unchanged while the 64 GiB companion reserves RAM".
+    #[test]
+    fn qwen4_mapped_admission_256_gib_is_unchanged_while_the_64_gib_companion_reserves_ram() {
+        let c = ultra();
+        let mut p = Problem::new();
+        for ram in [96u64, 128, 256, 512] {
+            let r = request(ram * GIB);
+            let o = options(r);
+            let old = legacy(&c, weights(), &o, r, &mut p).unwrap();
+            let s = select(&c, Backend::Metal, weights(), &o, r, mapped(), &mut p).unwrap();
+            assert_eq!(old, s);
+        }
+        smaller64(&c);
+    }
+
+    /// Mirrors `mapped_admission_test.zig:109` test "Qwen4 mapped admission:
+    /// retention shrinks before automatic context and fixed lanes stay fixed".
+    #[test]
+    fn qwen4_mapped_admission_retention_shrinks_before_automatic_context_and_fixed_lanes_stay_fixed() {
+        let c = ultra();
+        let mut p = Problem::new();
+        let mut r = request(64 * GIB);
+        r.parallel_fixed = true;
+        let mut o = options(r);
+        o.streams = 1;
+        let old = legacy(&c, weights(), &o, r, &mut p).unwrap();
+        r.physical.ram =
+            held(&c, &old) - r.cache / 2 + r.physical.margin + reserve(mapped());
+        let s = select(&c, Backend::Metal, weights(), &o, r, mapped(), &mut p).unwrap();
+        assert_eq!(o.capacity, s.options.capacity);
+        assert_eq!(o.streams, s.options.streams);
+        assert!(s.cache < r.cache && s.cache > 0);
+        expect_reserve(&c, &s, r);
+    }
+
+    /// Mirrors `mapped_admission_test.zig:125` test "Qwen4 mapped admission:
+    /// context changes last and uses the largest fitting capacity".
+    #[test]
+    fn qwen4_mapped_admission_context_changes_last_and_uses_the_largest_fitting_capacity() {
+        let mut c = ultra();
+        c.context = 1048576;
+        let mut p = Problem::new();
+        let r = request(64 * GIB);
+        let mut o = options(r);
+        o.capacity = c.context;
+        let s = select(&c, Backend::Metal, weights(), &o, r, mapped(), &mut p).unwrap();
+        assert_eq!(s.options.streams, 1);
+        assert_eq!(s.cache, 0);
+        assert!(s.options.capacity < c.context);
+        expect_reserve(&c, &s, r);
+        let mut next = s.options.clone();
+        next.capacity += 1;
+        assert!(matches!(
+            Plan::make(&c, Backend::Metal, s.plan.weights, &next, &mut p),
+            Err(AdmissionError::Qwen4PathDoesNotFit)
+        ));
+        let mut fixed = r;
+        fixed.context_fixed = true;
+        assert!(matches!(
+            select(&c, Backend::Metal, weights(), &o, fixed, mapped(), &mut p),
+            Err(AdmissionError::Qwen4PathDoesNotFit)
+        ));
+    }
+
+    /// Mirrors `mapped_admission_test.zig:145` test "Qwen4 mapped admission:
+    /// fixed retention and context survive pressure without a new refusal".
+    #[test]
+    fn qwen4_mapped_admission_fixed_retention_and_context_survive_pressure_without_a_new_refusal() {
+        let c = ultra();
+        let mut p = Problem::new();
+        let mut r = request(64 * GIB);
+        r.context_fixed = true;
+        r.cache_fixed = true;
+        r.physical.ram = 32 * GIB;
+        let o = options(r);
+        let s = select(&c, Backend::Metal, weights(), &o, r, mapped(), &mut p).unwrap();
+        let old = legacy(&c, weights(), &o, r, &mut p).unwrap();
+        assert_eq!(old.plan, s.plan);
+        assert_eq!(old.values(), s.values());
+        assert!(s.reserve_unmet);
+    }
+
+    /// Mirrors `mapped_admission_test.zig:160` test "Qwen4 mapped admission:
+    /// absent tables unknown RAM and CUDA retain their original plans".
+    #[test]
+    fn qwen4_mapped_admission_absent_tables_unknown_ram_and_cuda_retain_their_original_plans() {
+        let c = ultra();
+        let mut p = Problem::new();
+        let mut r = request(64 * GIB);
+        let o = options(r);
+        let old = legacy(&c, weights(), &o, r, &mut p).unwrap();
+        assert_eq!(
+            old,
+            select(&c, Backend::Metal, weights(), &o, r, 0, &mut p).unwrap()
+        );
+        r.physical.ram = 0;
+        assert_eq!(
+            old,
+            select(&c, Backend::Metal, weights(), &o, r, mapped(), &mut p).unwrap()
+        );
+        r = request(256 * GIB);
+        let o = options(r);
+        let cu = select(&c, Backend::Cuda, weights(), &o, r, mapped(), &mut p).unwrap();
+        let expected = Plan::make(&c, Backend::Cuda, weights().at_rows(128), &o, &mut p).unwrap();
+        assert_eq!(expected, cu.plan);
+        assert!(!cu.reduced);
+        assert_eq!(reserve(0), 0);
+        assert_eq!(reserve(4 * GIB), 4 * GIB);
+        assert_eq!(reserve(10 * GIB), 8 * GIB);
+        assert_eq!(
+            reserve(u64::MAX),
+            u64::MAX - u64::MAX / 3
+        );
+    }
 
     #[test]
     fn the_reservation_is_two_thirds_with_an_eight_gib_floor_capped_at_the_mapped_bytes() {
-        // upstream carries no test in the head; the walk pins the formula
+        // upstream exercises the formula from mapped_admission_test.zig; this walk pins it directly
         assert_eq!(reserve(0), 0);
         assert_eq!(reserve(3 << 30), 3 << 30); // under the floor: all of it
         assert_eq!(reserve(12 << 30), 8 << 30); // the floor

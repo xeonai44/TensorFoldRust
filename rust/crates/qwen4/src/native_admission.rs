@@ -142,7 +142,7 @@ pub fn check(c: &Config, backend: Backend, p: &mut Problem) -> Result<Geometry, 
 }
 
 /// The serve's options (upstream native_admission.zig:30 Options).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options<'a> {
     pub variant: Option<&'a str>,
     pub capacity: usize,
