@@ -53,6 +53,11 @@ pub mod state;
 pub mod native_decisions;
 pub mod cuda_reuse;
 pub mod cuda_mtp;
+/// The bound-stream MTP probability policy over lanes::mtp_policy
+/// (upstream families/nemotron/cuda_mtp_policy.zig).
+pub mod cuda_mtp_policy;
+pub mod cuda_omni_slide;
+pub mod cuda_train_source;
 pub mod cuda_mtp_projection;
 pub mod cuda_segments;
 pub mod cuda_source;

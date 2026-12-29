@@ -530,6 +530,13 @@ impl Checkpoint {
         Ok(())
     }
 
+    /// How many distinct tensor names this checkpoint has taken (upstream
+    /// `Checkpoint.used.count()`).
+    #[must_use]
+    pub fn used_count(&self) -> usize {
+        self.used.borrow().len()
+    }
+
     /// Names no `get` took (the loader refuses a checkpoint with
     /// leftovers). Upstream: `unused` (checkpoint.zig:113).
     pub fn unused(&self) -> usize {
