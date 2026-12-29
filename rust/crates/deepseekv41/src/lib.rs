@@ -57,6 +57,7 @@ pub mod greedy;
 pub mod kernels_shapes;
 pub mod lockstep;
 pub mod pool_growth;
+pub mod request_admission;
 pub mod prefill_contract_ref;
 pub mod draft_costs;
 pub mod draft_depth;
