@@ -5,4 +5,5 @@
 pub mod config;
 pub mod geometry;
 pub mod grid;
+pub mod video;
 pub use config::{Config, ConfigError};
