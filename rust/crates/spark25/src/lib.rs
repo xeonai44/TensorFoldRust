@@ -9,9 +9,13 @@
 pub mod backend;
 pub mod config;
 pub mod forward;
+pub mod metal_backend;
 pub mod metal_budget;
+pub mod metal_forward;
+pub mod metal_model;
 pub mod metal_snapshot;
 pub mod metal_state;
+pub mod metal_weights;
 pub mod native;
 pub mod prompt_tail;
 pub mod snap;
