@@ -99,6 +99,15 @@ pub mod cuda_shard_plan;
 pub mod cuda_train_init;
 pub mod stages;
 pub mod cuda_wide;
+pub mod cuda_learn_shape;
+pub mod cuda_draft_precision;
+pub mod cuda_cost_identity;
+pub mod cuda_merge_wide;
+pub mod cuda_solo;
+pub mod cuda_mtp_budget;
+pub mod cuda_startup_profile;
+pub mod cuda_native_explain;
+pub mod cuda_round_timing;
 pub mod weights;
 
 #[cfg(test)]
@@ -122,6 +131,10 @@ pub enum Error {
     SenseNovaMoe,
     SenseNovaMtp,
     UnsupportedLearningFormat,
+    UnsupportedLearningGeometry,
+    QwenYarnNoLearner,
+    BadChunkSolo,
+    QwenSoloStage,
     UnsupportedSenseNovaMhc,
     UnexpectedQwenTensor,
     QwenHeadTiednessMismatch,
@@ -166,6 +179,10 @@ impl std::fmt::Display for Error {
             Error::SenseNovaMoe => f.write_str("SenseNova MoE"),
             Error::SenseNovaMtp => f.write_str("SenseNova MTP"),
             Error::UnsupportedLearningFormat => f.write_str("unsupported learning format"),
+            Error::UnsupportedLearningGeometry => f.write_str("UnsupportedLearningGeometry"),
+            Error::QwenYarnNoLearner => f.write_str("QwenYarnNoLearner"),
+            Error::BadChunkSolo => f.write_str("BadChunkSolo"),
+            Error::QwenSoloStage => f.write_str("QwenSoloStage"),
             Error::UnsupportedSenseNovaMhc => f.write_str("unsupported SenseNova mHC"),
             Error::UnexpectedQwenTensor => f.write_str("unexpected Qwen tensor dtype or shape"),
             Error::QwenHeadTiednessMismatch => {
