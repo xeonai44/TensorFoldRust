@@ -1938,6 +1938,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+ "tensorfold-engine",
  "tensorfold-safetensors",
 ]
 
@@ -2474,6 +2475,7 @@ dependencies = [
  "sha1",
  "sha2",
  "tensorfold-core",
+ "tensorfold-dots-mocr",
  "tensorfold-engine",
  "tensorfold-lanes",
  "tensorfold-living",
