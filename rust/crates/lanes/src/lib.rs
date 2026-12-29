@@ -72,6 +72,7 @@ pub mod recall_record;
 pub mod round_receipt;
 pub mod row_cost;
 pub mod step_cap;
+pub mod stop_boundary_gate;
 pub use tensorfold_core::why;
 pub mod cache_modes;
 pub mod cost_cache;
