@@ -8,6 +8,10 @@
 use crate::config::Config;
 use tensorfold_safetensors::DType;
 
+/// Rows a tree round snapshots at most; longer rounds are chains, which
+/// keep none (upstream gdn_contract.zig:7 snapshot_rows).
+pub const SNAPSHOT_ROWS: usize = 128;
+
 /// Why a GDN record refused (upstream gdn_contract.zig's error set).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -197,7 +201,6 @@ pub struct Bytes {
     pub state: usize,
     pub snapshots: usize,
     pub history: usize,
-    pub tails: usize,
     pub conv_weight: usize,
     pub a_log: usize,
     pub dt: usize,
@@ -232,9 +235,8 @@ impl Bytes {
             heads: count_bytes(s.c.v_heads, p.rows as usize, 2)?,
             decay: count_bytes(s.c.v_heads, p.rows as usize, 4)?,
             state: count_bytes(s.state, p.slots as usize, 4)?,
-            snapshots: count_bytes(s.state, p.rows as usize, 4)?,
+            snapshots: count_bytes(s.state, (p.rows as usize).min(SNAPSHOT_ROWS), 4)?,
             history: count_bytes(s.conv, p.slots as usize, 2)?,
-            tails: count_bytes(s.conv, p.rows as usize, 2)?,
             conv_weight: count_bytes(s.qkv * s.c.conv_kernel, byte_width(k.conv), 1)?,
             a_log: count_bytes(s.c.v_heads, byte_width(k.a_log), 1)?,
             dt: count_bytes(s.c.v_heads, byte_width(k.dt), 1)?,
@@ -318,6 +320,13 @@ mod tests {
         assert_eq!(4 * 786432 * 4, sizes.state);
         assert_eq!(48 * 4, sizes.a_log);
         assert_eq!(48 * 2, sizes.dt);
+        assert_eq!(8 * shape.qkv * 2, sizes.qkv);
+        assert_eq!(8 * shape.c.k_heads * shape.c.dk * 2, sizes.query);
+        assert_eq!(8 * shape.value * 2, sizes.value);
+        assert_eq!(4 * shape.conv * 2, sizes.history);
+        // upstream gdn_test.zig:79 asserts !@hasField(Bytes, "tails"); the
+        // Rust struct no longer declares it, so absence is a compile-time
+        // fact (no safe runtime reflection for fields in Rust).
     }
 
     /// Wrong shape flags and dimensions refuse before an encoder exists
