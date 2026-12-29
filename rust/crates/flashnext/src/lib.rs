@@ -146,6 +146,8 @@ pub mod roles_gen;
 pub mod rotary_cache;
 pub mod rotary_config;
 #[cfg(target_os = "macos")]
+pub mod rotary_accuracy;
+#[cfg(target_os = "macos")]
 pub mod rotary_domain;
 #[cfg(target_os = "macos")]
 pub mod rotary_interval;
