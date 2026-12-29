@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -510,5 +511,211 @@ mod tests {
         assert_eq!(Some(Reason::Length), plain.0.lock().unwrap().reason);
         assert!(plain.sent() > 0);
         r.finish();
+    }
+
+    /// One lane's memory for two: the scoped request is admitted, finds no
+    /// memory, is requeued and later readmitted; when `drop_while_waiting` the
+    /// scope is dropped while it waits (`lane_host_scope_test.zig:151`).
+    fn requeued(drop_while_waiting: bool) {
+        let model = Model {
+            exact_width: 8,
+            hidden_rows: true,
+            ..Model::default()
+        };
+        let cfg: &'static Config =
+            Box::leak(Box::new(Config::new(&model, 8, 7).expect("the pinned shape")));
+        let target: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+        target.memory_lanes = Some(1);
+        target.prefill_chunks = 12;
+        target.stepped();
+        let slot: Arc<Mutex<Option<Arc<LaneHost>>>> = Arc::new(Mutex::new(None));
+        let saw_waiter = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(AtomicBool::new(false));
+        {
+            let slot = Arc::clone(&slot);
+            let saw = Arc::clone(&saw_waiter);
+            let asked = Arc::clone(&asked);
+            target.verify_hook = Some(Box::new(move |_| {
+                let Some(host) = slot.lock().unwrap().clone() else {
+                    return;
+                };
+                let status = host.status(&mut []);
+                if status.waiting != 1 {
+                    return;
+                }
+                saw.store(true, Ordering::Release);
+                if drop_while_waiting && !asked.swap(true, Ordering::AcqRel) {
+                    // on the engine thread while the scoped request waits
+                    let mut ask = Ask::new(Op::ScopeDrop);
+                    ask.scope = 7;
+                    assert!(host.imprint_ask(crate::rows_ask::Queued::new(ask)));
+                }
+            }));
+        }
+        let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+        let core = crate::engine::Engine::init(cfg, target, clock);
+        let mut store = Store::new(
+            ScopedSnaps,
+            Rules {
+                min_prompt: 0,
+                ..Rules::default()
+            },
+            1000,
+        );
+        store.most = 16;
+        let store = Arc::new(Mutex::new(store));
+        let host = Arc::new(
+            LaneHost::new(
+                core,
+                Info {
+                    lanes: 2,
+                    ..Info::default()
+                },
+            )
+            .with_cache(Box::new(SharedStore(Arc::clone(&store))))
+            .start(),
+        );
+        *slot.lock().unwrap() = Some(Arc::clone(&host));
+        {
+            let mut ask = Ask::new(Op::ScopeOpen);
+            ask.scope = 7;
+            let queued = crate::rows_ask::Queued::new(ask);
+            assert!(host.imprint_ask(queued.clone()), "ask refused");
+            assert!(queued.wait(5000), "ask timed out");
+            assert_eq!(None, queued.lock().failed.clone());
+        }
+        let short: &'static [u32] = Box::leak(vec![1u32, 2, 3, 4, 5, 6].into_boxed_slice());
+        let long: &'static [u32] =
+            Box::leak((0..40).map(|i| 10 + i as u32).collect::<Vec<u32>>().into_boxed_slice());
+        let plain = Boxed::new();
+        host.submit(
+            1,
+            Box::new(Request {
+                prompt: short,
+                max_tokens: 32,
+                drafts: false,
+                ..Request::default()
+            }),
+            Box::new(plain.clone()),
+        )
+        .expect("the queue");
+        let scoped = Boxed::new();
+        host.submit(
+            2,
+            Box::new(Request {
+                prompt: long,
+                max_tokens: 4,
+                drafts: false,
+                scope: 7,
+                ..Request::default()
+            }),
+            Box::new(scoped.clone()),
+        )
+        .expect("the queue");
+        assert_eq!(Reason::Length, plain.wait());
+        let scoped_reason = scoped.wait();
+        assert!(saw_waiter.load(Ordering::Acquire), "the scoped request waited");
+        if drop_while_waiting {
+            assert_eq!(Reason::Failed, scoped_reason);
+            assert!(scoped.message().contains("handover_not_loaded"));
+            assert_eq!(Some(FailureCode::HandoverNotLoaded), scoped.failure_code());
+            assert_eq!(0, scoped.sent());
+            assert_eq!(0, store.lock().unwrap().scope_count()); // its last job let go of it
+            assert_eq!(16, store.lock().unwrap().most); // its states went back to the shared store
+        } else {
+            assert_eq!(Reason::Length, scoped_reason);
+            let g = store.lock().unwrap();
+            assert_eq!(1, g.scope_count());
+            let idx = g.scoped_slot(7).expect("the scope is live");
+            assert_eq!(0, g.scoped.slots[idx].refs); // one reference for the whole job, through the requeue
+        }
+        host.stop();
+    }
+
+    /// Mirrors `lane_host_scope_test.zig:151`: a requeued scoped request holds
+    /// one reference through its readmission.
+    #[test]
+    fn a_requeued_scoped_request_holds_one_reference_through_its_readmission() {
+        requeued(false);
+    }
+
+    /// Mirrors `lane_host_scope_test.zig:151`: a scope dropped while its
+    /// request waits fails the request on readmission and frees its store.
+    #[test]
+    fn a_scope_dropped_while_its_request_waits_fails_the_request_on_readmission_and_frees_its_store() {
+        requeued(true);
+    }
+
+    /// Port-added: a scoped warm pass (prompt-only max_tokens 0 on a
+    /// `warm_turns` engine) whose handed-over state fails to restore fails
+    /// before any token and marks the scope lost (`lane_host_warm.zig:7`).
+    #[test]
+    fn a_scoped_warm_pass_whose_handed_over_state_wont_restore_fails_before_any_token() {
+        let model = Model {
+            exact_width: 8,
+            gpu_tokens: true,
+            hidden_rows: true,
+            ..Model::default()
+        };
+        let cfg: &'static Config =
+            Box::leak(Box::new(Config::new(&model, 8, 7).expect("the pinned shape")));
+        let target: &'static mut Fake = Box::leak(Box::new(Fake::new()));
+        let fake: *mut Fake = target;
+        let clock: &'static mut FixedClock = Box::leak(Box::new(FixedClock::default()));
+        let core = crate::engine::Engine::init(cfg, target, clock);
+        let mut store = Store::new(
+            ScopedSnaps,
+            Rules {
+                min_prompt: 0,
+                ..Rules::default()
+            },
+            1000,
+        );
+        store.most = 16;
+        let store = Arc::new(Mutex::new(store));
+        let host = LaneHost::new(
+            core,
+            Info {
+                lanes: 1,
+                warm_turns: true,
+                ..Info::default()
+            },
+        )
+        .with_cache(Box::new(SharedStore(Arc::clone(&store))))
+        .start();
+        {
+            let mut ask = Ask::new(Op::ScopeOpen);
+            ask.scope = 7;
+            let queued = crate::rows_ask::Queued::new(ask);
+            assert!(host.imprint_ask(queued.clone()), "ask refused");
+            assert!(queued.wait(5000), "ask timed out");
+            assert_eq!(None, queued.lock().failed.clone());
+        }
+        let scoped = |max_tokens: u32| Request {
+            prompt: &PROMPT,
+            max_tokens,
+            history_len: 4,
+            scope: 7,
+            ..Request::default()
+        };
+        let run = |id: u64, r: Request<'static>| {
+            let b = Boxed::new();
+            host.submit(id, Box::new(r), Box::new(b.clone()))
+                .expect("the queue");
+            assert!(matches!(b.wait(), Reason::Length | Reason::Failed | Reason::Cancelled));
+            b
+        };
+        let kept = run(1, scoped(2));
+        assert_eq!(Some(Reason::Length), kept.0.lock().unwrap().reason);
+        assert_eq!(1, store.lock().unwrap().scoped_slot(7).map_or(0, |_| 1));
+        // Safety: the test owns the leaked fake core.
+        unsafe { (*fake).refuse_restores = true };
+        let refused = run(2, scoped(0)); // a warm pass on the restore
+        assert_eq!(Some(Reason::Failed), refused.0.lock().unwrap().reason);
+        assert!(refused.message().contains("handover_not_loaded"));
+        assert_eq!(Some(FailureCode::HandoverNotLoaded), refused.failure_code());
+        assert_eq!(0, refused.sent());
+        assert!(store.lock().unwrap().scoped.slots[0].lost);
+        host.stop();
     }
 }

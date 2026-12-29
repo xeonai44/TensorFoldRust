@@ -76,6 +76,34 @@ pub fn pass(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
             other => lane_host_end::drop_failed_error(h, job, &other),
         };
     }
+    // #2349: a scoped warm pass whose handed-over state failed to restore
+    // fails before its prefix is reported or kept.
+    let refused = {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        crate::lane_host::refuses_handover_locked(h, &mut j)
+    };
+    if refused {
+        h.core
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .backend
+            .release(ptr);
+        crate::lane_host_fill::unfill(h, job);
+        {
+            let mut shared = h.lock();
+            if let Some(at) = shared.admitted.iter().position(|j| Arc::ptr_eq(j, job)) {
+                shared.admitted.remove(at);
+            }
+        }
+        lane_host_end::finish_job(
+            h,
+            job,
+            Reason::Failed,
+            crate::lane_host::HANDOVER_REFUSED_REASON,
+            false,
+        );
+        return true;
+    }
     let began = job.lock().unwrap_or_else(|e| e.into_inner()).began;
     crate::lane_host::prefilled(h, job, began, ptr);
     if let Some(store) = &store {

@@ -632,7 +632,25 @@ impl<F: Snapshots> Store<F> {
         self.scoped.slots[idx].store.counts.kept
     }
     pub fn scoped_resumed(&mut self, idx: usize, id: u64, prompt: &[u32], ok: bool) {
-        self.scoped.slots[idx].store.resumed(id, prompt, ok);
+        self.scoped_resumed_with_reason(
+            idx,
+            id,
+            prompt,
+            (!ok).then_some(StoreError::RestoreRejected),
+        );
+    }
+    /// `scoped_resumed` preserving the backend's refusal reason
+    /// (`lane_job.zig:122`).
+    pub fn scoped_resumed_with_reason(
+        &mut self,
+        idx: usize,
+        id: u64,
+        prompt: &[u32],
+        failure: Option<StoreError>,
+    ) {
+        self.scoped.slots[idx]
+            .store
+            .resumed_with_reason(id, prompt, failure);
     }
     pub fn scoped_release_entry(&mut self, idx: usize, id: u64) {
         self.scoped.slots[idx].store.release(id);
@@ -2722,6 +2740,19 @@ pub trait CacheStore: Send {
     }
     /// A restored prefix's report: it went through, or its copy failed.
     fn resumed(&mut self, id: u64, prompt: &[u32], ok: bool);
+    /// The report preserving the backend's refusal reason
+    /// (`prompt_cache_lifetime.zig:32  resumedWithReason`).
+    fn resumed_with_reason(
+        &mut self,
+        id: u64,
+        prompt: &[u32],
+        failure: Option<StoreError>,
+    ) {
+        self.resumed(id, prompt, failure.is_none());
+    }
+    /// Release a lookup without reporting a restore (a pass that did not
+    /// restore the marked state); no eviction of the state's borrow.
+    fn release_entry(&mut self, _id: u64) {}
     /// The saved state's pointer, for the Reuse the backend restores.
     fn saved_ptr(&mut self, id: u64) -> *mut core::ffi::c_void;
     /// The state's position: where the pass restores.
@@ -3064,6 +3095,15 @@ pub trait CacheStore: Send {
         0
     }
     fn scoped_resumed(&mut self, _idx: usize, _id: u64, _prompt: &[u32], _ok: bool) {}
+    fn scoped_resumed_with_reason(
+        &mut self,
+        idx: usize,
+        id: u64,
+        prompt: &[u32],
+        failure: Option<StoreError>,
+    ) {
+        self.scoped_resumed(idx, id, prompt, failure.is_none());
+    }
     fn scoped_release_entry(&mut self, _idx: usize, _id: u64) {}
     #[allow(clippy::too_many_arguments)]
     fn scoped_keep_born_frame(
@@ -3146,6 +3186,17 @@ impl<F: Snapshots + Send + Clone> CacheStore for Store<F> {
     }
     fn resumed(&mut self, id: u64, prompt: &[u32], ok: bool) {
         Store::resumed(self, id, prompt, ok)
+    }
+    fn resumed_with_reason(
+        &mut self,
+        id: u64,
+        prompt: &[u32],
+        failure: Option<StoreError>,
+    ) {
+        Store::resumed_with_reason(self, id, prompt, failure);
+    }
+    fn release_entry(&mut self, id: u64) {
+        Store::release(self, id)
     }
     fn saved_ptr(&mut self, id: u64) -> *mut core::ffi::c_void {
         let e = self
@@ -3537,6 +3588,15 @@ impl<F: Snapshots + Send + Clone> CacheStore for Store<F> {
     }
     fn scoped_resumed(&mut self, idx: usize, id: u64, prompt: &[u32], ok: bool) {
         Store::scoped_resumed(self, idx, id, prompt, ok)
+    }
+    fn scoped_resumed_with_reason(
+        &mut self,
+        idx: usize,
+        id: u64,
+        prompt: &[u32],
+        failure: Option<StoreError>,
+    ) {
+        Store::scoped_resumed_with_reason(self, idx, id, prompt, failure);
     }
     fn scoped_release_entry(&mut self, idx: usize, id: u64) {
         Store::scoped_release_entry(self, idx, id)

@@ -421,14 +421,26 @@ pub fn round(h: &Arc<LaneHost>) -> bool {
                     let mut core = h.core.lock().unwrap_or_else(|e| e.into_inner());
                     crate::pieces::pieces(&mut core, &list)
                 };
-                if let Err(e) = r {
-                    let msg = e.to_string();
-                    crate::lane_host_end::failed(h, &msg);
-                    for (i, job) in jobs.iter().enumerate() {
-                        if jobs[..i].iter().any(|previous| Arc::ptr_eq(previous, job)) {
-                            continue;
+                match r {
+                    Err(e) => {
+                        let msg = e.to_string();
+                        crate::lane_host_end::failed(h, &msg);
+                        for (i, job) in jobs.iter().enumerate() {
+                            if jobs[..i].iter().any(|previous| Arc::ptr_eq(previous, job)) {
+                                continue;
+                            }
+                            drop_piece_host(h, job, &msg);
                         }
-                        drop_piece_host(h, job, &msg);
+                    }
+                    Ok(()) => {
+                        // #2349: a scoped restore may fail in the first piece; no
+                        // fresh prefill row stands in for it (`lane_host_fill.zig:229`).
+                        for (i, job) in jobs.iter().enumerate() {
+                            if jobs[..i].iter().any(|previous| Arc::ptr_eq(previous, job)) {
+                                continue;
+                            }
+                            crate::lane_host::refuse_handover_job(h, job);
+                        }
                     }
                 }
             }
@@ -459,10 +471,17 @@ pub fn round(h: &Arc<LaneHost>) -> bool {
                 let mut core = h.core.lock().unwrap_or_else(|e| e.into_inner());
                 crate::pieces::piece(&mut core, ptr, piece.start, piece.end, piece.save)
             };
-            if let Err(e) = r {
-                let msg = e.to_string();
-                crate::lane_host_end::failed(h, &msg);
-                drop_piece_host(h, &job, &msg);
+            match r {
+                Err(e) => {
+                    let msg = e.to_string();
+                    crate::lane_host_end::failed(h, &msg);
+                    drop_piece_host(h, &job, &msg);
+                }
+                Ok(()) => {
+                    // #2349: a scoped restore failing in a piece fails the job
+                    // before any fresh prefill goes out.
+                    crate::lane_host::refuse_handover_job(h, &job);
+                }
             }
         }
     }
@@ -685,6 +704,11 @@ fn run_finals(h: &Arc<LaneHost>) {
                     }
                     continue;
                 }
+                // #2349: a scoped restore that failed in this final fails the
+                // job before any fresh prefill stands in.
+                if crate::lane_host::refuse_handover_job(h, job) {
+                    continue;
+                }
                 let began = job.lock().unwrap_or_else(|e| e.into_inner()).began;
                 if let Some(ptr) = stream_ptr(job) {
                     crate::lane_host::prefilled(h, job, began, ptr);
@@ -710,6 +734,9 @@ fn run_finals(h: &Arc<LaneHost>) {
         };
         match finished {
             Ok(()) => {
+                if crate::lane_host::refuse_handover_job(h, &job) {
+                    continue;
+                }
                 let began = job.lock().unwrap_or_else(|e| e.into_inner()).began;
                 crate::lane_host::prefilled(h, &job, began, ptr);
             }

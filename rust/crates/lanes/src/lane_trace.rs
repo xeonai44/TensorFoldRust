@@ -83,6 +83,31 @@ impl Event {
         self.ok = false;
         self.rows_to = filled;
     }
+
+    /// A prompt-only completion begun at `t0_ns`: one line with its prompt
+    /// length in both row fields and its failure mark (upstream
+    /// `lane_readouts.zig:33  pub fn complete`). The port's typed readout and
+    /// embedding payloads remain opaque `Feature` handles, so no host path
+    /// calls this yet; the event shape is host-portable.
+    pub fn complete(
+        t: &Trace,
+        t0_ns: i128,
+        id: u64,
+        stream: u64,
+        prompt_len: usize,
+        ok: bool,
+    ) -> Event {
+        Event {
+            t0_ns,
+            t1_ns: t.now(),
+            kind: Kind::Complete,
+            id,
+            stream,
+            rows_from: prompt_len,
+            rows_to: prompt_len,
+            ok,
+        }
+    }
 }
 
 /// The process's awake-clock origin.
@@ -233,6 +258,33 @@ mod tests {
             text,
             "{\"t0_ns\":1,\"t1_ns\":2,\"kind\":\"fill\",\"id\":7,\"stream\":3,\"rows_from\":0,\"rows_to\":1024,\"ok\":true}\n{\"t0_ns\":3,\"t1_ns\":3,\"kind\":\"submit\",\"id\":8,\"stream\":0,\"rows_from\":0,\"rows_to\":9,\"ok\":true}\n"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Port-added: the readout completion line shape (upstream
+    /// lane_readouts.zig:33): both row fields hold the prompt length and a
+    /// failed completion marks `ok: false`.
+    #[test]
+    fn a_complete_event_carries_the_prompt_length_in_both_row_fields_and_its_outcome() {
+        let dir = std::env::temp_dir().join(format!("tf-trace3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.jsonl");
+        let t = Trace::open(path.to_str().unwrap()).unwrap();
+        let ok = Event::complete(&t, 5, 9, 3, 128, true);
+        assert_eq!(ok.kind, Kind::Complete);
+        assert_eq!((ok.rows_from, ok.rows_to), (128, 128));
+        assert!(ok.ok && ok.t1_ns >= ok.t0_ns);
+        let failed = Event::complete(&t, 7, 10, 4, 64, false);
+        assert!(!failed.ok);
+        t.line(ok);
+        t.line(failed);
+        t.close();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"kind\":\"complete\""), "{text}");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(2, lines.len());
+        assert!(lines[0].contains("\"id\":9") && lines[0].contains("\"stream\":3") && lines[0].contains("\"rows_from\":128") && lines[0].contains("\"rows_to\":128") && lines[0].contains("\"ok\":true"), "{text}");
+        assert!(lines[1].contains("\"id\":10") && lines[1].contains("\"ok\":false"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

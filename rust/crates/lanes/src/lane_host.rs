@@ -29,6 +29,17 @@ use tensorfold_engine::{
 /// frame, 0 for text's.
 pub type FrameKey = fn(&[Image<'_>]) -> u32;
 
+/// The host's structured-reply compiler seam: a structured request's
+/// `Structure` becomes the stream's `Constraint` on the engine thread, or the
+/// host's grammar refusal. See [`crate::lane_host_grammar`] for the portable
+/// compilation core and ADR-404 for the `Feature` handoff blocker.
+pub type ReplyGrammar = Box<
+    dyn Fn(
+            &tensorfold_engine::Structure<'_>,
+        ) -> Result<crate::grammar::Constraint, crate::lane_host_grammar::ReplyError>
+        + Send,
+>;
+
 /// Upstream: `min_match` (lane_host.zig:24).
 pub(crate) const MIN_MATCH: i64 = 4;
 
@@ -362,6 +373,10 @@ pub struct LaneHost {
     /// A family's image frame key (`lane_host.zig:67  frame_key`; None or
     /// returning 0: text's frame).
     frame_key: Mutex<Option<FrameKey>>,
+    /// The host's structured-reply compiler seam (upstream
+    /// `LaneHost.constraint`): None leaves structured requests unconstrained
+    /// until a safe compiler handoff is wired.
+    pub(crate) reply_grammar: Mutex<Option<ReplyGrammar>>,
     /// TF_LANE_TRACE=<file>, opened at start from the env unless set before
     /// (`lane_host.zig:97  trace`).
     pub(crate) trace: Mutex<Option<Arc<crate::lane_trace::Trace>>>,
@@ -436,6 +451,7 @@ impl LaneHost {
             finals: Mutex::new(Vec::new()),
             proposers: Mutex::new(None),
             frame_key: Mutex::new(None),
+            reply_grammar: Mutex::new(None),
             trace: Mutex::new(None),
         }
     }
@@ -480,6 +496,24 @@ impl LaneHost {
     /// Set or clear the image frame key on an existing host.
     pub fn set_frame_key(&self, key: Option<FrameKey>) {
         *self.frame_key.lock().unwrap_or_else(|e| e.into_inner()) = key;
+    }
+
+    /// A host's structured-reply compiler seam (upstream
+    /// `LaneHost.constraint`), set before start or on a running host.
+    pub fn with_reply_grammar(mut self, grammar: ReplyGrammar) -> LaneHost {
+        *self
+            .reply_grammar
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner()) = Some(grammar);
+        self
+    }
+
+    /// Set or clear the structured-reply compiler seam on an existing host.
+    pub fn set_reply_grammar(&self, grammar: Option<ReplyGrammar>) {
+        *self
+            .reply_grammar
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = grammar;
     }
 
     /// An image query's frame: the family's key, or 0 for text/empty
@@ -2044,6 +2078,10 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
         let job = Arc::clone(job);
         move || {
             let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+            // #2349: a scoped restore the driver refused sends no fresh token.
+            if refuses_handover_locked(&h, &mut j) {
+                return;
+            }
             if !j.lone_prefill_sent {
                 j.lone_prefill_sent = true;
                 lone_prefilled(&h, &mut j);
@@ -2094,6 +2132,26 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
     *h.lone.lock().unwrap_or_else(|e| e.into_inner()) = Some(driver);
     let was_partial = partial.load(std::sync::atomic::Ordering::Acquire);
     let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+    if j.handover_refused {
+        if !j.lone_prefill_sent {
+            j.lone_prefill_sent = true;
+            emit(&mut j, Event::Prefilled(0));
+        }
+        let mut stats = Stats::default();
+        if let Some(stream) = j.stream.as_ref() {
+            take_stats(stream, &mut stats);
+        }
+        let stats = stats_with_prefill(stats, &j);
+        let stats = h.recall_finished(&mut j, Reason::Failed, stats);
+        let mut shared = h.lock();
+        if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
+            shared.admitted.remove(at);
+        }
+        drop(shared);
+        h.release_lease(&mut j);
+        emit_finished(h, &mut j, Reason::Failed, stats, HANDOVER_REFUSED_REASON);
+        return true;
+    }
     match outcome {
         Err(LoneFailure::Cancelled) => {
             if !j.lone_prefill_sent {
@@ -2338,6 +2396,19 @@ fn reported_ptr(h: &LaneHost, j: &mut Job, stream: Option<*mut Stream<'_>>) {
         return;
     };
     if !j.started {
+        // an admission that never started gives the borrow back (`lane_job.zig:118`)
+        if let Some(store) = h.cache.as_ref() {
+            let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
+            if j.request.scope != 0 {
+                if let Some(idx) = j.scoped
+                    && !store.scoped_dropped(idx)
+                {
+                    store.scoped_release_entry(idx, id);
+                }
+            } else {
+                store.release_entry(id);
+            }
+        }
         return;
     }
     let Some(stream) = stream else {
@@ -2347,7 +2418,13 @@ fn reported_ptr(h: &LaneHost, j: &mut Job, stream: Option<*mut Stream<'_>>) {
     unsafe {
         (*stream).reuse.saved = std::ptr::null_mut();
     }
-    let (failed, cached) = unsafe { ((*stream).reuse_failed, (*stream).cached) };
+    let (failed, cached, reuse_error) = unsafe {
+        (
+            (*stream).reuse_failed,
+            (*stream).cached,
+            (*stream).reuse_error,
+        )
+    };
     if failed {
         crate::lane_host_load::fell_back(h, j);
     }
@@ -2359,13 +2436,17 @@ fn reported_ptr(h: &LaneHost, j: &mut Job, stream: Option<*mut Stream<'_>>) {
             return;
         };
         let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
+        if store.scoped_dropped(idx) {
+            return;
+        }
         let at = store.scoped_entry_at(idx, id);
         let prompt = j.request.prompt;
         if failed {
-            store.scoped_resumed(idx, id, prompt, false);
+            let failure = reuse_error.unwrap_or(crate::prompt_cache::StoreError::RestoreRejected);
+            store.scoped_resumed_with_reason(idx, id, prompt, Some(failure));
             store.scoped_mark_lost(idx);
         } else if cached == at {
-            store.scoped_resumed(idx, id, prompt, true);
+            store.scoped_resumed_with_reason(idx, id, prompt, None);
         } else {
             store.scoped_release_entry(idx, id);
         }
@@ -2375,9 +2456,12 @@ fn reported_ptr(h: &LaneHost, j: &mut Job, stream: Option<*mut Stream<'_>>) {
     let at = store.entry_at(id);
     let prompt = j.request.prompt;
     if failed {
-        store.resumed(id, prompt, false);
+        let failure = reuse_error.unwrap_or(crate::prompt_cache::StoreError::RestoreRejected);
+        store.resumed_with_reason(id, prompt, Some(failure));
     } else if cached == at {
-        store.resumed(id, prompt, true);
+        store.resumed_with_reason(id, prompt, None);
+    } else {
+        store.release_entry(id);
     }
 }
 
@@ -2405,6 +2489,21 @@ pub(crate) fn refuses_handover_locked(h: &LaneHost, j: &mut Job) -> bool {
             .unwrap_or_else(|e| e.into_inner())
             .scoped_mark_lost(idx);
     }
+    true
+}
+
+/// #2349: refuses a job whose handed-over state failed to restore, ending it
+/// with the handover words (the non-fill paths: lane rounds' pieces and
+/// finals, and a warm pass).
+pub(crate) fn refuse_handover_job(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
+    let refused = {
+        let mut j = job.lock().unwrap_or_else(|e| e.into_inner());
+        refuses_handover_locked(h, &mut j)
+    };
+    if !refused {
+        return false;
+    }
+    crate::lane_host_end::drop_job(h, job, HANDOVER_REFUSED_REASON);
     true
 }
 

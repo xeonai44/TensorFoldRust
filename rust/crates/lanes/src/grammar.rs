@@ -811,6 +811,23 @@ pub enum Kind {
     StructuralTag,
 }
 
+impl Kind {
+    /// The library kind a request's structure names (upstream
+    /// `lane_host.zig:456`'s `@fromBackingInt` over `engine_api.Structure.kind`;
+    /// both enums keep the same order).
+    #[must_use]
+    pub fn from_structure(kind: tensorfold_engine::StructureKind) -> Kind {
+        match kind {
+            tensorfold_engine::StructureKind::Json => Kind::Json,
+            tensorfold_engine::StructureKind::JsonSchema => Kind::JsonSchema,
+            tensorfold_engine::StructureKind::Regex => Kind::Regex,
+            tensorfold_engine::StructureKind::Choice => Kind::Choice,
+            tensorfold_engine::StructureKind::Grammar => Kind::Grammar,
+            tensorfold_engine::StructureKind::StructuralTag => Kind::StructuralTag,
+        }
+    }
+}
+
 struct LibState {
     lib: Option<Fns>,
     failed: bool,
@@ -1186,7 +1203,7 @@ impl Rules for LibMatcher {
 }
 
 #[cfg(test)]
-mod ffi_tests {
+pub(crate) mod ffi_tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -1328,7 +1345,7 @@ mod ffi_tests {
     }
 
     /// A two-word compiler over the stand-in library (grammar_fake.zig:115).
-    fn compiler() -> Compiler {
+    pub(crate) fn compiler() -> Compiler {
         Compiler {
             f: library(),
             h: 8 as *mut c_void,
@@ -1336,9 +1353,20 @@ mod ffi_tests {
         }
     }
 
-    fn reset() {
+    pub(crate) fn reset() {
         COMPILES.store(0, Ordering::Relaxed);
         FREES.store(0, Ordering::Relaxed);
+    }
+
+    pub(crate) fn compiles() -> usize {
+        COMPILES.load(Ordering::Relaxed)
+    }
+
+    /// A compiled grammar over the stand-in library for host grammar tests
+    /// (refuses the text `bad`, as the fake compiler does).
+    pub(crate) fn compile(c: &Compiler, kind: Kind, text: &[u8]) -> Option<Compiled> {
+        let mut err = [0u8; 512];
+        c.compile(kind, text, &mut err).ok()
     }
 
     /// The masks of `steps` tokens, each step following the first token its

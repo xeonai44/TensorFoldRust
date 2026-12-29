@@ -3,10 +3,11 @@
 //!
 //! Port of `zig/src/core/lane_stream.zig` (175 lines): the host-portable open
 //! path — prompt-cache lookup and restore marks, the request's stop and cancel
-//! hooks, Recall's reader, the drafter and the stream's spec. The folded-memory
-//! route/compose, scoped handover stores, image warm-pass skip, image frame
-//! keys and reply grammar compilation are not ported (no folded memory,
-//! handover scope, images or `structure` wiring in the Rust host yet).
+//! hooks, Recall's reader, the drafter and the stream's spec, including the
+//! request's images. The optional structured-reply compiler seam
+//! (`LaneHost::reply_grammar`) compiles a structure into the stream's owned
+//! constraint; without it structured requests stay unconstrained (the
+//! `Feature` handoff blocker is documented in ADR-404).
 
 use std::sync::{Arc, Mutex};
 
@@ -54,6 +55,7 @@ pub(crate) struct Facts {
     pub born: u32,
     pub rewind_len: u32,
     pub user_end: u32,
+    pub structure: Option<tensorfold_engine::Structure<'static>>,
 }
 
 impl Facts {
@@ -92,6 +94,7 @@ impl Facts {
             born: r.born_len(),
             rewind_len: r.rewind_len,
             user_end: r.user_end,
+            structure: r.structure.clone(),
         }
     }
 }
@@ -453,7 +456,39 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
             None
         }
     };
-    let stream = Box::new(Stream::init(Spec {
+    // The reply's grammar: compile the structure through the host's compiler
+    // seam before the stream exists (upstream lane_stream.zig:91-94). A
+    // refusal ends the job with the xgrammar message; the proposer and Recall
+    // reader are released by the finish path, as `freeProposer`/`recalls
+    // .release` do upstream.
+    let reply_grammar: Option<Box<crate::grammar::Constraint>> =
+        if let Some(st) = facts.structure.as_ref() {
+            let hook = h
+                .reply_grammar
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match hook.as_ref() {
+                Some(compile) => match compile(st) {
+                    Ok(constraint) => Some(Box::new(constraint)),
+                    Err(_) => {
+                        drop(hook);
+                        let _ = proposer;
+                        return !crate::lane_host_end::drop_job(
+                            h,
+                            job,
+                            crate::lane_host_grammar::FAILED,
+                        );
+                    }
+                },
+                // No host compiler seam is wired: structured requests stay on
+                // the port's unconstrained path (ADR-404 documents the
+                // Feature/handle blocker).
+                None => None,
+            }
+        } else {
+            None
+        };
+    let mut stream = Box::new(Stream::init(Spec {
         id: ID,
         prompt: facts.prompt,
         recall: recall_ptr,
@@ -496,12 +531,15 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         shared_prefixes: if memory_active { &[] } else { facts.shared_prefixes },
         logprobs: facts.logprobs,
         penalties: facts.penalties,
+        images: facts.images,
         key: if memory_active { &[] } else { facts.cache_key },
         cache_salt: facts.cache_salt,
         memory_active,
         ..Spec::new(ID, facts.prompt, effective_max_new)
     }));
-    let mut stream = stream;
+    if let Some(constraint) = reply_grammar {
+        stream.set_grammar(constraint);
+    }
     if let Some(buf) = &memory_prompt {
         // Folded memory's effective prompt (`[M virtual prefix zeros ++
         // stripped user prompt]`) replaces the request's in the stream's
@@ -741,5 +779,186 @@ mod tests {
         assert!(g.message.is_empty());
         drop(g);
         assert!(host.lock().admitted.is_empty());
+    }
+
+    /// Port-added: `lane_stream.zig:151` forwards the request's images into
+    /// the stream's `Spec.images` (the engine and lane image records are one
+    /// type, so the slice is the request's own, not a copy).
+    #[test]
+    fn open_forwards_the_requests_images_into_the_stream_spec() {
+        let host = Arc::new(LaneHost::test_host(1));
+        let prompt = leaked(&[1, 2, 3, 4, 5, 6]);
+        let pixels: &'static [f32] = leaked_f32(&[0.25, -0.5, 1.0, 2.0]);
+        let image = tensorfold_engine::Image {
+            pixels,
+            gh: 2,
+            gw: 3,
+            at: 1,
+            tokens: 4,
+            content_size: Some([4, 6]),
+            hash: 0x1234_5678_9abc,
+        };
+        let images: &'static [tensorfold_engine::Image<'static>] =
+            Box::leak(vec![image].into_boxed_slice());
+        let job = host.test_job(
+            1,
+            Box::new(Request {
+                prompt,
+                max_tokens: 4,
+                images,
+                ..Request::default()
+            }),
+        );
+        host.test_push_queued(&job);
+        assert!(open(&host, &job));
+        let j = job.lock().unwrap();
+        let stream = j.stream.as_ref().expect("the stream");
+        assert_eq!(1, stream.images.len());
+        assert!(std::ptr::eq(stream.images, images), "the request slice is forwarded as is");
+        assert_eq!(stream.images[0], image);
+        assert_eq!(stream.images[0].pixels, pixels);
+    }
+
+    fn leaked_f32(words: &[f32]) -> &'static [f32] {
+        Box::leak(words.to_vec().into_boxed_slice())
+    }
+
+    /// A rules matcher whose drop bumps `drops`, to show the stream owns and
+    /// frees the host-compiled reply constraint.
+    struct DropRules {
+        drops: &'static std::sync::atomic::AtomicUsize,
+        steps: usize,
+    }
+
+    impl Drop for DropRules {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    impl crate::grammar::Rules for DropRules {
+        fn accept(&mut self, _token: u32) -> Result<bool, crate::grammar::Error> {
+            self.steps += 1;
+            Ok(true)
+        }
+        fn rollback(&mut self, _: usize) -> Result<(), crate::grammar::Error> {
+            Ok(())
+        }
+        fn terminated(&self) -> bool {
+            false
+        }
+        fn fill(&mut self, words: &mut [u32]) -> Result<(), crate::grammar::Error> {
+            words[0] = 1;
+            Ok(())
+        }
+        fn drafts(&mut self, _: &mut [u32]) -> Result<usize, crate::grammar::Error> {
+            Ok(0)
+        }
+    }
+
+    /// Port-added: the host's `ReplyGrammar` seam compiles a structured
+    /// request's structure into the stream's owned constraint (upstream
+    /// `lane_stream.zig:91`), and the constraint drops with the stream after
+    /// the job ends.
+    #[test]
+    fn a_structured_requests_grammar_is_compiled_and_owned_by_the_stream() {
+        static DROPS: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        DROPS.store(0, std::sync::atomic::Ordering::Relaxed);
+        let host = Arc::new(LaneHost::test_host(1).with_reply_grammar(Box::new(|st| {
+            assert_eq!(st.kind, tensorfold_engine::StructureKind::JsonSchema);
+            assert_eq!(st.text, "{\"type\":\"object\"}");
+            assert!(st.budget);
+            Ok(crate::grammar::Constraint::init(
+                Box::new(DropRules {
+                    drops: &DROPS,
+                    steps: 0,
+                }),
+                1,
+                None,
+            ))
+        })));
+        let text: &'static str = "{\"type\":\"object\"}";
+        let job = host.test_job(
+            1,
+            Box::new(Request {
+                prompt: leaked(&[1, 2, 3, 4]),
+                max_tokens: 4,
+                structure: Some(tensorfold_engine::Structure {
+                    kind: tensorfold_engine::StructureKind::JsonSchema,
+                    text,
+                    budget: true,
+                    ..tensorfold_engine::Structure::default()
+                }),
+                ..Request::default()
+            }),
+        );
+        host.test_push_queued(&job);
+        assert!(open(&host, &job));
+        assert!(job.lock().unwrap().stream.as_ref().unwrap().grammar.is_some());
+        assert_eq!(0, DROPS.load(std::sync::atomic::Ordering::Relaxed));
+        // The stream's own grammar drops with the stream after the job ends.
+        job.lock().unwrap().stream.take();
+        assert_eq!(1, DROPS.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    /// Port-added: without a host compiler seam structured requests keep the
+    /// port's unconstrained path; a seam refusal ends the job with upstream's
+    /// xgrammar message.
+    #[test]
+    fn a_reply_grammar_refusal_ends_the_job_and_no_seam_leaves_it_unconstrained() {
+        let prompt = leaked(&[1, 2, 3, 4]);
+        let structure = || {
+            Some(tensorfold_engine::Structure {
+                kind: tensorfold_engine::StructureKind::Json,
+                text: "",
+                ..tensorfold_engine::Structure::default()
+            })
+        };
+        let plain = Arc::new(LaneHost::test_host(1));
+        let job = plain.test_job(
+            1,
+            Box::new(Request {
+                prompt,
+                max_tokens: 4,
+                structure: structure(),
+                ..Request::default()
+            }),
+        );
+        plain.test_push_queued(&job);
+        assert!(open(&plain, &job));
+        assert!(job.lock().unwrap().stream.as_ref().unwrap().grammar.is_none());
+
+        let refusing = Arc::new(LaneHost::test_host(1).with_reply_grammar(Box::new(|_| {
+            Err(crate::lane_host_grammar::ReplyError::NoCompiler)
+        })));
+        let done = Done::default();
+        refusing
+            .submit(
+                2,
+                Box::new(Request {
+                    prompt,
+                    max_tokens: 4,
+                    structure: structure(),
+                    ..Request::default()
+                }),
+                Box::new(done.clone()),
+            )
+            .expect("the queue");
+        let job = {
+            let mut shared = refusing.lock();
+            let job = shared.queued.remove(0);
+            shared.admitted.push(Arc::clone(&job));
+            job
+        };
+        assert!(!open(&refusing, &job));
+        let g = done.0.lock().unwrap();
+        assert_eq!(g.reason, Some(Reason::Failed));
+        assert_eq!(g.message, crate::lane_host_grammar::FAILED);
+        assert_eq!(g.message, "the reply's grammar could not start (xgrammar)");
+        drop(g);
+        assert!(refusing.lock().admitted.is_empty());
+        let j = job.lock().unwrap();
+        assert!(!j.started && j.stream.is_none());
     }
 }
