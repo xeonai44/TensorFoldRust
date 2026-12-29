@@ -16,6 +16,7 @@ pub mod attention_range;
 pub mod attention_ref;
 pub mod atomic_file;
 pub mod audio;
+pub mod wav;
 pub mod benchmark_info;
 #[cfg(target_os = "macos")]
 pub mod checkpoint_config;
