@@ -11563,3 +11563,18 @@ Local verification (not the full workspace gate): `cargo test -p tensorfold-qwen
 ## Gate follow-up to the three-thousand-three-hundred-and-seventieth tranche
 
 T1841–T1842 were gated on `port-batch-112` together with the merged Living pocket work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 215 `test result:` lines, zero `FAILED`, summed 10493 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-three-hundred-and-seventy-first tranche of the synced census -- tokenizer segment memo T1843–T1844)
+
+T1843–T1844 (`port-batch-113`, based on main `04462af4d`; branch latest ADR-413, concurrent ADR-414/415/416 unmerged; ADR-417) ported the host-portable core tokenizer segment memo as an unwired helper per ADR-003 (the `tokenizers`-crate `Tokenizer::encode` path is unchanged):
+
+| Upstream Zig | Lines / walks | Rust module | Tests / notes |
+|---|---|---|---|
+| `tokenizer/memo.zig` | 164 lines; 2 inline walks (`:135`,`:150`) | `crates/core/src/tokenizer/memo.rs`; `pub mod memo;` in `tokenizer.rs` | `MIN_BYTES` (64), `OVERHEAD` (80, upstream 64-bit accounting), `bytes` (checked text + ids*4 + overhead), `Memo` (`new`/`Drop` for `create`/`destroy`), `append`, `put`, Wyhash key seeded by `first`, recency links, duplicate-save second check, collision replacement, oldest eviction, saturating `hits`; safe ownership uses `Vec`/`HashMap`/`Mutex` replacing gpa/spinlock; `cap`/`held`/`hits` accessors. Both inline walks mirrored. Port-added: `bytes` overflow/accounting and concurrent read/duplicate-put walks. |
+| `tokenizer/memo_reuse_test.zig` | 85 lines; 4 walks (`:15`,`:29`,`:46`,`:65`) | `crates/core/src/tokenizer/memo.rs` tests | 4/4 mirrored/adapted: hit protects oldest from eviction; duplicate inserts keep owned ids (adapted from `FailingAllocator.allocated_bytes` to kept buffer pointer/len/capacity stability + zero hits); mismatched first mode does not promote (`:46` allocation-failure arm skipped: safe `Vec` append is infallible, OOM aborts); links survive map growth and 1000 cold arrivals inside cap. |
+
+Local verification (not the full workspace gate): `cargo test -p tensorfold-core --lib tokenizer` = 40 passed / 0 failed / 0 ignored (baseline 32; +8 = 6 mirrored/adapted + 2 port-added); full `cargo test -p tensorfold-core --lib` = 1755 passed / 0 failed / 1 ignored (baseline 1747; +8); strict `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean. No production `unsafe` and no new dependencies. Gaps/risks: memo remains unwired (no Rust serving path caches segment ids yet); the `memo_reuse_test.zig:46` allocation-failure arm and `FailingAllocator` observation are not representable without safe allocator failure injection; `masked_test.zig`/`tokenizer_test.zig` memo walks need the unported host tokenizer parse/masking/overrideSplit surface; `std::sync::Mutex` replaces Zig's spinlock and `OVERHEAD` preserves upstream's value rather than Rust struct size. ADR-417.
+
+## Gate follow-up to the three-thousand-three-hundred-and-seventy-first tranche
+
+T1843–T1844 were gated on `port-batch-113` together with the merged Qwen4/Qwen27 host work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 215 `test result:` lines, zero `FAILED`, summed 10501 passed / 0 failed / 19 ignored.
