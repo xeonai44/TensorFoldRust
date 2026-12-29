@@ -883,7 +883,7 @@ fn gpu_mode(
 /// A prompt call of up to `left` rows: one chunk, as two staggered
 /// segments once each gets SEG_MIN rows (upstream engine.zig:506
 /// chunkCall).
-fn chunk_call(segments: bool, step: usize, left: usize) -> (usize, usize) {
+pub(crate) fn chunk_call(segments: bool, step: usize, left: usize) -> (usize, usize) {
     if segments {
         let c = tensorfold_core::stagger::next(left, step, SEG_MIN);
         (c.rows, c.parts)
