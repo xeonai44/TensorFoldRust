@@ -33,6 +33,7 @@ pub enum DType {
     BF16,
     I16,
     F16,
+    I32,
 }
 
 impl DType {
@@ -45,6 +46,7 @@ impl DType {
             "BF16" => Some(DType::BF16),
             "I16" => Some(DType::I16),
             "F16" => Some(DType::F16),
+            "I32" => Some(DType::I32),
             _ => None,
         }
     }
