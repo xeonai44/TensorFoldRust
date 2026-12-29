@@ -186,6 +186,8 @@ pub use error::Error;
 pub mod lora_zero_skip;
 pub mod learn_shape;
 pub mod living;
+pub mod pocket_layout;
+pub mod pocket_shards;
 pub mod kv_pages;
 pub mod memory_adapter;
 pub mod train_check;
