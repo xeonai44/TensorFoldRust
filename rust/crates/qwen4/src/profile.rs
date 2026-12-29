@@ -208,12 +208,70 @@ mod tests {
         }
     }
 
+    /// Upstream `profile_test.zig:98` Clock: 1.0 per host read, 0.25 per
+    /// cut, and a plantable cut failure.
+    struct Clock {
+        now: f64,
+        cut: f64,
+        fail: bool,
+    }
+
+    impl Profiler for Clock {
+        type Error = &'static str;
+        fn profile_now(&mut self) -> f64 {
+            self.now += 1.0;
+            self.now
+        }
+        fn profile_cut(&mut self) -> Result<f64, Self::Error> {
+            if self.fail {
+                return Err("PlantedCut");
+            }
+            Ok(self.cut)
+        }
+    }
+
+    /// Mirrors `profile_test.zig:98` test "Qwen4 profile: parts sum host and
+    /// GPU time, wall counts between token starts, a failed cut is not
+    /// counted": two tokens walk embed, two hc_attention enters (the repeat
+    /// is one span), gdn and token; the failed cut from embed to ple leaves
+    /// embed's spans and host unchanged and drop_open() clears the open part.
+    #[test]
+    fn qwen4_profile_parts_sum_host_and_gpu_time_wall_counts_between_token_starts_a_failed_cut_is_not_counted() {
+        let mut k = Clock {
+            now: 0.0,
+            cut: 0.25,
+            fail: false,
+        };
+        let mut p = Profile::new(0);
+        for _ in 0..2 {
+            p.enter(&mut k, Group::Embed).unwrap();
+            p.enter(&mut k, Group::HcAttention).unwrap();
+            p.enter(&mut k, Group::HcAttention).unwrap();
+            p.enter(&mut k, Group::Gdn).unwrap();
+            p.token(&mut k).unwrap();
+        }
+        assert_eq!(2, p.tokens);
+        assert_eq!(2, p.spans[Group::HcAttention as usize]);
+        assert_eq!(0.5, p.gpu[Group::Gdn as usize]);
+        assert_eq!(2.0, p.host[Group::Embed as usize]);
+        assert_eq!(1, p.gaps);
+        assert_eq!(6.0, p.wall);
+        p.enter(&mut k, Group::Embed).unwrap();
+        k.fail = true;
+        assert_eq!(Err("PlantedCut"), p.enter(&mut k, Group::Ple));
+        p.drop_open();
+        assert_eq!(2, p.spans[Group::Embed as usize]);
+        assert_eq!(2.0, p.host[Group::Embed as usize]);
+        assert!(p.current.is_none() && p.last.is_none());
+    }
+
     #[test]
     fn the_profile_accumulates_spans_and_reports_on_its_cadence() {
         // upstream carries no test in the file; the walk pins the counters
         assert_eq!(every(0), None);
         assert_eq!(every(1), Some(64));
         assert_eq!(every(10), Some(10));
+        assert_eq!(every(256), Some(256));
         let mut g = Fake { now: 0.0 };
         let mut p = Profile::new(0);
         p.enter(&mut g, Group::Embed).unwrap();

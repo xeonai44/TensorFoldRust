@@ -1130,6 +1130,66 @@ mod refusal_exl3 {
     use super::*;
 
     const FROM: &str = "  \"quantization_config\": {\n    \"quant_method\": \"modelopt\",\n    \"quant_algo\": \"NVFP4\"\n  }";
+    const REAL: &[u8] = include_bytes!("../tests/fixtures/config.json");
+    const MINI: &[u8] = include_bytes!("../tests/fixtures/mini_config.json");
+    const TINY: &[u8] = include_bytes!("../tests/fixtures/tiny_config.json");
+
+    /// Upstream: `config_test.zig:197`.
+    #[test]
+    fn the_small_exl3_format_is_accepted_on_small_and_refused_on_mini_or_other_formats() {
+        let to = "  \"quantization_config\": {\n    \"quant_method\": \"exl3\",\n    \"format\": \"kortexa-inkling2-exl3-v1\"\n  }";
+        let real = std::str::from_utf8(REAL).unwrap();
+        let edited = real.replace(FROM, to);
+        assert_ne!(edited, real);
+        let mut why = Why::default();
+        let c = parse(edited.as_bytes(), &mut why).unwrap();
+        assert_eq!(c.quant, Quant::Exl3KortexaV1);
+        let unknown = edited.replace("kortexa-inkling2-exl3-v1", "unknown-exl3-v2");
+        let mut why = Why::default();
+        assert!(matches!(
+            parse(unknown.as_bytes(), &mut why),
+            Err(Error::Quant)
+        ));
+        assert!(why.text().contains("kortexa-inkling2-exl3-v1"), "{}", why.text());
+        let mini = std::str::from_utf8(MINI).unwrap();
+        let edited_mini = mini.replace(FROM, to);
+        assert_ne!(edited_mini, mini);
+        let mut why = Why::default();
+        assert!(matches!(
+            parse(edited_mini.as_bytes(), &mut why),
+            Err(Error::Quant)
+        ));
+        assert!(why.text().contains("Inkling 2 Small"), "{}", why.text());
+    }
+
+    /// Upstream: `config_test.zig:244`.
+    #[test]
+    fn the_small_mxfp8_fp8_ue8m0_quantization_config_is_accepted_and_non_ue8m0_refused() {
+        let tiny = std::str::from_utf8(TINY).unwrap();
+        let mxfp8 = tiny.replace(
+            "\"model_type\": \"inkling2\",",
+            "\"model_type\": \"inkling2\",\n  \"quantization_config\": {\"quant_method\": \"fp8\", \"scale_fmt\": \"ue8m0\"},",
+        );
+        assert_ne!(mxfp8, tiny);
+        let mut why = Why::default();
+        let c = parse(mxfp8.as_bytes(), &mut why).unwrap();
+        assert_eq!(c.quant, Quant::ModeloptNvfp4);
+        let refused = tiny.replace(
+            "\"model_type\": \"inkling2\",",
+            "\"model_type\": \"inkling2\",\n  \"quantization_config\": {\"quant_method\": \"fp8\", \"scale_fmt\": \"e4m3\"},",
+        );
+        assert_ne!(refused, tiny);
+        let mut why = Why::default();
+        assert!(matches!(
+            parse(refused.as_bytes(), &mut why),
+            Err(Error::Quant)
+        ));
+        assert!(
+            why.text().contains("ModelOpt NVFP4 or MXFP8"),
+            "{}",
+            why.text()
+        );
+    }
 
     #[test]
     fn the_mini_exl3_formats_parse() {

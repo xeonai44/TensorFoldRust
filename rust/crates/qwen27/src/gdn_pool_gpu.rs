@@ -66,11 +66,10 @@ enum Field {
     Decay = 8,
     Mixing = 9,
     Snapshots = 10,
-    Tails = 11,
-    Recurrent = 12,
+    Recurrent = 11,
 }
 
-const FIELDS: usize = 13;
+const FIELDS: usize = 12;
 
 /// The frame's plan views, uploaded before every walk (upstream
 /// gdn_pool_gpu.zig:12  Metadata).
@@ -212,7 +211,6 @@ impl Pool {
             budget.decay,
             budget.mixing,
             budget.snapshots,
-            budget.conv_tails,
             capacity * budget.shape.value * 2,
         ];
         let options = MTLResourceOptions::StorageModeShared
@@ -616,7 +614,6 @@ impl Pool {
         let m = &device_plan.metadata;
         let zs = refs.zba_stride as usize;
         let heads = self.budget.shape.c.v_heads;
-        let tails = Ref { buffer: self.buffers[Field::Tails as usize].clone(), offset: 0 };
         let snapshots =
             Ref { buffer: self.buffers[Field::Snapshots as usize].clone(), offset: 0 };
         let recurrent =
@@ -650,7 +647,6 @@ impl Pool {
             value: self.layer_span(Field::Value, layer)?,
             decay: self.layer_span(Field::Decay, layer)?,
             mixing: self.layer_span(Field::Mixing, layer)?,
-            tails: ref_span(&tails, bytes.tails)?,
             snapshots: ref_span(&snapshots, bytes.snapshots)?,
             recurrent: ref_span(&recurrent, bytes.value)?,
             output: ref_span(&refs.output, bytes.value)?,
