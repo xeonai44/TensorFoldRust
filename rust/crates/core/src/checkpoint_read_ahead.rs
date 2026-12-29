@@ -269,6 +269,66 @@ pub fn checkpoint(
     })
 }
 
+/// One header-only pack entry as the pack read-ahead sees it: a tensor
+/// name, its shard index, absolute start and byte count (upstream
+/// `pack.zig`'s `Info` fields).
+#[derive(Clone, Copy, Debug)]
+pub struct PackEntry<'a> {
+    pub name: &'a str,
+    pub file: u32,
+    pub start: u64,
+    pub nbytes: u64,
+}
+
+/// Reads the span chunks of a header-only pack's `prefix` tensors, `count`
+/// readers, without opening whole-shard mappings (upstream `pack`,
+/// checkpoint_read_ahead.zig:158).
+///
+/// Labelled adaptation: the generic Zig `p: anytype` becomes the shard file
+/// names plus an iterator of [`PackEntry`] values; spans own their paths.
+///
+/// # Errors
+/// [`Error::BadLoadPrefetch`] for an overflow, a bad reader count or thread
+/// start.
+pub fn pack<'a, I>(
+    dir: &std::path::Path,
+    files: &[String],
+    entries: I,
+    prefix: &str,
+    count: usize,
+) -> Result<Scope, Error>
+where
+    I: IntoIterator<Item = PackEntry<'a>>,
+{
+    if count == 0 {
+        return Ok(Scope::default());
+    }
+    let entries: Vec<PackEntry<'a>> = entries.into_iter().collect();
+    let mut spans: Vec<Span> = Vec::new();
+    for (i, file) in files.iter().enumerate() {
+        let path = dir.join(file);
+        for e in &entries {
+            if e.file as usize != i || !e.name.starts_with(prefix) || e.nbytes == 0 {
+                continue;
+            }
+            let end = e.start.checked_add(e.nbytes).ok_or(Error::BadLoadPrefetch)?;
+            let mut lo = e.start;
+            while lo < end {
+                let hi = lo + (end - lo).min(CHUNK as u64);
+                spans.push(Span {
+                    path: path.clone(),
+                    lo,
+                    hi,
+                });
+                lo = hi;
+            }
+        }
+    }
+    Ok(Scope {
+        reader: start(spans, count)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
