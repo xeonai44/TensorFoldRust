@@ -268,8 +268,29 @@ pub fn plan_for_shape(s: Shape, window: i64, margin: i64, paired: bool) -> Resul
 
 #[cfg(test)]
 mod tests {
+    // Upstream `window_config_test.zig` (327 lines, 16 walks): ten
+    // host-portable walks are mirrored below (two adapted), and six remain
+    // blocked on unported device/source-identity surfaces:
+    //   :35  live runs' rotary buffers — needs `replay::Run`'s
+    //        `rotary_buffer`/`ropeBuf` and Metal `Buffer`s;
+    //   :78  changed-rotary resource records — no Metal contract registry
+    //        (`contract.registry.all_metal`) or recorded m1/m2 table here;
+    //   :150 snapshot restore guard — Rust `snapshot::State` owns a Metal
+    //        `Buffer`, `restore` takes a device `Engine`, and the port has
+    //        no `SnapshotSize` guard or `Model.cap` field yet;
+    //   :173 session growth headroom — `Session::moveTo` is unported;
+    //   :186 physical-cap disk identity — the `native/variant_identity.zig`
+    //        port lives in the cli crate (which depends on flashnext), so
+    //        the source-identity walk stays there;
+    //   :195 growth KV strides and MTP/recurrence metadata — unported Session
+    //        and Metal growth copies.
+
     use super::*;
+    use crate::batch_meta;
+    use crate::engine::chunk_call;
+    use crate::session;
     use crate::shape::{FLASHNEXT_125B, QWEN4_35B};
+    use crate::snapshot;
 
     #[test]
     fn the_settings_validate_the_capacity_rotary_and_pair_rules() {
@@ -367,5 +388,327 @@ mod tests {
             plan_for_shape(FLASHNEXT_125B, (FLASHNEXT_125B.max_context() + 4) as i64, 0, false),
             Err(WindowError::ContextTooLong)
         );
+    }
+
+    /// Mirrors `window_config_test.zig:9`: a long load's settings are its
+    /// own, so a following ordinary open restores the trained unscaled
+    /// settings while the long plan's values stay unchanged.
+    #[test]
+    fn flash_next_context_long_then_ordinary_open_restores_the_trained_unscaled_setting() {
+        let long = plan(600_000, TRAINED as i64, 32, false).unwrap();
+        assert!(long.settings.capacity > TRAINED);
+        assert_eq!(4.0, long.settings.factor);
+        let ordinary = plan(0, TRAINED as i64, 32, false).unwrap();
+        assert_eq!(TRAINED, ordinary.settings.capacity);
+        assert_eq!(0.0, ordinary.settings.factor);
+        assert_eq!(4.0, long.settings.factor);
+    }
+
+    /// Mirrors `window_config_test.zig:18`: a failed long load leaves no
+    /// shared state behind, so a later ordinary open is still unscaled.
+    #[test]
+    fn flash_next_context_a_failed_long_load_cannot_contaminate_an_ordinary_open() {
+        #[derive(Debug, PartialEq, Eq)]
+        enum LoadOutcome {
+            LoadFailed,
+        }
+        fn failed_load() -> Result<(), LoadOutcome> {
+            let _ = plan(600_000, TRAINED as i64, 32, false)
+                .map_err(|_| LoadOutcome::LoadFailed)?;
+            Err(LoadOutcome::LoadFailed)
+        }
+        assert_eq!(Err(LoadOutcome::LoadFailed), failed_load());
+        let ordinary = plan(TRAINED as i64, TRAINED as i64, 32, false).unwrap();
+        assert_eq!(TRAINED, ordinary.settings.capacity);
+        assert_eq!(0.0, ordinary.settings.factor);
+    }
+
+    /// Mirrors `window_config_test.zig:25`: invalid capacities, a factor
+    /// without the long window, a long pair and an unpaired long policy
+    /// refuse with their named errors.
+    #[test]
+    fn flash_next_context_immutable_settings_reject_invalid_capacities_and_long_pairs() {
+        let paired = plan(600_000, TRAINED as i64, 32, true).unwrap();
+        assert!(paired.refusal.is_some());
+        assert_eq!(
+            Err(WindowError::ContextTooLong),
+            plan(i64::MAX, TRAINED as i64, 32, false)
+        );
+        assert_eq!(
+            Err(WindowError::ContextTooLong),
+            plan(-1, TRAINED as i64, 32, false)
+        );
+        assert_eq!(
+            Err(WindowError::ContextTooLong),
+            Settings {
+                capacity: TRAINED + 1,
+                ..Settings::default()
+            }
+            .validate(false)
+        );
+        assert_eq!(
+            Err(WindowError::BadRotaryPolicy),
+            Settings {
+                capacity: 600_032,
+                factor: 0.0,
+                ..Settings::default()
+            }
+            .validate(false)
+        );
+        assert_eq!(
+            Err(WindowError::LongWindowPairUnsupported),
+            Settings {
+                capacity: 600_032,
+                factor: 4.0,
+                ..Settings::default()
+            }
+            .validate(true)
+        );
+    }
+
+    /// Mirrors `window_config_test.zig:56` with the port's `forBackend`
+    /// adaptation (`batch_meta.rs:195` takes the window capacity directly
+    /// instead of an Engine/Backend view): metadata follows each live
+    /// engine's capacity after an ordinary open.
+    #[test]
+    fn flash_next_context_shared_metadata_uses_each_live_engines_capacity_after_an_ordinary_open() {
+        let long = plan(600_000, TRAINED as i64, 32, false).unwrap();
+        let ordinary = plan(0, TRAINED as i64, 32, false).unwrap();
+        let rows = [batch_meta::Window {
+            slot: 0,
+            pos: TRAINED as u32 + 2,
+            rows: 2,
+        }];
+        let long_cap = long.settings.capacity as u32;
+        let ordinary_cap = ordinary.settings.capacity as u32;
+        assert_eq!(
+            2,
+            batch_meta::for_backend(long_cap, &rows).unwrap().total
+        );
+        assert_eq!(
+            Err(batch_meta::BatchMetaError::ContextFull),
+            batch_meta::for_backend(ordinary_cap, &rows)
+        );
+        assert_eq!(
+            2,
+            batch_meta::for_backend(long_cap, &rows).unwrap().total
+        );
+    }
+
+    /// Mirrors `window_config_test.zig:90`: an explicit smaller capacity
+    /// keeps unscaled rotary, aligns the margin to four, and the batch plan
+    /// refuses a row at that capacity.
+    #[test]
+    fn flash_next_context_explicit_smaller_capacity_keeps_unscaled_rotary_and_refuses_a_request_past_it()
+    {
+        let choice = plan(65_536, TRAINED as i64, 32, false).unwrap();
+        assert_eq!(65_568, choice.settings.capacity);
+        assert_eq!(0.0, choice.settings.factor);
+        assert!(choice.settings.validate(false).is_ok());
+        assert_eq!(
+            8_192,
+            plan(1, TRAINED as i64, 32, false)
+                .unwrap()
+                .settings
+                .capacity
+        );
+        let edge = plan(TRAINED as i64 - 1, TRAINED as i64, 32, false).unwrap();
+        assert_eq!(0.0, edge.settings.factor);
+        let cap = choice.settings.capacity as u32;
+        assert_eq!(
+            Err(batch_meta::BatchMetaError::ContextFull),
+            batch_meta::Plan::init(
+                &[batch_meta::Window {
+                    slot: 0,
+                    pos: cap,
+                    rows: 1,
+                }],
+                cap
+            )
+        );
+    }
+
+    /// Mirrors `window_config_test.zig:102` (adapted): `chunk_call` pins
+    /// one serial chunk without segments and two staggered parts with them,
+    /// and the settings' sibling/validate rules keep one-plane defaults
+    /// unscaled. Upstream's raw `e.pr2 = e.pr` alias defensive check has no
+    /// safe Rust analogue because `Engine` holds exclusive `&mut` prompt
+    /// references and `chunk_call` takes the step/segments directly.
+    #[test]
+    fn flash_next_context_one_plane_aliases_stay_valid_and_two_part_calls_retain_independent_workspaces() {
+        let one = chunk_call(false, 8_192, 16_000);
+        assert_eq!((8_192, 1), one);
+        let two = chunk_call(true, 8_192, 16_000);
+        assert_eq!((16_000, 2), two);
+
+        let s = Settings {
+            ssd_experts: Some(8 << 30),
+            ..Settings::default()
+        };
+        assert!(!s.staggered() && !s.sibling(false));
+        assert!(Settings::default().sibling(false));
+        assert!(s.sibling(true));
+        assert_eq!(
+            Err(WindowError::FsrNeedsSingleMetalDevice),
+            s.validate(true)
+        );
+        assert!(
+            !Settings {
+                ple_on_ssd: true,
+                ..Settings::default()
+            }
+            .sibling(false)
+        );
+        assert!(
+            !Settings {
+                fsr_trace: Some("trace.jsonl"),
+                ..Settings::default()
+            }
+            .sibling(false)
+        );
+        assert!(Settings::default().sibling(true));
+    }
+
+    /// Mirrors `window_config_test.zig:135`: every edge window keeps the
+    /// logical request inside a four-aligned physical capacity, at least the
+    /// minimum, and keeps trained rotary unscaled; past trained plans 4x.
+    #[test]
+    fn flash_next_context_edge_windows_preserve_logical_requests_physical_padding_and_trained_rotary()
+    {
+        for logical in [1i64, 8_159, 8_160, 8_161, 65_535, 65_536, TRAINED as i64 - 1] {
+            let choice = plan(logical, TRAINED as i64, 32, false).unwrap();
+            assert!(choice.settings.capacity >= logical as usize + 32);
+            assert!(choice.settings.capacity >= minimum);
+            assert_eq!(0, choice.settings.capacity % 4);
+            assert_eq!(0.0, choice.settings.factor);
+            assert!(plan(logical, TRAINED as i64, 32, true)
+                .unwrap()
+                .settings
+                .validate(true)
+                .is_ok());
+        }
+        assert_eq!(
+            TRAINED,
+            plan(0, TRAINED as i64, 32, false)
+                .unwrap()
+                .settings
+                .capacity
+        );
+        assert_eq!(
+            TRAINED,
+            plan(TRAINED as i64, TRAINED as i64, 32, false)
+                .unwrap()
+                .settings
+                .capacity
+        );
+        assert_eq!(
+            4.0,
+            plan(TRAINED as i64 + 1, TRAINED as i64, 32, false)
+                .unwrap()
+                .settings
+                .factor
+        );
+        assert_eq!(
+            Err(WindowError::ContextTooLong),
+            Settings {
+                capacity: minimum - 4,
+                ..Settings::default()
+            }
+            .validate(false)
+        );
+    }
+
+    /// Mirrors `window_config_test.zig:280`: the 35B shape serves its native
+    /// 1M window unscaled (no YaRN) up to its max context and refuses past
+    /// it, including a scaled policy.
+    #[test]
+    fn flash_next_context_the_35b_shape_serves_its_native_1m_window_without_yarn_and_refuses_past_it()
+    {
+        let small = QWEN4_35B;
+        let default = plan_for_shape(small, 0, 32, false).unwrap();
+        assert_eq!(262_144, default.settings.capacity);
+        assert_eq!(0.0, default.settings.factor);
+
+        let half = plan_for_shape(small, 524_288, 32, false).unwrap();
+        assert_eq!(524_320, half.settings.capacity);
+        assert_eq!(0.0, half.settings.factor);
+        assert!(validate_for_shape(small, half.settings, false).is_ok());
+
+        let full = plan_for_shape(small, 1_048_576, 32, false).unwrap();
+        assert_eq!(1_048_608, full.settings.capacity);
+        assert_eq!(0.0, full.settings.factor);
+
+        assert_eq!(
+            Err(WindowError::ContextTooLong),
+            plan_for_shape(small, 1_048_577, 32, false)
+        );
+        assert_eq!(
+            Err(WindowError::BadRotaryPolicy),
+            validate_for_shape(
+                small,
+                Settings {
+                    capacity: 524_320,
+                    factor: 4.0,
+                    ..Settings::default()
+                },
+                false
+            )
+        );
+    }
+
+    /// Mirrors `window_config_test.zig:297`: the 125B shape plans exactly as
+    /// the unparameterized policy, including the pair refusal and default.
+    #[test]
+    fn flash_next_context_the_125b_shape_plans_exactly_as_the_unparameterized_policy() {
+        let flash = FLASHNEXT_125B;
+        let old = plan(600_000, TRAINED as i64, 32, false).unwrap();
+        let now = plan_for_shape(flash, 600_000, 32, false).unwrap();
+        assert_eq!(old.settings.capacity, now.settings.capacity);
+        assert_eq!(old.settings.factor, now.settings.factor);
+        assert!(now.refusal.is_none());
+        assert!(plan_for_shape(flash, 600_000, 32, true)
+            .unwrap()
+            .refusal
+            .is_some());
+        assert_eq!(
+            TRAINED,
+            plan_for_shape(flash, 0, 32, false)
+                .unwrap()
+                .settings
+                .capacity
+        );
+    }
+
+    /// Mirrors `window_config_test.zig:308`: session and snapshot sizes
+    /// follow the shape's layer/row geometry and the 125B form keeps its
+    /// existing byte totals. Uses the ported pure sizing subset of
+    /// `session.zig` (`session.rs`) and `snapshot.zig` (`snapshot.rs`).
+    #[test]
+    fn flash_next_context_session_and_snapshot_sizes_follow_the_shape_and_keep_the_125b_bytes()
+    {
+        assert_eq!(
+            session::bytes(65_568),
+            session::bytes_for(FLASHNEXT_125B, true, 65_568)
+        );
+        assert!(session::bytes_for(QWEN4_35B, false, 65_568) < session::bytes(65_568));
+        assert_eq!(
+            session::overhead(65_568),
+            session::overhead_for(FLASHNEXT_125B, true, 65_568)
+        );
+        assert_eq!(
+            snapshot::bytes(1024),
+            snapshot::bytes_for(FLASHNEXT_125B, true, 1024)
+        );
+        assert!(snapshot::bytes_for(QWEN4_35B, false, 1024) < snapshot::bytes(1024));
+        let layout = snapshot::shape_for(FLASHNEXT_125B, true);
+        assert_eq!(36 * (61_440 + 3_145_728), layout.deltanet);
+        assert_eq!(13, layout.layers);
+        assert_eq!(512, layout.key_row);
+        assert_eq!(256, layout.raw_row);
+        assert_eq!(184_320, layout.tail);
+        let small_layout = snapshot::shape_for(QWEN4_35B, false);
+        assert_eq!(30 * (49_152 + 2_097_152), small_layout.deltanet);
+        assert_eq!(10, small_layout.layers);
+        assert_eq!(147_456, small_layout.tail);
     }
 }

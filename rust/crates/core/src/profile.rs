@@ -1277,4 +1277,618 @@ mod tests {
         // its own value wins over the companion's
         assert_eq!(row.served(Some("5"), Some("1")), Some("5"));
     }
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn env_string(name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+
+    /// Save one variable and return a guard that restores it on drop.
+    struct EnvGuard {
+        name: &'static str,
+        old: Option<String>,
+    }
+
+    impl EnvGuard {
+        fn new(name: &'static str) -> EnvGuard {
+            EnvGuard {
+                name,
+                old: env_string(name),
+            }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            // SAFETY: every profile environment test holds ENV_LOCK, and this
+            // restores the exact pre-test value before releasing it.
+            unsafe {
+                match &self.old {
+                    Some(value) => std::env::set_var(self.name, value),
+                    None => std::env::remove_var(self.name),
+                }
+            }
+        }
+    }
+
+    fn set_env(name: &str, value: &str) {
+        // SAFETY: callers hold ENV_LOCK for the duration of the mutation.
+        unsafe { std::env::set_var(name, value) };
+    }
+
+    fn remove_env(name: &str) {
+        // SAFETY: callers hold ENV_LOCK for the duration of the mutation.
+        unsafe { std::env::remove_var(name) };
+    }
+
+    /// Mirrors profile_test.zig:8 "stable profile: live lookup is exactly the
+    /// legacy libc lookup for every registered switch". Labelled adaptation:
+    /// Rust owns environment strings, so byte equality replaces raw pointer
+    /// equality.
+    #[test]
+    fn stable_profile_live_lookup_is_exactly_the_legacy_libc_lookup_for_every_registered_switch() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for e in ENTRIES.iter() {
+            if e.members.is_some() {
+                continue;
+            }
+            let old = env_string(e.name());
+            let current = get(e.id);
+            match old {
+                Some(raw) => {
+                    assert!(current.is_some());
+                    assert_eq!(raw, current.unwrap());
+                }
+                None => assert!(current.is_none()),
+            }
+        }
+    }
+
+    /// Mirrors profile_test.zig:23 "stable profile: registry scopes metadata
+    /// and never supplies a default".
+    #[test]
+    fn stable_profile_registry_scopes_metadata_and_never_supplies_a_default() {
+        for e in ENTRIES.iter() {
+            assert_eq!(e.id, entry(e.id).id);
+            assert!(!e.name().is_empty());
+            assert!(!e.families.is_empty());
+            assert!(!e.effect.is_empty());
+            assert!(!e.evidence.is_empty());
+            assert_eq!(e.stable, None);
+            assert_eq!(resolve(Profile::Stable, e.id, None), None);
+            if let Some(scopes) = e.scopes {
+                for scope in scopes {
+                    assert!(e.applies(scope.families[0], scope.backend));
+                }
+            } else {
+                assert!(e.applies(e.families[0], e.backend));
+            }
+            assert!(!e.applies(e.families[0], "unknown-backend"));
+            assert!(!e.applies("unknown-model", "cuda"));
+        }
+        assert_eq!(entry(Switch::TfQwenKvPagesAll).class, Class::Debug);
+        assert_eq!(entry(Switch::TfFlashnextKvPages).class, Class::Experimental);
+    }
+
+    /// Mirrors profile_test.zig:39 "stable profile: shared paging variable
+    /// has disjoint GLM and Nemotron reporting policies".
+    #[test]
+    fn stable_profile_shared_paging_variable_has_disjoint_glm_and_nemotron_reporting_policies() {
+        let mut glm = 0usize;
+        let mut nemotron = 0usize;
+        let mut omni = 0usize;
+        for e in ENTRIES.iter() {
+            if e.id != Switch::TfKvPages {
+                continue;
+            }
+            if e.applies("glm5_next", "cuda") {
+                glm += 1;
+                assert_eq!(e.syntax, Syntax::Auto);
+                assert!(e.differs("on"));
+                assert!(e.differs("off"));
+                assert!(!e.differs("auto"));
+            }
+            if e.applies("nemotron_h", "cuda") {
+                nemotron += 1;
+                let values = e.report_values.expect("Nemotron report values");
+                assert_eq!(values.len(), 2);
+                assert_eq!(values[0], "0");
+                assert_eq!(values[1], "all");
+                for raw in ["0", "all"] {
+                    assert!(e.differs(raw));
+                }
+                for raw in [
+                    "", "on", "off", "1", "auto", "00", "+0", "ALL", "false",
+                    " all ", "0\n",
+                ] {
+                    assert!(!e.differs(raw), "{raw:?}");
+                }
+            }
+            if e.applies("nemotron_h_omni", "cuda") {
+                omni += 1;
+            }
+            assert_eq!(e.class, Class::Identical);
+            assert_eq!(e.stable, None);
+        }
+        assert_eq!(glm, 1);
+        assert_eq!(nemotron, 1);
+        assert_eq!(omni, 1);
+    }
+
+    /// Mirrors profile_test.zig:68 "stable profile: explicit off, empty,
+    /// malformed and ordinary values are returned without coercion".
+    #[test]
+    fn stable_profile_explicit_off_empty_malformed_and_ordinary_values_are_returned_without_coercion() {
+        for e in ENTRIES.iter() {
+            for raw in [
+                "", "0", "1", "0000", "+0", "256", "-1", "false", "nan", " 1 ",
+                "bad\nvalue",
+            ] {
+                let got = resolve(Profile::Stable, e.id, Some(raw)).expect("a present value");
+                assert_eq!(got, raw);
+                assert!(matches!(got, Cow::Borrowed(_)));
+                assert_eq!(got.as_ptr(), raw.as_ptr());
+            }
+        }
+    }
+
+    /// Mirrors profile_test.zig:76 "stable profile: reporting follows the
+    /// original count and exact-one flag semantics".
+    #[test]
+    fn stable_profile_reporting_follows_the_original_count_and_exact_one_flag_semantics() {
+        let count = entry(Switch::TfQwenKvShare);
+        for v in ["0", "00", "+0"] {
+            assert!(!count.differs(v));
+        }
+        for v in ["1", "256", "", "-1", "not-a-count"] {
+            assert!(count.differs(v));
+        }
+        let flag = entry(Switch::TfQwenKvPagesAll);
+        assert!(flag.differs("1"));
+        for v in ["0", "", "01", "true", " 1 "] {
+            assert!(!flag.differs(v));
+        }
+    }
+
+    /// Mirrors profile_test.zig:86 "stable profile: GLM paging registers
+    /// automatic policy without supplying or coercing its value".
+    #[test]
+    fn stable_profile_glm_paging_registers_automatic_policy_without_supplying_or_coercing_its_value() {
+        let e = entry(Switch::TfKvPages);
+        assert_eq!(e.syntax, Syntax::Auto);
+        assert_eq!(e.class, Class::Identical);
+        assert!(e.applies("glm5_next", "cuda"));
+        assert!(!e.applies("qwen3_5", "cuda"));
+        assert!(!e.applies("glm5_next", "metal"));
+        assert!(!e.differs("auto"));
+        for raw in ["off", "0", "on", "1", "all", "", "AUTO", "false", " 0 "] {
+            assert!(e.differs(raw));
+        }
+    }
+
+    /// Mirrors profile_test.zig:99 "stable profile: the GLM host KV tier
+    /// registers as an exact-one switch a family, off unless set".
+    #[test]
+    fn stable_profile_the_glm_host_kv_tier_registers_as_an_exact_one_switch_a_family_off_unless_set() {
+        for id in [Switch::TfGlmKvHost, Switch::TfGlmKvHostShared] {
+            let e = entry(id);
+            assert_eq!(e.class, Class::Identical);
+            assert_eq!(e.syntax, Syntax::One);
+            assert!(e.applies("glm5_next", "cuda"));
+            assert!(!e.applies("qwen3_5", "cuda"));
+            assert!(!e.applies("glm5_next", "mlx"));
+            assert_eq!(e.evidence, "#1795");
+            assert_eq!(resolve(Profile::Stable, id, None), None);
+            assert!(e.differs("1"));
+            for raw in ["0", "", "01", "true", " 1 "] {
+                assert!(!e.differs(raw));
+            }
+        }
+    }
+
+    /// Mirrors profile_test.zig:112 "stable profile: GLM's raw prompt tail
+    /// registers as an exact-one switch, off unless set".
+    #[test]
+    fn stable_profile_glms_raw_prompt_tail_registers_as_an_exact_one_switch_off_unless_set() {
+        let e = entry(Switch::TfGlmPromptTail);
+        assert_eq!(e.class, Class::Identical);
+        assert_eq!(e.syntax, Syntax::One);
+        assert!(e.applies("glm5_next", "cuda") && !e.applies("qwen3_5", "cuda"));
+        assert_eq!(e.evidence, "#2226");
+        assert_eq!(resolve(Profile::Stable, Switch::TfGlmPromptTail, None), None);
+        assert!(e.differs("1"));
+        for raw in ["0", "", "false", " 1 "] {
+            assert!(!e.differs(raw));
+        }
+        assert_eq!(
+            registered("TF_GLM_PROMPT_TAIL"),
+            Some(Switch::TfGlmPromptTail)
+        );
+    }
+
+    /// Mirrors profile_test.zig:124 "stable profile: the keep-others rule
+    /// registers as an identical exact-one CUDA switch, off unless set".
+    #[test]
+    fn stable_profile_the_keep_others_rule_registers_as_an_identical_exact_one_cuda_switch_off_unless_set() {
+        let e = entry(Switch::TensorfoldPromptCacheKeepOthers);
+        assert_eq!(e.class, Class::Identical);
+        assert_eq!(e.syntax, Syntax::One);
+        assert!(
+            e.applies("glm5_next", "cuda")
+                && e.applies("nemotron_h", "cuda")
+                && !e.applies("glm5_next", "metal")
+        );
+        assert!(!e.applies("deepseek_v41", "cuda"));
+        assert_eq!(
+            resolve(
+                Profile::Stable,
+                Switch::TensorfoldPromptCacheKeepOthers,
+                None
+            ),
+            None
+        );
+        assert!(e.differs("1"));
+        for raw in ["0", "", "true", " 1 "] {
+            assert!(!e.differs(raw));
+        }
+        assert_eq!(
+            registered("TENSORFOLD_PROMPT_CACHE_KEEP_OTHERS"),
+            Some(Switch::TensorfoldPromptCacheKeepOthers)
+        );
+    }
+
+    /// Mirrors profile_test.zig:138 "stable profile: a runtime name lookup
+    /// covers the registry and leaves every other name to libc".
+    #[test]
+    fn stable_profile_a_runtime_name_lookup_covers_the_registry_and_leaves_every_other_name_to_libc() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(registered("TF_GLM_KV_HOST"), Some(Switch::TfGlmKvHost));
+        assert_eq!(registered("TF_QWEN_KV_PAGES"), Some(Switch::TfQwenKvPages));
+        for name in [
+            "TF_GLM_KV_HOST_GIB",
+            "TF_UNREGISTERED_FIXTURE",
+            "",
+            "tf_glm_kv_host",
+        ] {
+            assert_eq!(registered(name), None);
+        }
+        assert_eq!(lookup("TF_PROFILE_FIXTURE_UNSET"), None);
+        for e in ENTRIES.iter() {
+            if e.members.is_none() {
+                assert_eq!(get(e.id), lookup(e.name()), "{}", e.name());
+            }
+        }
+    }
+
+    /// Mirrors profile_test.zig:153 "stable profile: Dory paging is on unless
+    /// the value is exactly zero".
+    #[test]
+    fn stable_profile_dory_paging_is_on_unless_the_value_is_exactly_zero() {
+        let e = entry(Switch::TensorfoldDoryKvPages);
+        assert_eq!(e.syntax, Syntax::NotZero);
+        assert_eq!(e.class, Class::Arithmetic);
+        assert!(e.applies("dory", "cuda"));
+        assert!(!e.applies("dory", "metal"));
+        assert_eq!(
+            resolve(Profile::Stable, Switch::TensorfoldDoryKvPages, None),
+            None
+        );
+        for raw in ["1", "", "on", "00"] {
+            assert!(e.differs(raw));
+        }
+        assert!(!e.differs("0"));
+    }
+
+    /// Mirrors profile_test.zig:166 "stable profile: Gemma 4, Spark2.5,
+    /// LFM2.5 and LFM3 paging is off only for exactly zero".
+    #[test]
+    fn stable_profile_gemma_4_spark25_lfm25_and_lfm3_paging_is_off_only_for_exactly_zero() {
+        for id in [
+            Switch::TensorfoldGemma4KvPages,
+            Switch::TensorfoldSpark25KvPages,
+            Switch::TensorfoldLfm2KvPages,
+            Switch::TensorfoldLfm3KvPages,
+        ] {
+            let e = entry(id);
+            let values = e.report_values.expect("report values");
+            assert_eq!(values.len(), 1);
+            assert_eq!(values[0], "0");
+            assert_eq!(e.class, Class::Identical);
+            assert_eq!(resolve(Profile::Stable, id, None), None);
+            assert!(e.differs("0"));
+            for raw in ["1", "", "00", "false", " 0 "] {
+                assert!(!e.differs(raw));
+            }
+        }
+        assert!(entry(Switch::TensorfoldGemma4KvPages).applies("gemma4_unified", "cuda"));
+        assert!(entry(Switch::TensorfoldSpark25KvPages).applies("spark2_5", "cuda"));
+        assert!(entry(Switch::TensorfoldLfm2KvPages).applies("lfm2_moe", "cuda"));
+        assert!(!entry(Switch::TensorfoldLfm2KvPages).applies("lfm2_moe", "metal"));
+        assert!(entry(Switch::TensorfoldLfm3KvPages).applies("lfm3", "cuda"));
+        assert!(!entry(Switch::TensorfoldLfm3KvPages).applies("lfm3", "metal"));
+    }
+
+    /// Mirrors profile_test.zig:181 "stable profile: Nemotron's paging on
+    /// Metal has its own scope".
+    #[test]
+    fn stable_profile_nemotrons_paging_on_metal_has_its_own_scope() {
+        let e = entry(Switch::TfNemotronMetalKvPages);
+        assert_eq!(e.syntax, Syntax::One);
+        assert_eq!(e.backend, "metal");
+        assert!(e.applies("nemotron_h", "metal"));
+        assert!(!e.applies("nemotron_h", "cuda"));
+        assert!(!e.applies("qwen3_5", "metal"));
+        assert!(e.differs("1"));
+        for raw in ["0", "", "01", "true", " 1 "] {
+            assert!(!e.differs(raw));
+        }
+    }
+
+    /// Mirrors profile_test.zig:194 "stable profile: every DeepSeek audit
+    /// group has independent scoped metadata".
+    #[test]
+    fn stable_profile_every_deepseek_audit_group_has_independent_scoped_metadata() {
+        struct Row {
+            id: Switch,
+            class: Class,
+            evidence: &'static str,
+        }
+        let rows = [
+            Row { id: Switch::TfDsv41ExpertTopp, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41Nucleus, class: Class::Arithmetic, evidence: "#2370" },
+            Row { id: Switch::TfDsv41Context, class: Class::Arithmetic, evidence: "#2370" },
+            Row { id: Switch::TfDsv41Layers, class: Class::Debug, evidence: "#2370" },
+            Row { id: Switch::TfDsv41OwnPrefill, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41PrefillPieces, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41Slots, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41PoolTokens, class: Class::Arithmetic, evidence: "#2370" },
+            Row { id: Switch::TfDsv41KvSplit, class: Class::Arithmetic, evidence: "#2370" },
+            Row { id: Switch::TfDsv41KvSplitUnionMib, class: Class::Arithmetic, evidence: "#2370" },
+            Row { id: Switch::TfDsv41NeedsPool, class: Class::Debug, evidence: "#2370" },
+            Row { id: Switch::TfDsv41MhcDefer, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41Drafts, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41Sampling, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41Images, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41BiasVl, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41EngramDir, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41SchemaPrompt, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41RowsCap, class: Class::Arithmetic, evidence: "#2370" },
+            Row { id: Switch::TfDsv41ToolGrammar, class: Class::Experimental, evidence: "#2370" },
+            Row { id: Switch::TfDsv41CopyDrafter, class: Class::Experimental, evidence: "#2638" },
+        ];
+        let count = ENTRIES
+            .iter()
+            .filter(|e| e.applies("deepseek_v41", "cuda"))
+            .count();
+        assert_eq!(rows.len(), count);
+        for row in rows {
+            let e = entry(row.id);
+            assert_eq!(row.class, e.class);
+            assert_eq!(Syntax::Present, e.syntax);
+            assert_eq!(row.evidence, e.evidence);
+            assert_eq!(1, e.families.len());
+            assert!(e.applies("deepseek_v41", "cuda"));
+            assert!(!e.applies("glm5_next", "cuda") && !e.applies("deepseek_v41", "metal"));
+            assert_eq!(resolve(Profile::Stable, row.id, None), None);
+            assert_eq!(registered(e.name()), Some(row.id));
+            assert_eq!(row.id == Switch::TfDsv41EngramDir, e.redact);
+            for raw in ["0", "1", "", " 1 "] {
+                assert!(e.differs(raw));
+                let got = resolve(Profile::Stable, row.id, Some(raw)).unwrap();
+                assert_eq!(raw, got);
+                assert_eq!(raw.as_ptr(), got.as_ptr());
+            }
+        }
+    }
+
+    /// Mirrors profile_test.zig:242 "stable profile: GLM's direct switches
+    /// register their off and on directions without supplying a value".
+    #[test]
+    fn stable_profile_glms_direct_switches_register_their_off_and_on_directions_without_supplying_a_value() {
+        for id in [
+            Switch::TfGlmHostCache,
+            Switch::TfGlmVisionHost,
+            Switch::TfGlmPairExperts,
+        ] {
+            let e = entry(id);
+            assert_eq!(e.syntax, Syntax::One);
+            assert!(e.differs("1"));
+            for raw in ["0", "", "01", "true", " 1 "] {
+                assert!(!e.differs(raw));
+            }
+        }
+        for id in [
+            Switch::TfGlmPdl,
+            Switch::TfGlmPromptSteps,
+            Switch::TfGlmShared,
+        ] {
+            let e = entry(id);
+            assert_eq!(1, e.report_values.expect("report values").len());
+            assert!(e.differs("0"));
+            for raw in ["1", "", "00", "false", " 0 "] {
+                assert!(!e.differs(raw));
+            }
+        }
+        for id in [
+            Switch::TfGlmHostCache,
+            Switch::TfGlmVisionHost,
+            Switch::TfGlmPdl,
+            Switch::TfGlmPromptSteps,
+            Switch::TfGlmShared,
+        ] {
+            let e = entry(id);
+            assert!(
+                e.applies("glm5_next", "cuda")
+                    && !e.applies("glm5_next", "metal")
+                    && !e.applies("qwen3_5", "cuda")
+            );
+            assert_eq!(e.class, Class::Identical);
+            assert_eq!(e.evidence, "#2370");
+            assert_eq!(resolve(Profile::Stable, id, None), None);
+            assert_eq!(registered(e.name()), Some(id));
+        }
+        {
+            let id = Switch::TfGlmPairExperts;
+            let e = entry(id);
+            assert!(
+                e.applies("glm5_next", "cuda")
+                    && !e.applies("glm5_next", "metal")
+                    && !e.applies("qwen3_5", "cuda")
+            );
+            assert_eq!(e.class, Class::Identical);
+            assert_eq!(resolve(Profile::Stable, id, None), None);
+            assert_eq!(registered(e.name()), Some(id));
+        }
+        for name in ["TF_GLM_PROF", "TF_GLM_LINK_WAIT"] {
+            assert_eq!(registered(name), None);
+        }
+    }
+
+    /// Mirrors profile_more_test.zig:6 "stable profile: missing family rows
+    /// have the requested classes and exact scopes".
+    #[test]
+    fn stable_profile_missing_family_rows_have_the_requested_classes_and_exact_scopes() {
+        let cases = [
+            (Switch::TensorfoldKolibriKvPages, "kolibri1", "cuda", Class::Arithmetic),
+            (Switch::TensorfoldDoryKvPages, "dory", "cuda", Class::Arithmetic),
+            (Switch::GemmaDraftBf16, "gemma4", "metal", Class::Debug),
+            (Switch::TfAneColumns, "qwen3_5", "metal", Class::Experimental),
+            (Switch::TfAneColumns, "qwen4_exp", "metal", Class::Experimental),
+            (Switch::TfPromptRows, "qwen3_5_moe", "metal", Class::Arithmetic),
+        ];
+        for (id, family, backend, class) in cases {
+            let row = entry(id);
+            assert_eq!(class, row.class);
+            assert!(row.applies(family, backend));
+            let other = if backend == "cuda" { "metal" } else { "cuda" };
+            assert!(!row.applies(family, other));
+            assert_eq!(row.stable, None);
+            assert_eq!(resolve(Profile::Stable, id, None), None);
+        }
+        let kolibri = entry(Switch::TensorfoldKolibriKvPages);
+        assert!(kolibri.differs("0"));
+        for raw in ["", "1", "00", "on", "typo"] {
+            assert!(!kolibri.differs(raw));
+        }
+        let dory = entry(Switch::TensorfoldDoryKvPages);
+        assert!(!dory.differs("0"));
+        for raw in ["", "1", "00", "on", "typo"] {
+            assert!(dory.differs(raw));
+        }
+        let gemma = entry(Switch::GemmaDraftBf16);
+        for raw in [
+            "all",
+            "fc",
+            "self_attn.q_proj",
+            "self_attn.k_proj",
+            "self_attn.o_proj",
+            "mlp.gate_proj",
+            "mlp.down_proj",
+        ] {
+            assert!(gemma.differs(raw));
+        }
+        for raw in ["1", "0", "", "self_attn.v_proj", "mlp.up_proj"] {
+            assert!(!gemma.differs(raw));
+        }
+        assert!(!entry(Switch::TfAneColumns).differs("0"));
+        assert!(entry(Switch::TfAneColumns).differs("3072"));
+        assert!(entry(Switch::TfPromptRows).differs("128"));
+    }
+
+    /// Mirrors profile_more_test.zig:38 "stable profile: one slide row has
+    /// four real names and no synthetic environment lookup".
+    #[test]
+    fn stable_profile_one_slide_row_has_four_real_names_and_no_synthetic_environment_lookup() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let row = entry(Switch::SlideLearnMode);
+        assert_eq!(row.class, Class::Experimental);
+        let members = row.members.expect("slide members");
+        assert_eq!(4, members.len());
+        let count = ENTRIES
+            .iter()
+            .filter(|r| r.id == Switch::SlideLearnMode)
+            .count();
+        assert_eq!(1, count);
+        assert_eq!(registered("slide_learn_mode"), None);
+        assert_eq!(value(Profile::Stable, Switch::SlideLearnMode), None);
+        for (i, member) in members.iter().enumerate() {
+            assert_eq!(
+                registered(member.name),
+                Some(Switch::SlideLearnMode)
+            );
+            let actual = env_string(member.name);
+            let got = lookup(member.name);
+            assert_eq!(actual, got);
+            assert!(member.applies("nemotron_h"));
+            assert_eq!(i == 0, member.applies("qwen3_5"));
+            if i == 0 {
+                assert!(!member.differs("auto"));
+                for raw in ["reply", "subject", "both"] {
+                    assert!(member.differs(raw));
+                }
+            } else {
+                for raw in ["", "0", "1", "anything"] {
+                    assert!(member.differs(raw));
+                }
+            }
+        }
+        assert!(row.applies("nemotron_h", "metal"));
+        assert!(row.applies("nemotron_h_omni", "cuda"));
+        assert!(row.applies("qwen3_5", "cuda"));
+        assert!(!row.applies("qwen3_5", "metal"));
+        assert!(!row.applies("qwen3_5_moe", "cuda"));
+        assert!(!entry(Switch::TfAneColumns).applies("qwen3_5_moe", "metal"));
+        assert!(!row.applies("qwen4_exp", "cuda"));
+    }
+
+    /// Mirrors profile_more_test.zig:73 "stable profile: grouped lookups keep
+    /// four simultaneous raw values separate".
+    #[test]
+    fn stable_profile_grouped_lookups_keep_four_simultaneous_raw_values_separate() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let members = entry(Switch::SlideLearnMode).members.expect("slide members");
+        let values = ["subject", "0", "", "routed-fixture"];
+        let guards: Vec<EnvGuard> = members
+            .iter()
+            .map(|member| EnvGuard::new(member.name))
+            .collect();
+        for (member, value) in members.iter().zip(values) {
+            set_env(member.name, value);
+        }
+        for (member, value) in members.iter().zip(values) {
+            let raw = env_string(member.name).expect("set variable");
+            let got = lookup(member.name).expect("registered lookup");
+            assert_eq!(value, got);
+            assert_eq!(raw, got);
+        }
+        assert_eq!(value(Profile::Stable, Switch::SlideLearnMode), None);
+        drop(guards);
+    }
+
+    /// Mirrors profile_more_test.zig:95 "stable profile: given reads empty or
+    /// whitespace-only text as unset and hands every other value on byte for
+    /// byte". Labelled adaptation: owned `String` compares bytes (pointer
+    /// identity is checked in the borrowing `resolve` test).
+    #[test]
+    fn stable_profile_given_reads_empty_or_whitespace_only_text_as_unset_and_hands_every_other_value_on_byte_for_byte() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let name = "TF_KV_SHARE";
+        let guard = EnvGuard::new(name);
+        remove_env(name);
+        assert_eq!(given(Switch::TfKvShare), None);
+        for v in ["", " ", "\t", "\r\n", " \t\r\n"] {
+            set_env(name, v);
+            assert_eq!(get(Switch::TfKvShare).as_deref(), Some(v));
+            assert_eq!(given(Switch::TfKvShare), None);
+        }
+        for v in ["0", "16", " 16", "x"] {
+            set_env(name, v);
+            let raw = env_string(name).expect("set variable");
+            let got = given(Switch::TfKvShare).expect("a value");
+            assert_eq!(v, got);
+            assert_eq!(raw, got);
+        }
+        drop(guard);
+    }
 }

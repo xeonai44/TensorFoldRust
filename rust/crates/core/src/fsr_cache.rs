@@ -65,14 +65,14 @@ pub enum Map<'m> {
 }
 
 impl Map<'_> {
-    fn as_slice(&self) -> &[i32] {
+    pub fn as_slice(&self) -> &[i32] {
         match self {
             Map::Owned(v) => v,
             Map::Borrowed(b) => b,
         }
     }
 
-    fn as_slice_mut(&mut self) -> &mut [i32] {
+    pub fn as_slice_mut(&mut self) -> &mut [i32] {
         match self {
             Map::Owned(v) => v,
             Map::Borrowed(b) => b,
