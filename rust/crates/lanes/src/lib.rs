@@ -180,6 +180,8 @@ mod prompt_cache_give_test;
 #[cfg(test)]
 mod prompt_radix_test;
 #[cfg(test)]
+mod prompt_radix_upstream_test;
+#[cfg(test)]
 mod prompt_page_disk_test;
 #[cfg(test)]
 mod page_disk_faults_test;

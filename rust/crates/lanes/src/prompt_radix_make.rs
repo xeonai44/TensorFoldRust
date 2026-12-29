@@ -273,6 +273,9 @@ impl Decl {
                 rows: rows_left,
             });
         }
+        // Upstream allocates `nc + extra` entries: the tail's copies are
+        // filled in by `Tree::hand_out_tail` (copies of its held pages).
+        copies.resize(nc + extra, crate::prompt_radix_parts::Copy { group: 0, index: 0, src: 0, rows: 0 });
         Ok((out, copies))
     }
 

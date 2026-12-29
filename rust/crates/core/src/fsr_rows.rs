@@ -324,27 +324,27 @@ mod tests {
     /// A source over fixed bytes.
     struct Fake<'d> {
         data: &'d [u8],
-        batches: usize,
-        widest: usize,
-        singles: usize,
-        sizes: usize,
+        batches: std::cell::Cell<usize>,
+        widest: std::cell::Cell<usize>,
+        singles: std::cell::Cell<usize>,
+        sizes: std::cell::Cell<usize>,
         many: bool,
         no_single: bool,
     }
 
     impl reader::FsrReader for Fake<'_> {
         type Error = TestError;
-        fn file_size(&mut self, _file: usize) -> Result<u64, TestError> {
-            self.sizes += 1;
+        fn file_size(&self, _file: usize) -> Result<u64, TestError> {
+            self.sizes.set(self.sizes.get() + 1);
             Ok(self.data.len() as u64)
         }
         fn read_at(
-            &mut self,
+            &self,
             _file: usize,
             dst: &mut [u8],
             offset: u64,
         ) -> Result<usize, TestError> {
-            self.singles += 1;
+            self.singles.set(self.singles.get() + 1);
             if self.no_single {
                 return Err(TestError::Read(ReadError::ShortRead));
             }
@@ -352,15 +352,15 @@ mod tests {
             Ok(dst.len())
         }
         fn read_many(
-            &mut self,
+            &self,
             requests: &mut [Request<'_>],
             _stats: &mut reader::Stats,
         ) -> Option<Result<(), TestError>> {
             if !self.many {
                 return None;
             }
-            self.batches += 1;
-            self.widest = self.widest.max(requests.len());
+            self.batches.set(self.batches.get() + 1);
+            self.widest.set(self.widest.get().max(requests.len()));
             for q in requests.iter_mut() {
                 q.destination
                     .copy_from_slice(&self.data[q.span.offset as usize..][..q.destination.len()]);
@@ -372,10 +372,10 @@ mod tests {
     fn fake<'d>(data: &'d [u8]) -> Fake<'d> {
         Fake {
             data,
-            batches: 0,
-            widest: 0,
-            singles: 0,
-            sizes: 0,
+            batches: std::cell::Cell::new(0),
+            widest: std::cell::Cell::new(0),
+            singles: std::cell::Cell::new(0),
+            sizes: std::cell::Cell::new(0),
             many: false,
             no_single: false,
         }
@@ -432,10 +432,10 @@ mod tests {
         // apart, so each id is its own run: 8 runs x 3 parts
         t.gather(&mut f, &[0, 2, 4, 6, 8, 10, 12, 14]).unwrap();
         assert_eq!(t.reads, 24);
-        assert_eq!(f.batches, 1);
-        assert_eq!(f.widest, 24);
-        assert_eq!(f.singles, 0);
-        assert_eq!(f.sizes, 2);
+        assert_eq!(f.batches.get(), 1);
+        assert_eq!(f.widest.get(), 24);
+        assert_eq!(f.singles.get(), 0);
+        assert_eq!(f.sizes.get(), 2);
         for k in 0..8 {
             assert_eq!(t.slabs[0][2 * k..][..2], data[4 * k..][..2]);
             assert_eq!(t.slabs[1][k], data[128 + 2 * k]);
@@ -471,8 +471,8 @@ mod tests {
         let ids: Vec<u32> = (0..n).map(|k| 2 * k as u32).collect();
         t.gather(&mut f, &ids).unwrap();
         assert_eq!(t.reads, 3 * n);
-        assert_eq!(f.batches, 2);
-        assert_eq!(f.widest, Table::BATCH);
+        assert_eq!(f.batches.get(), 2);
+        assert_eq!(f.widest.get(), Table::BATCH);
         for k in 0..n {
             assert_eq!(t.slabs[0][2 * k..][..2], full[4 * k..][..2]);
             assert_eq!(t.slabs[1][k], full[2 * rows + 2 * k]);
