@@ -16,6 +16,7 @@ pub mod fast_split;
 pub mod identity;
 pub mod memo;
 pub mod regex;
+pub mod tiktoken;
 pub mod trie;
 pub mod unicode;
 pub mod unicode_data;
