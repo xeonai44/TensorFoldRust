@@ -11,6 +11,7 @@ memmap2.workspace = true
 tensorfold-engine = { path = "../engine" }
 tensorfold-hip = { path = "../hip" }
 tensorfold-lanes = { path = "../lanes" }
+tensorfold-living = { path = "../living" }
 tensorfold-core = { path = "../core" }
 tensorfold-metal = { path = "../metal" }
 tensorfold-qwen27 = { path = "../qwen27" }

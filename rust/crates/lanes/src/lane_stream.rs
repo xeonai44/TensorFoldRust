@@ -321,10 +321,13 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
     }
     // The prompt cache's lookup (lane_host.zig:339-345), through the queued
     // snapshot guard: the kept state the backend restores, the marks its pass
-    // keeps at. The entry stays alive until its pass reports.
-    let lookup = if !memory_active && facts.scope == 0 && shared_store {
+    // keeps at. The entry stays alive until its pass reports. Upstream
+    // lane_stream.zig:85 skips the lookup for a prompt-only, prompt-logprobs
+    // or untaught request (a lesson's writer reads the model as shipped).
+    let lookup_allowed = !facts.prompt_only && !facts.prompt_logprobs && !facts.untaught;
+    let lookup = if !memory_active && lookup_allowed && facts.scope == 0 && shared_store {
         Some(crate::lane_cache_queue::lookup(h, job))
-    } else if !memory_active && facts.scope != 0 {
+    } else if !memory_active && lookup_allowed && facts.scope != 0 {
         if let (Some(idx), Some(cache)) = (scoped_slot, h.cache_handle().cloned()) {
             let key = job
                 .lock()

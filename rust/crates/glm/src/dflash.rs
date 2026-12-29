@@ -226,6 +226,10 @@ pub struct Drafter {
     pub gh: Vec<f32>,
     pub pred: Vec<u16>,
     pub succ: Vec<u16>,
+    /// Host table: each context row's position (`dflash.zig:145  h_cpos`).
+    pub h_cpos: Vec<i64>,
+    /// Host table: each context row's ring (`dflash.zig:146  h_crings`).
+    pub h_crings: Vec<u64>,
 }
 
 /// The drafter's opt-in knobs (`dflash_draw.zig:15  Knobs`): sampled picks

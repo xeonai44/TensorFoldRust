@@ -197,6 +197,16 @@ mod lane_host_scope_test;
 #[cfg(test)]
 mod lane_host_rows_test;
 #[cfg(test)]
+mod lane_host_reuse_test;
+#[cfg(test)]
+mod lane_host_flush_test;
+#[cfg(test)]
+mod lane_host_status_test;
+#[cfg(test)]
+mod lane_host_strand_test;
+#[cfg(test)]
+pub(crate) mod lane_host_test_support;
+#[cfg(test)]
 mod handover_engine_test;
 #[cfg(test)]
 mod rows_prefetch_stack_test;

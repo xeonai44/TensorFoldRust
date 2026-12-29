@@ -96,6 +96,45 @@ fn bf(x: u16) -> f32 {
     f32::from_bits(u32::from(x) << 16)
 }
 
+/// Proposal membership is separate from context ingestion and travels
+/// identically to every CUDA rank.
+///
+/// Upstream: `dflash_proposals.zig:4  pub fn active`. Rust's `Req` carries
+/// exclusive `&mut` slices and so cannot be copied by value as Zig's
+/// pointer record can; the active requests are returned by reference in
+/// caller storage of the same shape.
+pub fn active<'a, 'b>(
+    reqs: &'a [Req<'b>],
+    out: &'a mut [&'a Req<'b>],
+) -> &'a [&'a Req<'b>] {
+    let mut n: usize = 0;
+    for q in reqs {
+        if q.propose {
+            out[n] = q;
+            n += 1;
+        }
+    }
+    &out[..n]
+}
+
+/// Upstream: `dflash_proposals.zig:13  pub fn mask`.
+#[must_use]
+pub fn mask(reqs: &[Req<'_>]) -> u32 {
+    let mut bits: u32 = 0;
+    for (i, q) in reqs.iter().enumerate() {
+        if q.propose {
+            bits |= 1u32 << i;
+        }
+    }
+    bits
+}
+
+/// Upstream: `dflash_proposals.zig:21  pub fn enabled`.
+#[must_use]
+pub fn enabled(bits: u32, i: usize) -> bool {
+    bits & (1u32 << i) != 0
+}
+
 /// Stream `i`'s 7 drafts: each row's best of the ranks' 16 by logit plus
 /// codebook score; keyed to the draw if sampled.
 ///
@@ -227,6 +266,8 @@ fn test_drafter(world: usize, cand: Vec<i32>, gh: Vec<f32>, book: Vec<u16>) -> D
         gh,
         pred: book.clone(),
         succ: book,
+        h_cpos: Vec::new(),
+        h_crings: Vec::new(),
     }
 }
 
@@ -408,5 +449,79 @@ mod tests {
         assert_eq!(0.9, c[0]);
         assert_eq!(0.0, c[1]);
         assert_eq!(0.0, c[2]);
+    }
+
+    fn proposal_req<'a>(slot: u32, pos: i64, anchor: u32, propose: bool) -> Req<'a> {
+        Req {
+            slot,
+            pos,
+            n: 0,
+            anchor,
+            propose,
+            out: None,
+            probs: None,
+            sampling: None,
+        }
+    }
+
+    /// Mirrors the host proposal-membership half of
+    /// `zig/src/families/glm/cuda_zero_budget_test.zig:103  test "zero grant:
+    /// GLM DFlash2 skips the actual block pass and transmits a stable proposal
+    /// mask"` (the draft/skip block-pass around it is device-bound and stays
+    /// on the CUDA tape).
+    #[test]
+    fn glm_dflash_proposal_mask_round_trips_and_active_keeps_only_proposing_streams() {
+        let reqs = [
+            proposal_req(0, 512, 11, false),
+            proposal_req(7, 512, 11, true),
+            proposal_req(0, 512, 11, false),
+            proposal_req(7, 512, 11, true),
+        ];
+        let bits = mask(&reqs);
+        assert_eq!(10u32, bits);
+        let decoded = [
+            proposal_req(0, 512, 11, enabled(bits, 0)),
+            proposal_req(7, 512, 11, enabled(bits, 1)),
+            proposal_req(0, 512, 11, enabled(bits, 2)),
+            proposal_req(7, 512, 11, enabled(bits, 3)),
+        ];
+        let mut chosen: [&Req<'_>; 4] = [&decoded[0]; 4];
+        let selected = active(&decoded, &mut chosen);
+        assert_eq!(2, selected.len());
+        for q in selected {
+            assert_eq!(7, q.slot);
+            assert_eq!(11, q.anchor);
+            assert_eq!(512, q.pos);
+        }
+    }
+
+    /// Port-added: empty/all-free masks, bit membership at each position, and
+    /// active() ordering for first/last-only patterns.
+    #[test]
+    fn host_proposal_membership_edges() {
+        assert_eq!(0, mask(&[]));
+        let all_free = [
+            proposal_req(0, 0, 1, false),
+            proposal_req(1, 0, 2, false),
+        ];
+        assert_eq!(0, mask(&all_free));
+        let mut out: [&Req<'_>; 2] = [&all_free[0]; 2];
+        assert!(active(&all_free, &mut out).is_empty());
+
+        let some = [
+            proposal_req(3, 9, 5, true),
+            proposal_req(4, 9, 6, false),
+            proposal_req(5, 9, 7, true),
+        ];
+        let bits = mask(&some);
+        assert_eq!(0b101, bits);
+        assert!(enabled(bits, 0));
+        assert!(!enabled(bits, 1));
+        assert!(enabled(bits, 2));
+        let mut out: [&Req<'_>; 3] = [&some[0]; 3];
+        let selected = active(&some, &mut out);
+        assert_eq!(2, selected.len());
+        assert_eq!(3, selected[0].slot);
+        assert_eq!(5, selected[1].slot);
     }
 }
