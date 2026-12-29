@@ -96,6 +96,7 @@ pub mod state;
 pub mod cuda_shard;
 pub mod cuda_shapes;
 pub mod cuda_shard_plan;
+pub mod cuda_train_init;
 pub mod stages;
 pub mod cuda_wide;
 pub mod cuda_learn_shape;
