@@ -2042,6 +2042,7 @@ dependencies = [
  "tensorfold-fabric",
  "tensorfold-flashnext",
  "tensorfold-lanes",
+ "tensorfold-living",
  "tensorfold-metal",
  "tensorfold-nemotron",
  "tensorfold-safetensors",
