@@ -11310,3 +11310,7 @@ T1796–T1797 (`port-t1796-qwen-lanes-tests`, based on 431880d95; branch latest 
 | `core/lanes/accept.zig:97` ("accept path keeps root when every draft differs") | `crates/lanes/src/accept.rs` | 1 walk mirrored; existing 2 accept walks kept (3 total). |
 
 Local verification (not the full workspace gate): `cargo test -p tensorfold-qwen4 --lib` = 168 passed / 0 failed / 0 ignored (baseline 157; +11); `cargo test -p tensorfold-qwen27 --lib` = 298 passed / 0 failed / 1 ignored (baseline 290; +8); `cargo test -p tensorfold-lanes --lib` = 961 passed / 0 failed / 0 ignored (baseline 947; +14); strict `cargo clippy -p tensorfold-qwen4 -p tensorfold-qwen27 -p tensorfold-lanes --all-targets -- -D warnings` clean. Gaps/risks: existing adapted recall/qsa walks were preserved rather than rewritten; qsa alias refusal still documents the safe-Rust limit; late_draft counts draft calls at the fake hook; no production `unsafe` added.
+
+## Gate follow-up to the three-thousand-three-hundred-and-fifty-fifth tranche
+
+T1796–T1797 were gated on `port-t1796-qwen-lanes-tests` together with the merged ERNIE/Kimi test mirrors and session-tier work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 211 `test result:` lines, zero `FAILED`, summed 10310 passed / 0 failed / 19 ignored.
