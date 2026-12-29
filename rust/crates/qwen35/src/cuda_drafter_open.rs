@@ -312,11 +312,12 @@ mod tests {
     #[test]
     fn mtp_drafter_selection_whole_windows_and_paged_runs_count_the_target_tap_exactly_once() {
         use crate::cuda_mtp_memory::{
-            EngineSizing, MtpSizing, MAX_CHAIN_TOKENS,
+            EngineSizing, MtpSizing, MAX_CHAIN_TOKENS, MOST_WINDOW,
         };
         use crate::cuda_native_plan::{
             cache_bytes, pages_layout, LanesPlan,
         };
+        use tensorfold_lanes::config::Cost;
         use tensorfold_lanes::drafter::{Absorb, Drafter, Facts, Hold};
         use tensorfold_lanes::{drafted::Drafted, fake::Fake};
 
@@ -384,6 +385,7 @@ mod tests {
             area_bytes: 0,
             stream_bytes: 0,
             scratch_bytes: 0,
+            costs: [Cost { width: 0, ms: 0.0 }; MOST_WINDOW],
             step_ms: 0.0,
             n_costs: 0,
         };
