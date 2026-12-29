@@ -7,6 +7,8 @@ pub mod config;
 pub mod common;
 pub mod completion;
 pub mod kv_state;
+pub mod load_limit;
+pub mod quant_format;
 pub mod quant_reference;
 pub mod speech_decode;
 pub mod weight_names;
