@@ -18,6 +18,7 @@ pub mod config;
 pub mod config_checks;
 pub mod cuda_request_starts;
 pub mod cuda_launch_trace;
+pub mod cuda_draft_trace;
 pub mod cuda_mtp_absorb;
 pub mod cuda_mtp_dense;
 pub mod cuda_mtp_dense_file;

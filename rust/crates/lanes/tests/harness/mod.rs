@@ -5,6 +5,8 @@
 //! Port of the `FakeDrafter` half of `zig/src/core/lanes/drafted_test.zig`
 //! (599 lines with its walks). The `Strict` backend and the walks follow.
 
+#![allow(dead_code)]
+
 use std::collections::HashMap;
 
 use tensorfold_engine::Sampling;
@@ -49,6 +51,9 @@ pub struct FakeDrafter {
     lanes: HashMap<usize, Lane>,
     pub fail: Fail,
     facts: Facts<'static>,
+    /// The optional `chances` vtable entry stands (upstream's vtable copy
+    /// test sets it to a function that always returns false).
+    chances_entry: bool,
     pub opens: u32,
     pub absorbs: u32,
     pub proposed_absorbs: u32,
@@ -77,6 +82,7 @@ impl Default for FakeDrafter {
                 step_ms: 0.5,
                 ..Facts::default()
             },
+            chances_entry: false,
             opens: 0,
             absorbs: 0,
             proposed_absorbs: 0,
@@ -102,6 +108,34 @@ impl FakeDrafter {
             fail,
             ..FakeDrafter::default()
         }
+    }
+
+    /// A fake drafter carrying the given facts (the shared-head-cost and
+    /// shared-draft walks construct one with family facts).
+    #[must_use]
+    pub fn with_facts(facts: Facts<'static>) -> FakeDrafter {
+        FakeDrafter {
+            facts,
+            ..FakeDrafter::default()
+        }
+    }
+
+    /// The drafter's facts, mutable for tests that change a family fact after
+    /// the wrapper was built (upstream writes `head.facts_.tree_nodes`).
+    pub fn facts_mut(&mut self) -> &mut Facts<'static> {
+        &mut self.facts
+    }
+
+    /// The drafter's facts with the static lifetime `with_facts` takes.
+    #[must_use]
+    pub fn facts_static(&self) -> Facts<'static> {
+        self.facts
+    }
+
+    /// Give the drafter a `chances` vtable entry (which still returns false,
+    /// as the vtable-tweak walk sets it).
+    pub fn set_chances_entry(&mut self, on: bool) {
+        self.chances_entry = on;
     }
 }
 
@@ -242,12 +276,16 @@ impl Drafter for FakeDrafter {
         self.releases += 1;
         self.lanes.remove(&(s as usize));
     }
+
+    fn has_chances(&self) -> bool {
+        self.chances_entry
+    }
 }
 
 /// The fake target holding features as `Features` promises (a keep overwrites
 /// what it drops), refusing anything else (drafted_test.zig:144 Strict).
 pub struct Strict {
-    inner: tensorfold_lanes::fake::Fake,
+    inner: Box<dyn DrafterBackend>,
     snaps: HashMap<usize, Snap>,
     /// Feature reads outside the valid rows.
     pub refused: u32,
@@ -269,7 +307,7 @@ const POISON: u32 = 0xdead;
 impl Default for Strict {
     fn default() -> Self {
         Strict {
-            inner: tensorfold_lanes::fake::Fake::new(),
+            inner: Box::new(tensorfold_lanes::fake::Fake::new()),
             snaps: HashMap::new(),
             refused: 0,
             taps: [0; 8],
@@ -283,6 +321,16 @@ impl Strict {
     #[must_use]
     pub fn new() -> Strict {
         Strict::default()
+    }
+
+    /// A strict target over any backend (upstream `Strict.inner` is a
+    /// `Backend` value; tests wrap a counting backend).
+    #[must_use]
+    pub fn with_inner(inner: Box<dyn DrafterBackend>) -> Strict {
+        Strict {
+            inner,
+            ..Strict::default()
+        }
     }
 
     fn snap(&mut self, s: *mut Stream<'_>) -> &mut Snap {
@@ -429,7 +477,7 @@ impl Restored {
         let saved = unsafe { target.save_for_test(&mut early, LONG.len() as u32) }.unwrap();
         target.release(&mut early);
         let strict = Strict {
-            inner: target,
+            inner: Box::new(target),
             ..Strict::new()
         };
         let head = std::rc::Rc::new(std::cell::RefCell::new(FakeDrafter::default()));
@@ -527,7 +575,23 @@ pub fn base() -> tensorfold_lanes::config::Model<'static> {
 /// The drafter handle the walk keeps beside the wrapper's
 /// (drafted_test.zig:286): shared state is `Rc<RefCell<_>>` where upstream
 /// keeps a pointer.
+#[derive(Clone)]
 pub struct Shared(std::rc::Rc<std::cell::RefCell<FakeDrafter>>);
+
+impl Shared {
+    /// A shared handle over a fresh drafter.
+    #[must_use]
+    pub fn new(drafter: FakeDrafter) -> Shared {
+        Shared(std::rc::Rc::new(std::cell::RefCell::new(drafter)))
+    }
+
+    /// The shared cell, for tests that read or change the drafter's facts and
+    /// counters.
+    #[must_use]
+    pub fn inner(&self) -> std::rc::Rc<std::cell::RefCell<FakeDrafter>> {
+        self.0.clone()
+    }
+}
 
 impl Drafter for Shared {
     fn taps(&self) -> &[u32] {
@@ -590,6 +654,14 @@ impl Drafter for Shared {
     fn release(&mut self, s: *mut Stream<'_>) {
         self.0.borrow_mut().release(s);
     }
+
+    fn has_chances(&self) -> bool {
+        self.0.borrow().has_chances()
+    }
+
+    fn chances(&mut self, s: *mut Stream<'_>, out: &mut [f64]) -> Result<bool, Error> {
+        self.0.borrow_mut().chances(s, out)
+    }
 }
 
 /// The engine over either the plain target or the wrapped one.
@@ -628,7 +700,7 @@ pub fn run(cases: &[Case<'_>], mode: Mode, batched: bool) -> Out {
         Under::Plain(Fake::new())
     } else {
         let strict = Strict {
-            inner: Fake::new(),
+            inner: Box::new(Fake::new()),
             ..Strict::new()
         };
         Under::Wrapped(
