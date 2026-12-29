@@ -220,28 +220,35 @@ impl Reader {
         self.out.clear();
         self.out.resize(most, 0);
         self.memo = Some(key);
-        self.lookups += 1;
         let mut probing = false; // the price comes first: the record is walked only when a copy can pay, or for a probe
         let (band, got_len) = {
             let mut st = self.shared.lock();
-            if !st.rates.pays(most, self.head) {
+            let priced = st.rates.pays(most, self.head);
+            if !priced {
                 probing = st.rates.probe();
                 if !probing {
+                    // an empty ask leaves an empty memoized answer, as upstream's
+                    // cleared list length does
+                    self.out.clear();
                     return &[];
                 }
             }
+            self.lookups += 1;
             let m = st.record.longest(ctx);
             if m.len < self.params.min_match {
+                self.out.clear();
                 return &[];
             }
             let b = Rates::band(m.len);
             let got_len = st.record.copy(m.at, &mut self.out[..most]).len();
             if got_len < 2 {
+                self.out.clear();
                 return &[];
             }
             if !probing && expected(st.rates.rate(b), got_len) <= self.head {
                 probing = st.rates.probe();
                 if !probing {
+                    self.out.clear();
                     return &[];
                 }
             }
@@ -376,5 +383,159 @@ mod tests {
         assert_eq!(Rates::band(16), 0);
         assert_eq!(Rates::band(32), 1);
         assert_eq!(Rates::band(100), 2);
+    }
+
+    fn ids<const N: usize>(from: u32) -> [u32; N] {
+        let mut out = [0u32; N];
+        for (i, t) in out.iter_mut().enumerate() {
+            *t = from + i as u32;
+        }
+        out
+    }
+
+    /// Mirrors `recall_test.zig:51` test "a band whose copies miss stops
+    /// proposing, probes ever more rarely, and a landed probe ends the backoff".
+    #[test]
+    fn a_band_whose_copies_miss_stops_proposing_probes_ever_more_rarely_and_a_landed_probe_ends_the_backoff() {
+        let shared = std::sync::Arc::new(Shared::new(14));
+        let seg = ids::<200>(1000);
+        {
+            let mut st = shared.lock();
+            st.record.add(&seg);
+            st.rates.landed[0] = 0.1; // the 16-31 band's copies have landed next to nothing
+            st.rates.missed[0] = 10.0;
+        }
+        let mut r = Reader::new(shared.clone());
+        let mut round: u64 = 0;
+        let mut offered: usize = 0;
+        let mut probes_seen: usize = 0;
+        for i in 0..64 {
+            // a priced-out band still offers its probes: one every probe_every lookups
+            round += 10;
+            let got_len = r.propose(&seg[i..i + 20], 8, round).len();
+            if got_len > 0 {
+                offered += 1;
+                probes_seen += usize::from(r.probing);
+                r.observe(got_len as i64, 0, round);
+            }
+        }
+        assert!(offered >= 1 && offered == probes_seen && offered <= 2);
+        assert!(shared.lock().rates.probe_every > 32);
+        shared.lock().rates.observe(0, 8, 8, true);
+        assert_eq!(shared.lock().rates.probe_every, 32);
+    }
+
+    /// Mirrors `recall_test.zig:78` test "the stream's own rounds set the bar a
+    /// copy must beat".
+    #[test]
+    fn the_streams_own_rounds_set_the_bar_a_copy_must_beat() {
+        let shared = std::sync::Arc::new(Shared::new(14));
+        let seg = ids::<60>(500);
+        {
+            let mut st = shared.lock();
+            st.record.add(&seg);
+        }
+        let mut r = Reader::new(shared);
+        for _ in 0..40 {
+            r.note_head(6); // a head that lands six tokens a round
+        }
+        assert_eq!(r.propose(&seg[0..20], 4, 0).len(), 0); // 0.6 an id over four ids: under six
+        r.memo = None;
+        for _ in 0..40 {
+            r.note_head(1);
+        }
+        assert_eq!(r.propose(&seg[0..20], 4, 0).len(), 4);
+    }
+
+    /// Mirrors `recall_test.zig:92` test "graft candidates are distinct
+    /// continuations weighted up to the cap".
+    #[test]
+    fn graft_candidates_are_distinct_continuations_weighted_up_to_the_cap() {
+        let shared = std::sync::Arc::new(Shared::new(14));
+        let ctx = ids::<20>(300);
+        let mut first = ctx.to_vec();
+        first.extend([7, 8, 9]);
+        let mut second = ctx.to_vec();
+        second.extend([4, 5]);
+        {
+            let mut st = shared.lock();
+            st.record.add(&first);
+            st.record.add(&first);
+            st.record.add(&second);
+        }
+        let mut r = Reader::new(shared);
+        let got = r.candidates(&ctx, 3, 8, 16);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].tokens, [4, 5]);
+        assert_eq!(got[1].tokens, [7, 8, 9]);
+        assert!(got[0].recalled && got[0].weight == 16.0);
+    }
+
+    /// Mirrors `recall_test.zig:110` test "two contexts of one length and last
+    /// id are each asked of the record, in one round".
+    #[test]
+    fn two_contexts_of_one_length_and_last_id_are_each_asked_of_the_record_in_one_round() {
+        let shared = std::sync::Arc::new(Shared::new(14));
+        let a = ids::<40>(100);
+        let mut b = ids::<40>(600);
+        b[19] = a[19]; // the same last id at the same length
+        {
+            let mut st = shared.lock();
+            st.record.add(&a);
+            st.record.add(&b);
+        }
+        let mut r = Reader::new(shared);
+        assert_eq!(r.propose(&a[0..20], 6, 0), &a[20..26]);
+        assert_eq!(r.propose(&b[0..20], 6, 0), &b[20..26]);
+        assert_eq!(r.lookups, 2);
+    }
+
+    /// Mirrors `recall_test.zig:125` test "an ask no band can pay for leaves the
+    /// record unwalked until its probe".
+    #[test]
+    fn an_ask_no_band_can_pay_for_leaves_the_record_unwalked_until_its_probe() {
+        let shared = std::sync::Arc::new(Shared::new(14));
+        let seg = ids::<200>(2000);
+        {
+            let mut st = shared.lock();
+            st.record.add(&seg);
+        }
+        let mut r = Reader::new(shared);
+        for _ in 0..40 {
+            r.note_head(16); // a head no copy of 8 ids can beat
+        }
+        for i in 0..31 {
+            assert_eq!(r.propose(&seg[i..i + 20], 8, 100 + i as u64).len(), 0);
+        }
+        assert_eq!(r.lookups, 0);
+        assert_eq!(r.propose(&seg[31..51], 8, 200).len(), 8); // the 32nd: a probe walks
+        assert!(r.lookups == 1 && r.probing);
+    }
+
+    /// Port-added: an ask priced out before the walk memoizes an empty answer
+    /// (not the zero-filled scratch) and does not advance the probe counter on
+    /// a repeat; a changed head clears the memo and lets a paying ask walk.
+    #[test]
+    fn a_priced_out_ask_memoizes_empty_until_the_stream_changes() {
+        let shared = std::sync::Arc::new(Shared::new(14));
+        let seg = ids::<200>(2000);
+        {
+            let mut st = shared.lock();
+            st.record.add(&seg);
+        }
+        let mut r = Reader::new(shared.clone());
+        for _ in 0..40 {
+            r.note_head(16);
+        }
+        let ctx = &seg[0..20];
+        assert!(r.propose(ctx, 8, 1).is_empty());
+        assert!(r.propose(ctx, 8, 1).is_empty());
+        assert_eq!(r.lookups, 0);
+        assert_eq!(shared.lock().rates.since, 1);
+        for _ in 0..100 {
+            r.note_head(1);
+        }
+        assert_eq!(r.propose(ctx, 8, 1).len(), 8);
+        assert_eq!(r.lookups, 1);
     }
 }
