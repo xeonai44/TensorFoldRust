@@ -9,6 +9,8 @@
 //! `cuda_mtp.zig` lines 32-232 and `cuda_engine.zig` lines 395-418. Device
 //! buffers and kernel launches stay device-bound.
 
+use tensorfold_lanes::config::Cost;
+
 use crate::cuda_draft_config::TAP_WINDOW;
 use crate::cuda_sm110::{Geometry, HEAD_DIM};
 use crate::cuda_mtp_weights::{checked_add, checked_aligned, checked_mul, validate_geometry, MtpError};
@@ -401,6 +403,10 @@ pub struct MtpSizing {
     pub area_bytes: usize,
     pub stream_bytes: usize,
     pub scratch_bytes: usize,
+    /// One draft level's cost (timed at load): a chained row, or a tree's
+    /// rows at one depth; only the first `n_costs` are initialized.
+    /// Upstream: `cuda_mtp.zig:94-95  costs: [most_window]lanes.config.Cost`.
+    pub costs: [Cost; MOST_WINDOW],
     pub step_ms: f64,
     pub n_costs: usize,
 }
