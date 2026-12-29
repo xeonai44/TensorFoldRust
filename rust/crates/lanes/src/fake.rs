@@ -29,6 +29,20 @@ pub type HeldDraftsHook = Box<
 /// The optional `draft_capacity` slot's hook.
 pub type DraftCapacityHook = Box<dyn for<'a> FnMut(*mut Stream<'a>) -> u32 + Send>;
 
+pub type ReserveTake = Box<dyn FnMut(*mut Stream<'_>) -> Result<(), Error>>;
+/// The reserve callback that returns a released lane's caches.
+pub type ReserveGive = Box<dyn FnMut(*mut Stream<'_>)>;
+
+/// Where a lane's caches come from: taken before its prompt goes in, given
+/// back once it is released.
+///
+/// Upstream: `fake.zig:47  pub const Reserve` (its ctx/callbacks become boxed
+/// closures; a refusal, such as `LaneMemory`, stops the prompt pass).
+pub struct Reserve {
+    pub take: ReserveTake,
+    pub give: ReserveGive,
+}
+
 /// A test backend's score hook (upstream's vtable score override).
 pub type ScoreHook =
     Box<dyn FnMut(&[u32], &[u32], &mut [f64], bool) -> Result<f64, Error> + Send>;
@@ -192,6 +206,9 @@ pub struct Fake {
     /// The one kept position whose restore fails (`refuse_restore_at`).
     pub refuse_restore_at: Option<u32>,
     pub prefill_hook: Option<Box<dyn FnMut(usize)>>,
+    /// Where a new lane's caches come from, and where they go on release.
+    /// Upstream: `fake.zig:80  reserve`.
+    pub reserve: Option<Reserve>,
     /// The stream-aware hook (upstream's `prefill_hook(ctx, s, chunk)`: a test
     /// walks warm passes and stream fields the chunk index alone cannot name).
     pub prefill_stream_hook: Option<PrefillStreamHook>,
@@ -319,6 +336,7 @@ impl Default for Fake {
             refuse_restores: false,
             refuse_restore_at: None,
             prefill_hook: None,
+            reserve: None,
             prefill_stream_hook: None,
             fail_round: None,
             release_hook: None,
@@ -781,6 +799,11 @@ impl Backend for Fake {
         {
             return Err(Error::LaneMemory);
         }
+        if !self.lanes.contains_key(&(s as usize))
+            && let Some(r) = &mut self.reserve
+        {
+            (r.take)(s)?;
+        }
         self.lanes.insert(s as usize, Lane::default());
         let chunks = if self.prefill_chunks == 0 { 1 } else { self.prefill_chunks };
         for chunk in 0..chunks {
@@ -830,6 +853,11 @@ impl Backend for Fake {
             && self.lanes.len() >= n
         {
             return Err(Error::LaneMemory);
+        }
+        if !self.lanes.contains_key(&(s as usize))
+            && let Some(r) = &mut self.reserve
+        {
+            (r.take)(s)?;
         }
         let filled = {
             let lane = self.lanes.entry(s as usize).or_default();
@@ -1158,7 +1186,11 @@ impl Backend for Fake {
     }
 
     fn release(&mut self, s: *mut Stream<'_>) {
-        self.lanes.remove(&(s as usize));
+        if self.lanes.remove(&(s as usize)).is_some()
+            && let Some(r) = &mut self.reserve
+        {
+            (r.give)(s);
+        }
         if let Some(hook) = &mut self.release_hook {
             hook();
         }
