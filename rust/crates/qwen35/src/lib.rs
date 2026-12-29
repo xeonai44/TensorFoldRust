@@ -16,6 +16,8 @@
 pub mod backend;
 pub mod config;
 pub mod config_checks;
+pub mod cpu_kernels;
+pub mod cuda_mtp_contract;
 pub mod cuda_request_starts;
 pub mod cuda_launch_trace;
 pub mod cuda_draft_trace;
