@@ -3,3 +3,5 @@
 //! Port of `zig/src/families/sensenova_loop/`.
 
 pub mod awq;
+pub mod config;
+pub mod mhc_ref;
