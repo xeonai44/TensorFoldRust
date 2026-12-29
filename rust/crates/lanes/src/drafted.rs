@@ -558,8 +558,15 @@ impl<'a> Drafted<'a> {
                 plan: r.plan,
                 lanes: r.lanes.map(|x| x as *const _),
                 tokens: &s_ref.context,
-                // the engine's Sampling has no bridge to the lanes one yet
-                sampling: None,
+                // The stream carries the engine's re-exported sampling record;
+                // Drafter::Hold carries the crate-local one (same fields).
+                sampling: unsafe { (*stream).sampling }.map(|s| crate::sampling::Sampling {
+                    seed: s.seed,
+                    temperature: s.temperature,
+                    top_k: s.top_k,
+                    top_p: s.top_p,
+                    min_p: s.min_p,
+                }),
             });
         }
         if warmed_first && absorbs.is_empty() && deferred.is_empty() && !holds.is_empty() {
