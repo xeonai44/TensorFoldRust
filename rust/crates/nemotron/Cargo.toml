@@ -16,6 +16,7 @@ tensorfold-core = { path = "../core" }
 tensorfold-engine = { path = "../engine" }
 # Sampling (upstream re-exports it through lanes)
 tensorfold-lanes = { path = "../lanes" }
+tensorfold-living = { path = "../living" }
 # the checkpoint's Tensor (the loader's mapped reads)
 tensorfold-safetensors = { path = "../safetensors" }
 # config.json reads: serde is the workspace's own (the checkpoint's
