@@ -422,7 +422,13 @@ impl<'e> Backend for GlmBackend<'e> {
                 return Err(lanes::Error::Backend("the window is out of step".into()));
             }
             total += w.rows();
-            wins.push(Win { slot: i, pending: w.pending, held: w.held, tokens: w.tokens });
+            wins.push(Win {
+                slot: i,
+                pending: w.pending,
+                held: w.held,
+                tokens: w.tokens,
+                masks: w.masks,
+            });
         }
         if total > MAX_ROWS {
             return Err(lanes::Error::Backend("the window is out of step".into()));
