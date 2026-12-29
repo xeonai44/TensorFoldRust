@@ -355,12 +355,24 @@ mod tests {
         (35.76_f64 * (1u64 << 30) as f64) as u64
     }
 
-    fn weights() -> Weights {
-        let base = (26.92_f64 * (1u64 << 30) as f64) as u64;
+    const PACKS: [(&str, f64); 3] = [
+        ("Ultra4.50", 26.92),
+        ("Pro4.00", 25.04),
+        ("Micro2.00", 17.53),
+    ];
+
+    /// Upstream `mapped_fallback_test.zig:13  weight(pack)`: rounded pack
+    /// totals with the TFP6 scratch flag.
+    fn pack_weight(total: f64) -> Weights {
+        let base = (total * (1u64 << 30) as f64) as u64;
         Weights {
             fixed: base - 248_320 * 2048 * 2 + 40 * 3 * 257 * 40,
             tfp6: true,
         }
+    }
+
+    fn weights() -> Weights {
+        pack_weight(26.92)
     }
 
     /// Mirrors `mapped_admission_test.zig:13` `ultra`: a conditional Ultra
@@ -456,6 +468,141 @@ mod tests {
         assert_eq!(old.cache, s.cache);
         assert!(s.reduced);
         expect_reserve(c, &s, r);
+    }
+
+    /// Mirrors `mapped_fallback_test.zig:18` test "Qwen4 mapped admission: no
+    /// new refusals across Ultra Pro Micro and 36 through 256 GiB". The
+    /// Ultra fixture (`fixtures/ultra-pinned.json`) is the pinned checkpoint
+    /// config; profiles sweep the indexed-attention interval and the 32K
+    /// context branch, and every mapped fallback must warn, preserve the
+    /// original GPU-only plan and values, and keep the state layout pinned.
+    #[test]
+    fn qwen4_mapped_admission_no_new_refusals_across_ultra_pro_micro_and_36_through_256_gib() {
+        let mut p = Problem::new();
+        let mut c = crate::config::parse(
+            include_bytes!("../tests/fixtures/ultra-pinned.json"),
+            &mut p,
+        )
+        .expect("the pinned Ultra fixture admits");
+        let trained = c.context;
+        let mut failures = 0usize;
+        let mut fallbacks = 0usize;
+        for profile in [0usize, 8, 4, 8192] {
+            let interval = if profile == 0 || profile == 8192 {
+                4
+            } else {
+                profile
+            };
+            c.context = if profile == 0 || profile == 8192 {
+                trained
+            } else {
+                262_144
+            };
+            for (i, kind) in c.kinds[..40].iter_mut().enumerate() {
+                *kind = if i % interval == interval - 1 {
+                    Kind::IndexedAttention
+                } else {
+                    Kind::LinearAttention
+                };
+            }
+            for &(pack, total) in &PACKS {
+                for gib in [36u64, 48, 64, 96, 128, 256] {
+                    let room = gib * GIB * 3 / 4 - 2 * GIB;
+                    let r = Request {
+                        physical: Physical::new(gib * GIB),
+                        room,
+                        cache: (8 * GIB).min(room / 10),
+                        context_fixed: profile == 8192,
+                        ..Request::default()
+                    };
+                    let o = Options {
+                        capacity: if profile == 8192 { 8192 } else { c.context },
+                        streams: 8,
+                        budget: room,
+                        ..Options::default()
+                    };
+                    let before = match legacy(&c, pack_weight(total), &o, r, &mut p) {
+                        Ok(selection) => Some(selection),
+                        Err(AdmissionError::Qwen4PathDoesNotFit) => None,
+                        Err(err) => panic!("legacy refused unexpectedly: {err}"),
+                    };
+                    let after = match select(&c, Backend::Metal, pack_weight(total), &o, r, mapped(), &mut p) {
+                        Ok(selection) => selection,
+                        Err(AdmissionError::Qwen4PathDoesNotFit) => {
+                            if before.is_some() {
+                                eprintln!(
+                                    "PACK {pack} RAM {gib} indexed {} cap {}: legacy loads, candidate refuses",
+                                    40 / interval,
+                                    o.capacity
+                                );
+                                failures += 1;
+                            }
+                            continue;
+                        }
+                        Err(err) => panic!("select refused unexpectedly: {err}"),
+                    };
+                    let held = held(&c, &after);
+                    let kept = held <= r.physical.ram - r.physical.margin - reserve(mapped());
+                    let warned = after.describe().contains("prefill may read from disk");
+                    if !kept {
+                        fallbacks += 1;
+                        if !warned || before.is_none() {
+                            failures += 1;
+                        }
+                        if let Some(old) = before {
+                            assert_eq!(old.plan, after.plan);
+                            assert_eq!(old.values(), after.values());
+                        }
+                    } else {
+                        assert!(!warned);
+                    }
+                    assert_eq!(
+                        Layout::of(&c, after.options.capacity)
+                            .unwrap()
+                            .device_bytes(16)
+                            .unwrap(),
+                        after.plan.state
+                    );
+                    assert_eq!(16, after.options.window);
+                    if gib == 64 && profile == 4 && pack == "Ultra4.50" {
+                        assert_eq!(1, after.options.streams);
+                        assert_eq!(262_144, after.options.capacity);
+                        assert_eq!(4_939_212_390, after.cache);
+                        assert_eq!(40_239_522_149, held);
+                    }
+                }
+            }
+        }
+        assert!(fallbacks > 0);
+        assert_eq!(0, failures);
+    }
+
+    /// Mirrors `mapped_fallback_test.zig:70` test "Qwen4 mapped admission:
+    /// preserve original refusal when even the GPU-only plan cannot fit".
+    #[test]
+    fn qwen4_mapped_admission_preserve_original_refusal_when_even_the_gpu_only_plan_cannot_fit() {
+        let c = ultra();
+        let mut p = Problem::new();
+        let r = Request {
+            physical: Physical::new(32 * GIB),
+            room: 22 * GIB,
+            cache: 2 * GIB,
+            ..Request::default()
+        };
+        let o = Options {
+            capacity: c.context,
+            streams: 8,
+            budget: r.room,
+            ..Options::default()
+        };
+        assert!(matches!(
+            legacy(&c, pack_weight(PACKS[0].1), &o, r, &mut p),
+            Err(AdmissionError::Qwen4PathDoesNotFit)
+        ));
+        assert!(matches!(
+            select(&c, Backend::Metal, pack_weight(PACKS[0].1), &o, r, mapped(), &mut p),
+            Err(AdmissionError::Qwen4PathDoesNotFit)
+        ));
     }
 
     /// Mirrors `mapped_admission_test.zig:74` test "Qwen4 mapped admission: 64
