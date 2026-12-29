@@ -165,4 +165,52 @@ mod tests {
         drop(ns);
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
+
+    /// Mirrors upstream `disk_test.zig:319` "unknown dtype uses nonfollowing
+    /// stat and cleanup errors surface": `discard` deletes `.tfs`/`.tmp`
+    /// regular files without following links, leaves directories, symlinks
+    /// and other names alone, and rejects a missing `.tmp` name (the port
+    /// reads the kind through `DirEntry::file_type`, a non-following stat;
+    /// upstream's synthetic `kind = .file` directory-delete error has no
+    /// equivalent because Rust never overrides a directory's real kind).
+    #[test]
+    fn discard_skips_directories_symlinks_and_surfaces_missing_entries() {
+        let dir = std::env::temp_dir().join(format!("tensorfold-ns-discard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).expect("a dir");
+        touch(&dir, "old.tfs");
+        std::fs::create_dir(dir.join("keep.tmp")).expect("keep dir");
+        std::os::unix::fs::symlink("elsewhere", dir.join("link.tfs")).expect("link");
+        touch(&dir, "missing.tmp");
+        touch(&dir, "other.txt");
+
+        let entry = |name: &str| -> std::fs::DirEntry {
+            std::fs::read_dir(&dir)
+                .expect("read dir")
+                .map(|e| e.expect("entry"))
+                .find(|e| e.file_name().to_string_lossy() == name)
+                .unwrap_or_else(|| panic!("missing entry {name}"))
+        };
+
+        discard(&dir, &entry("old.tfs")).expect("delete regular tfs");
+        assert!(!dir.join("old.tfs").exists());
+
+        discard(&dir, &entry("keep.tmp")).expect("directory skipped");
+        assert!(dir.join("keep.tmp").is_dir());
+
+        discard(&dir, &entry("link.tfs")).expect("symlink skipped");
+        assert!(std::fs::symlink_metadata(dir.join("link.tfs"))
+            .expect("link metadata")
+            .file_type()
+            .is_symlink());
+
+        discard(&dir, &entry("other.txt")).expect("other names skipped");
+        assert!(dir.join("other.txt").exists());
+
+        let missing = entry("missing.tmp");
+        std::fs::remove_file(dir.join("missing.tmp")).expect("remove backing file");
+        assert!(matches!(discard(&dir, &missing), Err(Error::Io(_))));
+
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
 }

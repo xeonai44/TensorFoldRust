@@ -33,6 +33,12 @@ pub trait Holds {
     fn holds(&self, id: u32, pos: u64, key: &[u8; 16]) -> bool;
 }
 
+impl<X> Holds for crate::session_prefix::Index<X> {
+    fn holds(&self, id: u32, pos: u64, key: &[u8; 16]) -> bool {
+        crate::session_prefix::Index::holds(self, id, pos, key)
+    }
+}
+
 impl Want {
     /// The three wire words, the key split little-endian into signed halves
     /// (upstream restore.zig:9 encode).

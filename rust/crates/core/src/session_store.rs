@@ -1170,18 +1170,35 @@ impl<'a> Store<'a> {
             pool.slots[slot as usize].adopt(&mut pool.book, &ram_pages[..full])?;
             if pos % u64::from(page) != 0 {
                 let src = ram_pages[full];
-                let dst = pool.book.take_at(full as u32)?;
+                // Upstream `store_ram.zig:73,78` errdefers: a take/copy/push
+                // failure returns the temporary page and releases the adopted
+                // slot pages (truncating it empty) before the refusal.
+                let dst = match pool.book.take_at(full as u32) {
+                    Ok(dst) => dst,
+                    Err(e) => {
+                        let _ = pool.slots[slot as usize].release_all(&mut pool.book);
+                        return Err(RestoreError::Pool(e));
+                    }
+                };
                 for (fi, f) in pool.layout.families.iter().enumerate() {
                     if f.split && !pool.book.owns(src) {
                         continue;
                     }
-                    pages.copy_page(
+                    if let Err(e) = pages.copy_page(
                         fi as u32,
                         pool.book.family_page(*f, src),
                         pool.book.family_page(*f, dst),
-                    )?;
+                    ) {
+                        let _ = pool.book.drop(&[dst]);
+                        let _ = pool.slots[slot as usize].release_all(&mut pool.book);
+                        return Err(RestoreError::Pages(e));
+                    }
                 }
-                pool.slots[slot as usize].push(&mut pool.book, dst)?;
+                if let Err(e) = pool.slots[slot as usize].push(&mut pool.book, dst) {
+                    let _ = pool.book.drop(&[dst]);
+                    let _ = pool.slots[slot as usize].release_all(&mut pool.book);
+                    return Err(RestoreError::Pool(e));
+                }
             }
             if let Some(o) = origin {
                 pool.slots[slot as usize].origin =
@@ -5304,6 +5321,820 @@ mod tests {
         assert_eq!(rel_a.get(), 1);
         assert_eq!(rel_b.get(), 1);
         cleanup_tier_dir(&root);
+    }
+
+
+    // ---- Host store tier walks mirrored from zig/src/sessions/store_test.zig ----
+
+    static WALK_FAMS: [crate::session_pool::Family<'static>; 3] = [
+        crate::session_pool::Family { name: "comp.2", ratio: 2, row_bytes: 584, split: true },
+        crate::session_pool::Family { name: "index_k.2", ratio: 2, row_bytes: 132, split: false },
+        crate::session_pool::Family { name: "comp.20", ratio: 1, row_bytes: 584, split: true },
+    ];
+    const WALK_PAGE: u32 = 64;
+
+    /// Shared host pages: the store holds the PageStore box and the test's
+    /// `WalkRank` keeps the same host tensors for direct row writes/checks
+    /// (upstream `Rank.host` is a borrowed pointer into the store's bytes).
+    struct WalkHost(std::rc::Rc<std::cell::RefCell<crate::session_pagestore::HostPool<'static>>>);
+
+    impl PageStore for WalkHost {
+        fn read(&mut self, fam: u32, pages: &[u32], dst: &mut [u8]) -> Result<(), crate::session_pagestore::Error> {
+            self.0.borrow_mut().read(fam, pages, dst)
+        }
+        fn write(&mut self, fam: u32, pages: &[u32], src: &[u8]) -> Result<(), crate::session_pagestore::Error> {
+            self.0.borrow_mut().write(fam, pages, src)
+        }
+        fn copy_page(&mut self, fam: u32, src: u32, dst: u32) -> Result<(), crate::session_pagestore::Error> {
+            self.0.borrow_mut().copy_page(fam, src, dst)
+        }
+        fn fence(&mut self) -> Result<u64, crate::session_pagestore::Error> {
+            self.0.borrow_mut().fence()
+        }
+        fn wait_fence(&mut self, token: u64) -> Result<(), crate::session_pagestore::Error> {
+            self.0.borrow_mut().wait_fence(token)
+        }
+        fn publish(&mut self) -> Result<(), crate::session_pagestore::Error> {
+            self.0.borrow_mut().publish()
+        }
+    }
+
+    /// Upstream `store_test.zig HostBounded`: 3000 bytes naming chat+pos,
+    /// one "rings" blob, logical charge 3000 for split worlds.
+    struct WalkBound {
+        bytes: Vec<u8>,
+    }
+
+    impl WalkBound {
+        fn make(chat: u32, pos: u64) -> Box<dyn Bounded> {
+            let mut bytes = vec![0u8; 3000];
+            for (i, b) in bytes.iter_mut().enumerate() {
+                *b = i
+                    .wrapping_add((chat as usize).wrapping_mul(17))
+                    .wrapping_add(pos as usize) as u8;
+            }
+            Box::new(WalkBound { bytes })
+        }
+    }
+
+    impl Bounded for WalkBound {
+        fn nbytes(&self) -> u64 {
+            self.bytes.len() as u64
+        }
+        fn blobs(&mut self) -> Result<Vec<OwnedBlob>, BoundedError> {
+            Ok(vec![OwnedBlob { name: "rings".into(), bytes: self.bytes.clone() }])
+        }
+        fn release(&mut self) {}
+        fn logical_bytes(&self) -> Option<u64> {
+            Some(3000)
+        }
+    }
+
+    /// One rank: its pool, host pages, tier and store (upstream `Rank`).
+    struct WalkRank<'a> {
+        store: Store<'a>,
+        host: std::rc::Rc<std::cell::RefCell<crate::session_pagestore::HostPool<'static>>>,
+    }
+
+    impl<'a> WalkRank<'a> {
+        fn new(root: &'a str, world: u32, rank: u32, policy: Policy) -> WalkRank<'a> {
+            let pool = crate::session_pool::Pool::init(
+                crate::session_pool::Layout { families: &WALK_FAMS, page: WALK_PAGE },
+                96 * u64::from(WALK_PAGE),
+                world,
+                rank,
+            )
+            .unwrap();
+            let host = std::rc::Rc::new(std::cell::RefCell::new(
+                crate::session_pagestore::HostPool::init(&pool),
+            ));
+            let disk = crate::session_disk::Disk::open(crate::session_disk::Options {
+                root,
+                compat: [7; 16],
+                rank,
+                world,
+                chunk: 64 << 10,
+                staging: 4,
+                lanes: 2,
+                min_tokens: 1,
+                ..crate::session_disk::Options::default()
+            })
+            .unwrap();
+            let store = Store::new(pool, policy)
+                .with_tier(disk)
+                .with_pages(Box::new(WalkHost(std::rc::Rc::clone(&host))));
+            WalkRank { store, host }
+        }
+
+        fn deinit(&mut self) {
+            self.store.deinit();
+        }
+
+        /// Writes a chat's rows at logical pages `from_page..` exactly as
+        /// upstream `Rank.write` does: a function of (chat, k, family).
+        fn write(&mut self, slot: u32, chat: u32, from_page: u32) {
+            let pages = self.store.pool.slot(slot).mapped().to_vec();
+            let book = &self.store.pool.book;
+            let mut host = self.host.borrow_mut();
+            for (k, &pg) in pages.iter().enumerate().skip(from_page as usize) {
+                for (fi, f) in WALK_FAMS.iter().enumerate() {
+                    if f.split && !book.owns(pg) {
+                        continue;
+                    }
+                    let fp = book.family_page(*f, pg);
+                    let v = host.page_of(fi as u32, fp);
+                    for (i, b) in v.iter_mut().enumerate() {
+                        *b = i
+                            .wrapping_mul(13)
+                            .wrapping_add(k.wrapping_mul(101))
+                            .wrapping_add((chat as usize).wrapping_mul(7))
+                            .wrapping_add(fi) as u8;
+                    }
+                }
+            }
+        }
+
+        /// Verifies every stored row below `pos` equals `write`.
+        fn check(&mut self, slot: u32, chat: u32, pos: u64) {
+            let n = crate::session_pool::pages_for(pos, WALK_PAGE) as usize;
+            let pages = self.store.pool.slot(slot).mapped().to_vec();
+            let book = &self.store.pool.book;
+            let mut host = self.host.borrow_mut();
+            for (k, &pg) in pages[..n].iter().enumerate() {
+                for (fi, f) in WALK_FAMS.iter().enumerate() {
+                    if f.split && !book.owns(pg) {
+                        continue;
+                    }
+                    let fp = book.family_page(*f, pg);
+                    let rows = if k + 1 == n && pos % u64::from(WALK_PAGE) != 0 {
+                        ((pos % u64::from(WALK_PAGE)) as usize / f.ratio as usize) * f.row_bytes as usize
+                    } else {
+                        f.page_bytes(WALK_PAGE) as usize
+                    };
+                    let v = host.page_of(fi as u32, fp);
+                    for (i, &got) in v[..rows].iter().enumerate() {
+                        let want = i
+                            .wrapping_mul(13)
+                            .wrapping_add(k.wrapping_mul(101))
+                            .wrapping_add((chat as usize).wrapping_mul(7))
+                            .wrapping_add(fi) as u8;
+                        assert_eq!(got, want, "chat {chat} page {k} fam {fi} byte {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    fn walk_chat_ids(chat: u32, n: usize) -> Vec<i32> {
+        (0..n).map(|i| (chat * 100_000 + i as u32) as i32).collect()
+    }
+
+    /// Prefill or resume a chat to `ids.len()` in `slot`, save, free the slot,
+    /// enforce residency; returns the tier it resumed from (upstream `turn`).
+    fn walk_turn(r: &mut WalkRank<'_>, slot: u32, chat: u32, ids: &[i32]) -> &'static str {
+        let mut tier = "fresh";
+        let mut from: u32 = 0;
+        if let Some(hit) = r.store.find(1, ids) {
+            if hit.ram {
+                let b = r.store.restore_ram(hit.id, slot).unwrap();
+                assert_eq!(b.nbytes(), 3000);
+                tier = "ram";
+            } else {
+                let j = r.store.begin_restore(hit.id, slot).unwrap();
+                let got = r.store.settle(j).unwrap().unwrap();
+                assert_eq!(
+                    got.blobs[0].bytes[0],
+                    ((chat as u64).wrapping_mul(17).wrapping_add(hit.pos) & 0xff) as u8
+                );
+                tier = "disk";
+            }
+            r.check(slot, chat, hit.pos);
+            from = (hit.pos / u64::from(WALK_PAGE)) as u32;
+        }
+        r.store.pool.ensure(slot, ids.len() as u64).unwrap();
+        r.write(slot, chat, from);
+        let _ = r.store.save(slot, WalkBound::make(chat, ids.len() as u64), ids, 1, 0).unwrap();
+        r.store.pool.release_all(slot).unwrap();
+        r.store.enforce().unwrap();
+        r.store.settle_all().unwrap();
+        tier
+    }
+
+    static NEXT_WALK_ROOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+    fn walk_root(tag: &str) -> (std::path::PathBuf, String) {
+        let root = std::env::temp_dir().join(format!(
+            "tf-walk-{tag}-{}-{}",
+            std::process::id(),
+            NEXT_WALK_ROOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let text = root.to_string_lossy().into_owned();
+        (root, text)
+    }
+
+    /// Upstream `scenario`: two chats over turns, parks, delta, dropped older
+    /// turn, bit-identical restores; returns the decision/page trace.
+    fn walk_scenario(root: &str, world: u32, rank: u32, async_io: bool) -> Vec<u64> {
+        let mut r = WalkRank::new(
+            root,
+            world,
+            rank,
+            Policy { chats: Some(1), async_io, ..Policy::default() },
+        );
+        let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+        let a = walk_chat_ids(1, 20 * WALK_PAGE as usize);
+        let b = walk_chat_ids(2, 20 * WALK_PAGE as usize);
+        let n = WALK_PAGE as usize;
+        assert_eq!(walk_turn(&mut r, slot, 1, &a[..5 * n + 10]), "fresh");
+        assert_eq!(walk_turn(&mut r, slot, 1, &a[..8 * n + 3]), "ram");
+        assert_eq!(r.store.stats.parks, 0);
+        assert_eq!(walk_turn(&mut r, slot, 2, &b[..6 * n]), "fresh");
+        assert_eq!(r.store.stats.parks, 1);
+        assert_eq!(r.store.stats.drops, 1);
+        assert_eq!(r.store.resident().0, 1);
+        let whole = r.store.disk.as_ref().unwrap().used;
+        assert_eq!(walk_turn(&mut r, slot, 1, &a[..12 * n + 40]), "disk");
+        assert_eq!(r.store.stats.parks, 2);
+        let before = r.store.disk.as_ref().unwrap().used;
+        assert_eq!(walk_turn(&mut r, slot, 2, &b[..9 * n]), "disk");
+        assert_eq!(r.store.stats.parks, 3);
+        assert_eq!(r.store.stats.delta_parks, 1);
+        assert!(r.store.disk.as_ref().unwrap().used - before < whole);
+        assert_eq!(walk_turn(&mut r, slot, 1, &a[..15 * n]), "disk");
+        assert_eq!(r.store.stats.hits_disk, 3);
+        let mut trace = vec![
+            r.store.stats.parks,
+            r.store.stats.delta_parks,
+            r.store.stats.drops,
+            r.store.stats.covered_drops,
+            r.store.stats.hits_ram,
+            r.store.stats.hits_disk,
+            u64::from(r.store.pool.book.free_pages()),
+            u64::from(r.store.pool.book.entry_only),
+        ];
+        let mut id = r.store.oldest;
+        while id != NONE {
+            let e = r.store.entry(id);
+            for &pg in &e.extra.pages {
+                trace.push(u64::from(pg));
+            }
+            id = e.extra.newer;
+        }
+        r.deinit();
+        trace
+    }
+
+    /// Upstream `restart`: a new process on the same tier finds every file and
+    /// resumes chat 1 through its delta chain (split worlds refuse single-rank
+    /// reconcile before scanning or mutating).
+    fn walk_restart(root: &str, world: u32, rank: u32) {
+        let mut r = WalkRank::new(
+            root,
+            world,
+            rank,
+            Policy { chats: Some(1), ..Policy::default() },
+        );
+        if world > 1 {
+            let err = r.store.reconcile().unwrap_err();
+            assert!(err.to_string().contains("SplitReconcileRequiresPeer"), "unexpected error: {err}");
+            assert!(matches!(
+                crate::session_reconcile::reconcile(&mut r.store, None),
+                Err(crate::session_reconcile::Error::SplitReconcileRequiresPeer)
+            ));
+            r.deinit();
+            return;
+        }
+        assert_eq!(r.store.reconcile().unwrap(), 4);
+        let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+        let a = walk_chat_ids(1, 20 * WALK_PAGE as usize);
+        assert_eq!(walk_turn(&mut r, slot, 1, &a[..16 * WALK_PAGE as usize]), "disk");
+        assert_eq!(r.store.stats.hits_disk, 1);
+        r.deinit();
+    }
+
+    /// Mirrors `store_test.zig:193` "chats over turns: residency to NVMe, bit-identical
+    /// resumes, deltas, older turns dropped (sync and async)".
+    #[test]
+    fn chats_over_turns_residency_to_nvme_bit_identical_resumes_deltas_older_turns_dropped_sync_and_async() {
+        let (root0, r0) = walk_root("chats-sync");
+        let t0 = walk_scenario(&r0, 1, 0, false);
+        walk_restart(&r0, 1, 0);
+        let (root1, r1) = walk_root("chats-async");
+        let t1 = walk_scenario(&r1, 1, 0, true);
+        assert_eq!(t0, t1, "the async inline-deferred tier changes when bytes move, not what is decided");
+        cleanup_tier_dir(&root0);
+        cleanup_tier_dir(&root1);
+    }
+
+    struct ReplayShared {
+        header: [u8; 4],
+        cands: Vec<u8>,
+        keys: Vec<Digest>,
+    }
+
+    struct ReplayPeer {
+        rank: u32,
+        world: u32,
+        shared: std::rc::Rc<std::cell::RefCell<ReplayShared>>,
+        deleted: Option<Digest>,
+    }
+
+    impl crate::session_reconcile::Peer for ReplayPeer {
+        fn rank(&self) -> u32 {
+            self.rank
+        }
+        fn world(&self) -> u32 {
+            self.world
+        }
+        fn broadcast(&mut self, buf: &mut [u8]) -> Result<(), crate::session_reconcile::TransportError> {
+            let mut sh = self.shared.borrow_mut();
+            if self.rank == 0 {
+                if buf.len() == 4 {
+                    sh.header.copy_from_slice(buf);
+                } else {
+                    sh.cands = buf.to_vec();
+                    let sz = std::mem::size_of::<crate::session_reconcile::Candidate>();
+                    assert_eq!(sz, 64);
+                    let mut keys = Vec::new();
+                    for c in sh.cands.chunks_exact(sz) {
+                        let mut key = [0u8; 16];
+                        key.copy_from_slice(&c[..16]);
+                        keys.push(key);
+                    }
+                    sh.keys = keys;
+                }
+            } else if buf.len() == 4 {
+                buf.copy_from_slice(&sh.header);
+            } else {
+                assert_eq!(buf.len(), sh.cands.len());
+                buf.copy_from_slice(&sh.cands);
+            }
+            Ok(())
+        }
+        fn all_and(&mut self, vals: &mut [u8]) -> Result<(), crate::session_reconcile::TransportError> {
+            let sh = self.shared.borrow();
+            for (i, v) in vals.iter_mut().enumerate() {
+                let key = sh.keys.get(i).copied().unwrap_or([0; 16]);
+                if self.deleted == Some(key) {
+                    *v = 0;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Single-process deterministic transport replay for the split restart: the
+    /// upstream `TestHub` threads cannot move Rust's `!Send` Store, so rank 0
+    /// records its broadcast and rank 1 copies it; the only per-rank difference
+    /// is a shard file deleted on rank 1 (its key votes 0 on every rank).
+    fn walk_split_reconcile(r0: &mut WalkRank<'_>, r1: &mut WalkRank<'_>, deleted: Option<Digest>) -> (u32, u32) {
+        let shared = std::rc::Rc::new(std::cell::RefCell::new(ReplayShared {
+            header: [0; 4],
+            cands: Vec::new(),
+            keys: Vec::new(),
+        }));
+        let mut p0 = ReplayPeer { rank: 0, world: 2, shared: std::rc::Rc::clone(&shared), deleted };
+        let c0 = crate::session_reconcile::reconcile(&mut r0.store, Some(&mut p0)).unwrap();
+        let mut p1 = ReplayPeer { rank: 1, world: 2, shared: std::rc::Rc::clone(&shared), deleted };
+        let c1 = crate::session_reconcile::reconcile(&mut r1.store, Some(&mut p1)).unwrap();
+        (c0, c1)
+    }
+
+    fn parse_tfs_key(name: &str) -> Digest {
+        let stem = name.strip_suffix(".tfs").expect("tfs name");
+        let mut key = [0u8; 16];
+        for (i, b) in key.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&stem[2 * i..2 * i + 2], 16).expect("hex key");
+        }
+        key
+    }
+
+    /// Mirrors `store_test.zig:211` "two split ranks make the same decisions on
+    /// the same calls and each restores its own rows" plus `restartSplit`'s
+    /// two-rank row/restore and shard-drop checks (transport replay adapts the
+    /// threaded TestHub because Store is !Send; labelled host adaptation).
+    #[test]
+    fn two_split_ranks_make_same_decisions_restore_own_rows_and_drop_unshared_shards() {
+        let (root, root_text) = walk_root("split");
+        let t0 = walk_scenario(&root_text, 2, 0, false);
+        let t1 = walk_scenario(&root_text, 2, 1, true);
+        walk_restart(&root_text, 2, 0);
+        walk_restart(&root_text, 2, 1);
+        assert_eq!(t0, t1);
+
+        let a = walk_chat_ids(1, 20 * WALK_PAGE as usize);
+        {
+            let mut r0 = WalkRank::new(&root_text, 2, 0, Policy { chats: Some(1), ..Policy::default() });
+            let mut r1 = WalkRank::new(&root_text, 2, 1, Policy { chats: Some(1), ..Policy::default() });
+            assert_eq!(walk_split_reconcile(&mut r0, &mut r1, None), (4, 4));
+            assert_eq!(r0.store.disk.as_ref().unwrap().used, r1.store.disk.as_ref().unwrap().used);
+            for r in [&mut r0, &mut r1] {
+                let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+                assert_eq!(walk_turn(r, slot, 1, &a[..16 * WALK_PAGE as usize]), "disk");
+                assert_eq!(r.store.stats.hits_disk, 1);
+            }
+            r0.deinit();
+            r1.deinit();
+        }
+
+        // Delete one shard on rank 1 only: the next restart must drop it (and
+        // any dependent delta) on every rank.
+        let mut r0 = WalkRank::new(&root_text, 2, 0, Policy { chats: Some(1), ..Policy::default() });
+        let mut r1 = WalkRank::new(&root_text, 2, 1, Policy { chats: Some(1), ..Policy::default() });
+        let mut deleted = None;
+        let dir = r1.store.disk.as_ref().unwrap().dir.path().to_path_buf();
+        for ent in std::fs::read_dir(&dir).unwrap() {
+            let ent = ent.unwrap();
+            let name = ent.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".tfs") {
+                deleted = Some(parse_tfs_key(&name));
+                std::fs::remove_file(ent.path()).unwrap();
+                break;
+            }
+        }
+        let deleted = deleted.expect("a .tfs shard to delete");
+        let (c0, c1) = walk_split_reconcile(&mut r0, &mut r1, Some(deleted));
+        assert!(c0 < 4 && c1 == c0, "counts {c0} {c1}");
+        assert_eq!(r0.store.disk.as_ref().unwrap().used, r1.store.disk.as_ref().unwrap().used);
+        r0.deinit();
+        r1.deinit();
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors `store_test.zig:384` "two split ranks trim the same NVMe files:
+    /// the budget counts a file alike on every rank".
+    #[test]
+    fn two_split_ranks_trim_the_same_nvme_files_and_trace_equal() {
+        let (root, root_text) = walk_root("trim");
+        let trace = |root: &str, rank: u32| -> Vec<u64> {
+            let mut r = WalkRank::new(
+                root,
+                2,
+                rank,
+                Policy { chats: Some(1), skip_covered: false, delta: false, ..Policy::default() },
+            );
+            r.store.disk.as_mut().unwrap().opts.budget = 400 << 10;
+            let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+            let mut trace = Vec::new();
+            for chat in 1..=16u32 {
+                let pages = 3 + 2 * (chat % 3);
+                let ids = walk_chat_ids(chat, pages as usize * WALK_PAGE as usize);
+                assert_eq!(walk_turn(&mut r, slot, chat, &ids), "fresh");
+                trace.extend_from_slice(&[
+                    u64::from(chat),
+                    r.store.disk.as_ref().unwrap().used,
+                    r.store.disk.as_ref().unwrap().stats.evicted,
+                    r.store.stats.parks,
+                ]);
+                let mut id = r.store.disk.as_ref().unwrap().oldest;
+                while id != crate::session_disk::NONE {
+                    let rec = &r.store.disk.as_ref().unwrap().recs[id as usize];
+                    let mut b = [0u8; 8];
+                    b.copy_from_slice(&rec.key[..8]);
+                    trace.push(u64::from_le_bytes(b));
+                    id = rec.newer;
+                }
+                for e in 0..r.store.index.entries.len() {
+                    let x = r.store.entry(e as u32);
+                    if x.live {
+                        trace.extend_from_slice(&[
+                            u64::from(e as u32),
+                            x.pos,
+                            u64::from(x.ram),
+                            u64::from(x.extra.file),
+                        ]);
+                    }
+                }
+            }
+            assert!(r.store.disk.as_ref().unwrap().stats.evicted >= 8);
+            assert!(r.store.disk.as_ref().unwrap().used <= r.store.disk.as_ref().unwrap().opts.budget);
+            r.deinit();
+            trace
+        };
+        let t0 = trace(&root_text, 0);
+        let t1 = trace(&root_text, 1);
+        assert_eq!(t0, t1);
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors `store_test.zig:399` "holds: an entry by its id, position and key".
+    #[test]
+    fn holds_checks_an_entry_by_id_position_and_key() {
+        let (root, root_text) = walk_root("holds");
+        let mut r = WalkRank::new(&root_text, 1, 0, Policy::default());
+        let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+        let a = walk_chat_ids(1, 4 * WALK_PAGE as usize);
+        r.store.pool.ensure(slot, a.len() as u64).unwrap();
+        r.write(slot, 1, 0);
+        let id = r.store.save(slot, WalkBound::make(1, a.len() as u64), &a, 1, 0).unwrap().unwrap();
+        r.store.pool.release_all(slot).unwrap();
+        let e = r.store.entry(id);
+        let (pos, key) = (e.pos, e.key);
+        let mut other = key;
+        other[0] = other[0].wrapping_add(1);
+        assert!(r.store.index.holds(id, pos, &key));
+        assert!(!r.store.index.holds(id, pos - 1, &key));
+        assert!(!r.store.index.holds(id, pos, &other));
+        assert!(!r.store.index.has(id + 1000) && !r.store.index.holds(id + 1000, pos, &key));
+        r.store.drop(id).unwrap();
+        assert!(!r.store.index.holds(id, pos, &key));
+        r.deinit();
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors `store_test.zig:428` "wrong same-length RAM entry and absent id
+    /// are refused before slot mutation": `Want::check` over the real store
+    /// index, then a successful restore.
+    #[test]
+    fn want_check_refuses_wrong_same_length_ram_entry_edited_key_and_absent_id_then_restores() {
+        use crate::restore::Want;
+        let (root, root_text) = walk_root("wrong-ram");
+        let mut r = WalkRank::new(&root_text, 1, 0, Policy::default());
+        let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+        let a = walk_chat_ids(1, 4 * WALK_PAGE as usize + 1);
+        let b = walk_chat_ids(2, a.len());
+        assert_eq!(walk_turn(&mut r, slot, 1, &a[..a.len() - 1]), "fresh");
+        let hit = r.store.find(1, &a).unwrap();
+        let original = r.store.entry(hit.id).key;
+        let want = Want { pos: hit.pos, key: original };
+        assert_eq!(walk_turn(&mut r, slot, 2, &b[..b.len() - 1]), "fresh");
+        let other = r.store.find(1, &b).unwrap();
+        assert!(other.ram && other.pos == hit.pos);
+        assert_eq!(want.check(&r.store.index, other.id), Err(crate::restore::RestoreError::NotTheEntry));
+        let other_key = r.store.entry(other.id).key;
+        r.store.index.entries[hit.id as usize].key = other_key;
+        assert_eq!(want.check(&r.store.index, hit.id), Err(crate::restore::RestoreError::NotTheEntry));
+        r.store.index.entries[hit.id as usize].key = original;
+        assert_eq!(want.check(&r.store.index, other.id + 1000), Err(crate::restore::RestoreError::NotTheEntry));
+        assert_eq!(r.store.pool.slot(slot).len, 0);
+        assert_eq!(want.check(&r.store.index, hit.id), Ok(()));
+        let _ = r.store.restore_ram(hit.id, slot).unwrap();
+        r.check(slot, 1, hit.pos);
+        r.store.pool.release_all(slot).unwrap();
+        r.deinit();
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors `store_test.zig:486` "find names its miss: cold, prompt_changed,
+    /// ends_inside, between_marks, and removed entries" end to end.
+    #[test]
+    fn find_names_every_miss_reason_end_to_end() {
+        let (root, root_text) = walk_root("miss-reasons");
+        let mut r = WalkRank::new(&root_text, 1, 0, Policy::default());
+        let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+        let a = walk_chat_ids(1, 10 * WALK_PAGE as usize);
+        let b = walk_chat_ids(2, 300);
+
+        assert!(r.store.find(1, &a[..4 * WALK_PAGE as usize + 40]).is_none());
+        assert_eq!(
+            (r.store.last.reason, r.store.last.shared, r.store.last.resumed),
+            (Reason::Cold, 0, 0)
+        );
+        let _ = walk_turn(&mut r, slot, 1, &a[..300]);
+        assert!(r.store.find(1, &b).is_none());
+        assert_eq!(r.store.last.reason, Reason::Cold);
+        assert_eq!(r.store.find(1, &a[..350]).unwrap().pos, 300);
+        assert_eq!(
+            (r.store.last.reason, r.store.last.shared, r.store.last.resumed),
+            (Reason::None, 300, 300)
+        );
+        assert!(r.store.find(1, &a[..280]).is_none());
+        assert_eq!((r.store.last.reason, r.store.last.shared), (Reason::EndsInside, 280));
+        let mut p = a[..350].to_vec();
+        p[200] = -1;
+        assert!(r.store.find(1, &p).is_none());
+        assert_eq!(
+            (r.store.last.reason, r.store.last.shared, r.store.last.resumed),
+            (Reason::PromptChanged, 3 * WALK_PAGE, 0)
+        );
+        let _ = walk_turn(&mut r, slot, 1, &a[..600]);
+        assert_eq!(r.store.find(1, &a[..500]).unwrap().pos, 300);
+        assert_eq!(
+            (r.store.last.reason, r.store.last.shared, r.store.last.resumed),
+            (Reason::BetweenMarks, 7 * WALK_PAGE, 300)
+        );
+        let e600 = r.store.find(1, &a[..620]).unwrap();
+        r.store.drop(e600.id).unwrap();
+        assert_eq!(r.store.find(1, &a[..640]).unwrap().pos, 300);
+        assert_eq!(
+            (r.store.last.reason, r.store.last.shared, r.store.last.resumed),
+            (Reason::Evicted, 600, 300)
+        );
+        let _ = walk_turn(&mut r, slot, 1, &a[..280]);
+        let e1 = r.store.find(1, &a[..281]).unwrap();
+        r.store.evict(e1.id).unwrap();
+        assert_eq!(r.store.stats.covered_drops, 1);
+        let e2 = r.store.find(1, &a[..301]).unwrap();
+        r.store.drop(e2.id).unwrap();
+        let mut pd = a[..320].to_vec();
+        pd[280] = -1;
+        assert!(r.store.find(1, &pd).is_none());
+        assert_eq!(
+            (r.store.last.reason, r.store.last.shared, r.store.last.resumed),
+            (Reason::NotKept, 280, 0)
+        );
+        let _ = walk_turn(&mut r, slot, 1, &a[..600]);
+        let e3 = r.store.find(1, &a[..601]).unwrap();
+        let token = r.store.begin_park(e3.id).unwrap().unwrap();
+        r.store.settle_park(token).unwrap();
+        r.store.forget(e3.id).unwrap();
+        assert!(r.store.find(1, &a[..640]).is_none());
+        assert_eq!(
+            (r.store.last.reason, r.store.last.shared, r.store.last.resumed),
+            (Reason::Expired, 600, 0)
+        );
+        r.deinit();
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors `store_test.zig:560` "find names its miss: a hit under a kept
+    /// entry that holds the whole prompt is ends_inside".
+    #[test]
+    fn find_names_ends_inside_under_a_hit_that_holds_the_whole_prompt() {
+        let (root, root_text) = walk_root("miss-inside-over-hit");
+        let mut r = WalkRank::new(&root_text, 1, 0, Policy::default());
+        let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+        let a = walk_chat_ids(1, 10 * WALK_PAGE as usize);
+        let _ = walk_turn(&mut r, slot, 1, &a[..300]);
+        let _ = walk_turn(&mut r, slot, 1, &a[..310]);
+        assert_eq!(r.store.find(1, &a[..305]).unwrap().pos, 300);
+        assert_eq!(
+            (r.store.last.reason, r.store.last.shared, r.store.last.resumed),
+            (Reason::EndsInside, 305, 300)
+        );
+        r.deinit();
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors `store_test.zig:295` "historyOf: a RAM entry's ids come from the
+    /// index, an NVMe entry's only from the prompt that names it".
+    #[test]
+    fn history_of_reads_ram_ids_and_checks_nvme_prompt_prefix_end_to_end() {
+        let (root, root_text) = walk_root("history");
+        let mut r = WalkRank::new(&root_text, 1, 0, Policy { chats: Some(1), ..Policy::default() });
+        let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+        let a = walk_chat_ids(1, 8 * WALK_PAGE as usize);
+        let b = walk_chat_ids(2, 8 * WALK_PAGE as usize);
+        let n = 5 * WALK_PAGE as usize + 10;
+        assert_eq!(walk_turn(&mut r, slot, 1, &a[..n]), "fresh");
+        let hit = r.store.find(1, &a[..n + 1]).unwrap();
+        assert!(hit.ram && hit.pos == n as u64);
+        let mut out = vec![0i32; n];
+        r.store.history_of(hit.id, None, &mut out).unwrap();
+        assert_eq!(out, a[..n]);
+        let mut short = vec![0i32; n - 1];
+        assert_eq!(r.store.history_of(hit.id, None, &mut short), Err(HistoryError::BadLength));
+        assert_eq!(walk_turn(&mut r, slot, 2, &b[..6 * WALK_PAGE as usize]), "fresh");
+        let parked = r.store.find(1, &a[..n + 1]).unwrap();
+        assert!(!parked.ram && parked.pos == n as u64);
+        assert_eq!(r.store.history_of(parked.id, None, &mut out), Err(HistoryError::NotInRam));
+        out.fill(0);
+        r.store.history_of(parked.id, Some(&a), &mut out).unwrap();
+        assert_eq!(out, a[..n]);
+        assert_eq!(
+            r.store.history_of(parked.id, Some(&b[..n]), &mut out),
+            Err(HistoryError::NotTheEntry)
+        );
+        let mut edited = a[..n].to_vec();
+        edited[n - 1] += 1;
+        assert_eq!(
+            r.store.history_of(parked.id, Some(&edited), &mut out),
+            Err(HistoryError::NotTheEntry)
+        );
+        assert_eq!(
+            r.store.history_of(parked.id, Some(&a[..n - 1]), &mut out),
+            Err(HistoryError::BadLength)
+        );
+        r.deinit();
+        cleanup_tier_dir(&root);
+    }
+
+    /// Mirrors `store_test.zig:334` "zero chat or byte budgets evict idle
+    /// residency while null remains unlimited".
+    #[test]
+    fn zero_chat_or_byte_budgets_evict_idle_residency_while_null_stays_unlimited() {
+        let (root, root_text) = walk_root("zero-budget");
+        let mut r = WalkRank::new(&root_text, 1, 0, Policy::default());
+        let slot = r.store.pool.new_slot(64 * u64::from(WALK_PAGE)).unwrap();
+        let ids = walk_chat_ids(1, 5 * WALK_PAGE as usize);
+        let _ = walk_turn(&mut r, slot, 1, &ids);
+        assert_eq!(r.store.resident().0, 1);
+        r.store.policy.chats = Some(0);
+        assert_eq!(r.store.enforce().unwrap(), 1);
+        assert_eq!(r.store.resident().0, 0);
+        r.store.policy.chats = None;
+        let _ = walk_turn(&mut r, slot, 1, &ids);
+        assert!(r.store.resident().1 > 0);
+        r.store.policy.resident_bytes = Some(0);
+        assert_eq!(r.store.enforce().unwrap(), 1);
+        assert_eq!(r.store.resident().1, 0);
+        r.deinit();
+        cleanup_tier_dir(&root);
+    }
+
+    struct CopyFailStore {
+        fail: std::rc::Rc<std::cell::Cell<bool>>,
+        copies: std::rc::Rc<std::cell::Cell<u32>>,
+    }
+
+    impl PageStore for CopyFailStore {
+        fn read(&mut self, _: u32, _: &[u32], _: &mut [u8]) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn write(&mut self, _: u32, _: &[u32], _: &[u8]) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn copy_page(&mut self, _: u32, _: u32, _: u32) -> Result<(), crate::session_pagestore::Error> {
+            self.copies.set(self.copies.get() + 1);
+            if self.fail.get() {
+                return Err(crate::session_pagestore::Error::Backend("CopyFailed".into()));
+            }
+            Ok(())
+        }
+        fn fence(&mut self) -> Result<u64, crate::session_pagestore::Error> {
+            Ok(0)
+        }
+        fn wait_fence(&mut self, _: u64) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+        fn publish(&mut self) -> Result<(), crate::session_pagestore::Error> {
+            Ok(())
+        }
+    }
+
+    fn restore_failure(copy: bool) {
+        let fams = [crate::session_pool::Family { name: "kv", ratio: 1, row_bytes: 8, split: false }];
+        let pool = crate::session_pool::Pool::init(
+            crate::session_pool::Layout { families: &fams, page: 4 },
+            64,
+            1,
+            0,
+        )
+        .unwrap();
+        let fail = std::rc::Rc::new(std::cell::Cell::new(false));
+        let copies = std::rc::Rc::new(std::cell::Cell::new(0));
+        let released = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let mut s = Store::new(pool, Policy::default()).with_pages(Box::new(CopyFailStore {
+            fail: std::rc::Rc::clone(&fail),
+            copies: std::rc::Rc::clone(&copies),
+        }));
+        let src = s.pool.new_slot(8).unwrap();
+        let dst = s.pool.new_slot(if copy { 8 } else { 4 }).unwrap();
+        let retry = s.pool.new_slot(8).unwrap();
+        s.pool.ensure(src, 5).unwrap();
+        let id = s
+            .save(
+                src,
+                Box::new(CountBounded { nbytes: 8, released: std::rc::Rc::clone(&released) }),
+                &[1, 2, 3, 4, 5],
+                1,
+                0,
+            )
+            .unwrap()
+            .unwrap();
+        s.pool.release_all(src).unwrap();
+        let free = s.pool.book.free_pages();
+        let available = s.pool.book.available();
+        fail.set(copy);
+        let err = match s.restore_ram(id, dst) {
+            Ok(_) => panic!("restore should fail"),
+            Err(e) => e,
+        };
+        if copy {
+            assert!(matches!(err, RestoreError::Pages(crate::session_pagestore::Error::Backend(_))), "unexpected: {err}");
+            assert_eq!(copies.get(), 1);
+        } else {
+            assert!(matches!(err, RestoreError::Pool(crate::session_pool::Error::PastCapacity)), "unexpected: {err}");
+        }
+        assert_eq!(s.pool.slot(dst).len, 0);
+        assert_eq!(s.pool.book.free_pages(), free);
+        assert_eq!(s.pool.book.available(), available);
+        for &pg in &s.entry(id).extra.pages {
+            assert_eq!(s.pool.book.holders(pg), 1);
+        }
+        fail.set(false);
+        let _ = s.restore_ram(id, retry).unwrap();
+        assert_eq!(s.pool.slot(retry).len, 2);
+        s.pool.release_all(retry).unwrap();
+        assert_eq!(s.pool.book.free_pages(), free);
+        assert_eq!(released.get(), 0);
+        s.drop(id).unwrap();
+        assert_eq!(released.get(), 1);
+    }
+
+    /// Mirrors `store_failure_test.zig:210` "Ownership rollback: restore copy
+    /// failure returns its temporary page".
+    #[test]
+    fn restore_copy_failure_returns_its_temporary_page_and_slot_pages() {
+        restore_failure(true);
+    }
+
+    /// Mirrors `store_failure_test.zig:213` "Ownership rollback: restore push
+    /// failure returns its temporary page".
+    #[test]
+    fn restore_push_failure_returns_its_temporary_page_and_slot_pages() {
+        restore_failure(false);
     }
 
 }
