@@ -29,6 +29,7 @@ fn bench_cache_handles(c: &mut Criterion) {
             capacity: 1,
             key_stride: 0,
             value_stride: 0,
+            pages: None,
         })
         .collect();
     let round = Round {
