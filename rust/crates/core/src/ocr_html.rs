@@ -930,4 +930,349 @@ mod tests {
         assert_eq!(t.rows, 1);
         assert_eq!(t.cells[0].rows, 1);
     }
+
+    const DOTS_TABLE: &str = "<table><thead><tr><th rowspan=\"2\"></th><th rowspan=\"2\">Controls</th>\
+<th colspan=\"3\">Hodgkin lymphoma</th><th colspan=\"3\">Non-Hodgkin lymphoma</th></tr>\
+<tr><th>Cases</th><th>OR</th><th>95% CI</th><th>Cases</th><th>OR</th><th>95% CI</th></tr></thead><tbody>\
+<tr><td>Never Exposed (reference group)</td><td>2,273</td><td>315</td><td>1.00</td><td>—</td>\
+<td>1,823</td><td>1.00</td><td>—</td></tr>\
+<tr><td>>1 year</td><td>90</td><td>7</td><td>0.84</td><td>0.37-1.91</td><td>86</td><td>1.17</td>\
+<td>0.87-1.59</td></tr></tbody></table>";
+
+    const GLM_TABLE: &str = "<table border=\"1\"><tr><td>Item</td><td>Quantity</td></tr><tr><td>Apples</td><td>3</td></tr>\
+<tr><td>Pears</td><td>5</td></tr></table>";
+
+    fn expect_cell(
+        got: &Cell,
+        text: &[u8],
+        row: u32,
+        col: u32,
+        rows: u32,
+        cols: u32,
+        head: bool,
+    ) {
+        let want = Cell {
+            text: text.to_vec(),
+            row,
+            col,
+            rows,
+            cols,
+            head,
+        };
+        assert_eq!(want, *got, "{}", String::from_utf8_lossy(&got.text));
+    }
+
+    fn expect_rows(table: &Table, want: &[&str]) {
+        let got = rows_text(table);
+        assert_eq!(want.len(), got.len());
+        for (w, g) in want.iter().zip(got.iter()) {
+            assert_eq!(w.as_bytes(), g.as_slice());
+        }
+    }
+
+    /// Mirrors ocr_html_test.zig:23 "ocr html: the dots.mocr table keeps its
+    /// spans".
+    #[test]
+    fn ocr_html_the_dots_mocr_table_keeps_its_spans() {
+        let table = parse(DOTS_TABLE.as_bytes()).expect("dots table");
+        assert_eq!(4, table.rows);
+        assert_eq!(8, table.cols);
+        assert!(table.spanned);
+        expect_cell(&table.cells[0], b"", 0, 0, 2, 1, true);
+        let nhl = Cell {
+            text: b"Non-Hodgkin lymphoma".to_vec(),
+            row: 0,
+            col: 5,
+            rows: 1,
+            cols: 3,
+            head: true,
+        };
+        assert_eq!(nhl, table.cells[3]);
+        expect_cell(&table.cells[4], b"Cases", 1, 2, 1, 1, true);
+        assert!(!table.cells[10].head);
+        expect_rows(
+            &table,
+            &[
+                "\tControls\tHodgkin lymphoma\t\t\tNon-Hodgkin lymphoma\t\t",
+                "\t\tCases\tOR\t95% CI\tCases\tOR\t95% CI",
+                "Never Exposed (reference group)\t2,273\t315\t1.00\t—\t1,823\t1.00\t—",
+                ">1 year\t90\t7\t0.84\t0.37-1.91\t86\t1.17\t0.87-1.59",
+            ],
+        );
+    }
+
+    /// Mirrors ocr_html_test.zig:47 "ocr html: the GLM-OCR table has no
+    /// header row and becomes a pipe table with its first row the header".
+    #[test]
+    fn ocr_html_the_glm_ocr_table_has_no_header_row_and_becomes_a_pipe_table_with_its_first_row_the_header() {
+        let table = parse(GLM_TABLE.as_bytes()).expect("GLM table");
+        assert!(!table.spanned);
+        for c in &table.cells {
+            assert!(!c.head);
+        }
+        let want = "| Item | Quantity |\n| --- | --- |\n| Apples | 3 |\n| Pears | 5 |";
+        assert_eq!(want.as_bytes(), pipe(&table).as_slice());
+        let clean = "<table><tr><td>Item</td><td>Quantity</td></tr><tr><td>Apples</td><td>3</td></tr>\
+<tr><td>Pears</td><td>5</td></tr></table>";
+        assert_eq!(clean.as_bytes(), normalized(&table).as_slice());
+    }
+
+    /// Mirrors ocr_html_test.zig:59 "ocr html: entities decode and unknown
+    /// ones stay as written".
+    #[test]
+    fn ocr_html_entities_decode_and_unknown_ones_stay_as_written() {
+        let src = concat!(
+            "<table><tr><td>a &amp; b &lt;c&gt; &quot;q&quot; &#65;&#x42;&#X43; x&nbsp;y&#160;z",
+            " &bogus; & &#0; &#xD800; &#x110000; &#12345678; &amp</td></tr></table>"
+        );
+        let table = parse(src.as_bytes()).expect("entities table");
+        let want = "a & b <c> \"q\" ABC x y z &bogus; & \u{fffd} \u{fffd} \u{fffd} &#12345678; &amp";
+        assert_eq!(want.as_bytes(), table.cells[0].text.as_slice());
+    }
+
+    /// Mirrors ocr_html_test.zig:68 "ocr html: other tags drop and keep
+    /// their text; names and attributes in any case and quoting".
+    #[test]
+    fn ocr_html_other_tags_drop_and_keep_their_text_names_and_attributes_in_any_case_and_quoting() {
+        let src = "\n <!-- layout --><TABLE class=x><THEAD><TR><TH class='a>b' COLSPAN=2>\
+<b>Bold</b> and <i>it<sup>2</sup></i><span class=\"s\">!</span></TH></TR></THEAD>\
+<tr><td RowSpan = '1'>x</td><td colspan=2/>y</td></tr></TABLE>\n";
+        let table = parse(src.as_bytes()).expect("case table");
+        assert_eq!(3, table.cols);
+        expect_cell(&table.cells[0], b"Bold and it2!", 0, 0, 1, 2, true);
+        expect_cell(&table.cells[2], b"y", 1, 1, 1, 2, false);
+    }
+
+    /// Mirrors ocr_html_test.zig:78 "ocr html: <br> is a line break in the
+    /// cell and a space in pipe cells and text rows".
+    #[test]
+    fn ocr_html_br_is_a_line_break_in_the_cell_and_a_space_in_pipe_cells_and_text_rows() {
+        let src = "<table><tr><td><br>line  one<br>line two <br/>\n three <BR /> </td><td>b</td></tr></table>";
+        let table = parse(src.as_bytes()).expect("br table");
+        assert_eq!(b"line one\nline two\nthree", table.cells[0].text.as_slice());
+        assert_eq!(
+            b"| line one line two three | b |\n| --- | --- |",
+            pipe(&table).as_slice()
+        );
+        expect_rows(&table, &["line one line two three\tb"]);
+        let clean = "<table><tr><td>line one<br>line two<br>three</td><td>b</td></tr></table>";
+        assert_eq!(clean.as_bytes(), normalized(&table).as_slice());
+    }
+
+    /// Mirrors ocr_html_test.zig:89 "ocr html: pipe cells escape |".
+    #[test]
+    fn ocr_html_pipe_cells_escape_pipe() {
+        let table = parse(b"<table><tr><th>a|b</th><th></th></tr><tr><td>|</td><td>c</td></tr></table>")
+            .expect("pipe table");
+        assert_eq!(
+            b"| a\\|b |  |\n| --- | --- |\n| \\| | c |",
+            pipe(&table).as_slice()
+        );
+    }
+
+    /// Mirrors ocr_html_test.zig:97 "ocr html: pipe cells escape a literal <
+    /// that would start a tag, and keep other < as written".
+    #[test]
+    fn ocr_html_pipe_cells_escape_a_literal_lt_that_would_start_a_tag_and_keep_other_lt_as_written() {
+        let table = parse(b"<table><tr><td>&lt;em&gt;x&lt;/em&gt;</td><td>a &lt; b</td></tr></table>")
+            .expect("lt table");
+        assert_eq!(
+            b"| &lt;em>x&lt;/em> | a < b |\n| --- | --- |",
+            pipe(&table).as_slice()
+        );
+    }
+
+    /// Mirrors ocr_html_test.zig:106 "ocr html: pipe cells escape a literal
+    /// & that would start an entity, and keep other & as written".
+    #[test]
+    fn ocr_html_pipe_cells_escape_a_literal_amp_that_would_start_an_entity_and_keep_other_amp_as_written() {
+        let table = parse(b"<table><tr><td>&amp;lt; &amp;#38; &amp;#x26;</td><td>AT&amp;T &amp; b; &amp;;</td></tr></table>")
+            .expect("amp table");
+        assert_eq!(
+            b"| &amp;lt; &amp;#38; &amp;#x26; | AT&T & b; &; |\n| --- | --- |",
+            pipe(&table).as_slice()
+        );
+    }
+
+    /// Mirrors ocr_html_test.zig:115 "ocr html: an unknown tag whose name
+    /// starts like a table tag is dropped".
+    #[test]
+    fn ocr_html_an_unknown_tag_whose_name_starts_like_a_table_tag_is_dropped() {
+        let table = parse(b"<table><tr><td><table-note>x</table-note><tr-x/>y</td></tr></table>")
+            .expect("unknown tag table");
+        assert_eq!(1, table.cells.len());
+        assert_eq!(b"xy", table.cells[0].text.as_slice());
+    }
+
+    /// Mirrors ocr_html_test.zig:123 "ocr html: malformed tables and tables
+    /// past the limits". Labelled adaptation: Rust allocations are infallible,
+    /// so only the malformed trailing-table check of the allocation walk is
+    /// kept (the rest is the same malformed list and grid/byte limits).
+    #[test]
+    fn ocr_html_malformed_tables_and_tables_past_the_limits() {
+        let bad: [&[u8]; 13] = [
+            b"<table><tr><td>a</td></tr>",
+            b"<table><tr><td a=\"x></td></tr></table>",
+            b"<table><tr><td>a</td></tr></table",
+            b"<table><tr><td>a<!-- x</td></tr></table>",
+            b"<table><tr><td><table><tr><td>a</td></tr></table></td></tr></table>",
+            b"<table><td>a</td></table>",
+            b"<table>stray<tr><td>a</td></tr></table>",
+            b"<p>x</p><table><tr><td>a</td></tr></table>",
+            b"<table><tr><td>a</td></tr></table>tail",
+            b"<table><tr><td>a</td></tr></table><table><tr><td>b</td></tr></table>",
+            b"<table></table>",
+            b"<table><tr></tr></table>",
+            b"",
+        ];
+        for src in bad {
+            assert_eq!(
+                parse(src),
+                Err(ParseError::Malformed),
+                "{}",
+                String::from_utf8_lossy(src)
+            );
+        }
+
+        let mut wide = String::from("<table><tr>");
+        for _ in 0..MAX_COLS {
+            wide.push_str("<td>x</td>");
+        }
+        let mut full_width = wide.clone();
+        full_width.push_str("</tr></table>");
+        assert_eq!(
+            MAX_COLS,
+            parse(full_width.as_bytes()).expect("full width").cols
+        );
+        wide.push_str("<td>x</td></tr></table>");
+        assert_eq!(parse(wide.as_bytes()), Err(ParseError::Malformed));
+
+        let mut tall = String::from("<table>");
+        for _ in 0..MAX_ROWS {
+            tall.push_str("<tr><td>x</td></tr>");
+        }
+        let mut full_height = tall.clone();
+        full_height.push_str("</table>");
+        assert_eq!(
+            MAX_ROWS,
+            parse(full_height.as_bytes()).expect("full height").rows
+        );
+        tall.push_str("<tr><td>x</td></tr></table>");
+        assert_eq!(parse(tall.as_bytes()), Err(ParseError::Malformed));
+
+        let mut big = vec![b' '; MAX_BYTES + 1];
+        big[..7].copy_from_slice(b"<table>");
+        let tail = b"<tr><td>a</td></tr></table>";
+        big[MAX_BYTES - tail.len()..MAX_BYTES].copy_from_slice(tail);
+        assert_eq!(1, parse(&big[..MAX_BYTES]).expect("exact bytes").rows);
+        assert_eq!(parse(&big), Err(ParseError::Malformed));
+
+        assert_eq!(
+            parse(b"<table><tr><td>a</td><td>b</td></tr><tr><td>c"),
+            Err(ParseError::Malformed)
+        );
+    }
+
+    /// Mirrors ocr_html_test.zig:165 "ocr html: spans clip to the grid and to
+    /// columns earlier rows cover".
+    #[test]
+    fn ocr_html_spans_clip_to_the_grid_and_to_columns_earlier_rows_cover() {
+        let src = "<table><tr><td>A</td><td rowspan=\"2\">B</td></tr><tr><td colspan=\"3\">C</td></tr>\
+<tr><td rowspan=\"9\" colspan=\"1000\">D</td></tr></table>";
+        let table = parse(src.as_bytes()).expect("span table");
+        assert_eq!(MAX_COLS, table.cols);
+        expect_cell(&table.cells[2], b"C", 1, 0, 1, 1, false);
+        let d = Cell {
+            text: b"D".to_vec(),
+            row: 2,
+            col: 0,
+            rows: 1,
+            cols: MAX_COLS,
+            head: false,
+        };
+        assert_eq!(d, table.cells[3]);
+        let lone = parse(b"<table><tr><td rowspan=\"4\" colspan=0>x</td></tr></table>")
+            .expect("lone cell");
+        assert!(!lone.spanned && lone.rows == 1 && lone.cols == 1);
+    }
+
+    /// Mirrors ocr_html_test.zig:177 "ocr html: text rows place a spanned
+    /// cell's text once and keep trailing cells".
+    #[test]
+    fn ocr_html_text_rows_place_a_spanned_cells_text_once_and_keep_trailing_cells() {
+        let src = "<table><tr><td rowspan=\"2\">A</td><td colspan=\"2\">B</td></tr><tr><td>c</td><td>d</td></tr>\
+<tr><td>e</td></tr></table>";
+        let table = parse(src.as_bytes()).expect("rows table");
+        assert_eq!(3, table.cols);
+        expect_rows(&table, &["A\tB\t", "\tc\td", "e\t\t"]);
+        assert_eq!(
+            b"| A | B |  |\n| --- | --- | --- |\n|  | c | d |\n| e |  |  |",
+            pipe(&table).as_slice()
+        );
+    }
+
+    /// Mirrors ocr_html_test.zig:190 "ocr html: normalized HTML reads back as
+    /// the same table".
+    #[test]
+    fn ocr_html_normalized_html_reads_back_as_the_same_table() {
+        let odd = "<table><tr><td rowspan=3>a&amp;b<br>c &lt;d&gt; &quot;</td><th colspan=2>h</th></tr><tr></tr>\
+<tr><td>x</td></tr></table>";
+        for src in [DOTS_TABLE, GLM_TABLE, odd] {
+            let table = parse(src.as_bytes()).expect("table");
+            let clean = normalized(&table);
+            assert_eq!(table, parse(&clean).expect("normalized table"));
+            assert_eq!(
+                clean,
+                normalized(&parse(&clean).expect("normalized table"))
+            );
+        }
+        let table = parse(odd.as_bytes()).expect("odd table");
+        let want = "<table><tr><td rowspan=\"3\">a&amp;b<br>c &lt;d&gt; &quot;</td>\
+<th colspan=\"2\">h</th></tr><tr></tr><tr><td>x</td></tr></table>";
+        assert_eq!(want.as_bytes(), normalized(&table).as_slice());
+    }
+
+    /// Mirrors ocr_html_test.zig:224 "ocr html: pipe cells escape Markdown
+    /// markup to read back literally, and keep math as written".
+    #[test]
+    fn ocr_html_pipe_cells_escape_markdown_markup_to_read_back_literally_and_keep_math_as_written() {
+        let cases: &[(&[u8], &str)] = &[
+            (b"[x](y)", "\\[x\\](y)"),
+            (b"a\\|b", "a\\\\\\|b"),
+            (b"*not bold*", "\\*not bold\\*"),
+            (b"`tick`", "\\`tick\\`"),
+            (b"back\\slash", "back\\slash"),
+            (b"snake_case _x_", "snake_case \\_x\\_"),
+            (b"$x_{1}|y$ and $$a*b$$", "$x_{1}\\|y$ and $$a*b$$"),
+            (b"$a\\|b$", "$a\\\\|b$"),
+            (b"$a\\\\|b$", "$a\\\\\\|b$"),
+            (b"$$a\\|b$$ $\\alpha$", "$$a\\\\|b$$ $\\alpha$"),
+            (b"a\\|b", "a\\\\\\|b"),
+            (b"costs $5 only", "costs \\$5 only"),
+            (b"$$ alone", "\\$\\$ alone"),
+            (b"\\*", "\\\\\\*"),
+            (b"a<b & c", "a&lt;b & c"),
+        ];
+        for (input, want_cell) in cases {
+            let cell = Cell {
+                text: input.to_vec(),
+                row: 0,
+                col: 0,
+                rows: 1,
+                cols: 1,
+                head: true,
+            };
+            let table = Table {
+                rows: 1,
+                cols: 1,
+                cells: vec![cell],
+                spanned: false,
+            };
+            let want = format!("| {want_cell} |\n| --- |");
+            // The upstream expectation never includes the trailing table row
+            // after the header separator; keep byte-identical framing.
+            let got = pipe(&table);
+            assert_eq!(want.as_bytes(), got.as_slice());
+        }
+    }
 }
