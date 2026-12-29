@@ -5,8 +5,9 @@
 //! allocator-failure and save/reload tests wait on the persistence port.
 
 use super::bank::Bank;
+use super::journal;
 use super::quant;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use super::types::{ArchSpec, Backend, Family, RawState, SnapHandle, TeachChunkInput};
 use super::{gate, Error};
@@ -18,6 +19,8 @@ pub struct Mock {
     pub arch: ArchSpec,
     /// When set, each composed state's bytes are appended here.
     pub composed: Option<Rc<RefCell<Vec<u8>>>>,
+    /// Snaps built and not yet dropped, shared with the test.
+    pub snaps_alive: Rc<Cell<usize>>,
 }
 
 impl Mock {
@@ -45,6 +48,16 @@ impl Mock {
         Mock {
             arch: Mock::spec(),
             composed: None,
+            snaps_alive: Rc::new(Cell::new(0)),
+        }
+    }
+
+    /// A mock with a caller-supplied geometry (e.g. pure-attention Llama).
+    pub fn with_arch(arch: ArchSpec) -> Mock {
+        Mock {
+            arch,
+            composed: None,
+            snaps_alive: Rc::new(Cell::new(0)),
         }
     }
 
@@ -53,6 +66,7 @@ impl Mock {
         Mock {
             arch: Mock::spec(),
             composed: Some(capture),
+            snaps_alive: Rc::new(Cell::new(0)),
         }
     }
 }
@@ -161,13 +175,16 @@ impl Backend for Mock {
                 }
             }
         }
+        self.snaps_alive.set(self.snaps_alive.get() + 1);
         Ok(SnapHandle {
             saved: std::ptr::null_mut(),
             at: composed.len + suffix_ids.len() as u32,
         })
     }
 
-    fn drop_snap(&mut self, _snap: SnapHandle) {}
+    fn drop_snap(&mut self, _snap: SnapHandle) {
+        self.snaps_alive.set(self.snaps_alive.get().saturating_sub(1));
+    }
 }
 
 pub const CAL_IDS: [&[u32]; 3] = [
@@ -384,4 +401,210 @@ fn port_added_bank_errors_match_upstream_names() {
     b.ensure_calibrated(&[], &PREF_IDS, &SUF_IDS).unwrap_err();
     assert_eq!(Error::EmptyCalibration.to_string(), "EmptyCalibration");
     let _ = gate::RouteConfig::default();
+}
+
+/// Mirrors `memory/memory.zig:105` "memory bank: end-to-end teach, route,
+/// compose, safetensors save/reload (zero plaintext), and forget".
+#[test]
+fn memory_bank_end_to_end_teach_route_compose_save_reload_and_forget() {
+    let tmp = TempDir::new("memory-bank");
+    let mock = Mock::new();
+    let snaps = mock.snaps_alive.clone();
+    let mut b = Bank::new(&tmp.path, Box::new(mock));
+    b.ensure_calibrated(&CAL_IDS, &PREF_IDS, &SUF_IDS).unwrap();
+    let fact = [30u32, 31, 32, 33, 34];
+    b.teach_chunk(TeachChunkInput {
+        parent_id: 7,
+        body_ids: &fact,
+        gate_ids: &fact,
+        is_small_fact: true,
+        ..TeachChunkInput::default()
+    })
+    .unwrap();
+    let written = b.save().unwrap();
+    assert!(written > 0);
+
+    // Reload cleanly into a brand new Bank purely from living-weights.safetensors.
+    let mut b2 = Bank::new(&tmp.path, Box::new(Mock::new()));
+    assert!(b2.load_if_present().unwrap());
+    assert_eq!(1, b2.units.len());
+
+    // Matching query triggers and builds Snap of length prefix(4) + unit(5) + suffix(2) = 11.
+    let q_hit = [30u32, 31, 32];
+    let snap = b2.route_and_compose(&q_hit).unwrap().expect("memory hit");
+    assert_eq!(11, snap.at);
+    b2.backend.drop_snap(snap);
+    assert_eq!(0, snaps.get());
+
+    // Unrelated query does NOT trigger -> None (zero drift).
+    let q_miss = [45u32, 46, 47];
+    assert!(b2.route_and_compose(&q_miss).unwrap().is_none());
+
+    // Standing policy activates EVEN on unrelated queries, survives save/reload, and reverts on forget.
+    let pol = [50u32, 51, 52];
+    b2.teach_chunk(TeachChunkInput {
+        parent_id: 9,
+        body_ids: &pol,
+        gate_ids: &[],
+        is_standing: true,
+        ..TeachChunkInput::default()
+    })
+    .unwrap();
+    b2.save().unwrap();
+    let mut b3 = Bank::new(&tmp.path, Box::new(Mock::new()));
+    assert!(b3.load_if_present().unwrap());
+    let snap_pol = b3
+        .route_and_compose(&q_miss)
+        .unwrap()
+        .expect("standing hit");
+    assert_eq!(4 + 3 + 2, snap_pol.at);
+    b3.backend.drop_snap(snap_pol);
+    assert_eq!(1, b3.forget_parent(9));
+    assert!(b3.route_and_compose(&q_miss).unwrap().is_none());
+
+    // Exact deletion removes unit and deletes living-weights.safetensors.
+    assert_eq!(1, b3.forget_parent(7));
+    assert_eq!(0, b3.save().unwrap());
+    assert!(!b3.has_units());
+}
+
+/// Mirrors `memory/memory.zig:218` "memory bank(v6): delta journal replay,
+/// temporal belief revision + undo restore, sleep-time consolidation, and
+/// pure-attention (num_rec=0)".
+#[test]
+fn memory_bank_v6_delta_journal_revision_consolidation_and_pure_attention() {
+    let cal_a = [0u32, 1, 2, 3, 4, 5];
+    let cal_b = [6u32, 7, 8, 9, 10, 11];
+    let cal_c = [12u32, 13, 14, 15, 16, 17];
+    let cal_ids = [&cal_a[..], &cal_b[..], &cal_c[..]];
+
+    // Part A: hybrid bank: save, delta, supersession, reload replay, undo restore, consolidation.
+    {
+        let tmp = TempDir::new("memory-bank-v6");
+        let mut b = Bank::new(&tmp.path, Box::new(Mock::new()));
+        b.ensure_calibrated(&cal_ids, &PREF_IDS, &SUF_IDS).unwrap();
+
+        // 1. Teach old belief (pid=1, 5 tokens) and write base safetensors.
+        let old_ids = [30u32, 31, 32, 33, 34];
+        b.teach_chunk(TeachChunkInput {
+            parent_id: 1,
+            body_ids: &old_ids,
+            gate_ids: &old_ids,
+            is_small_fact: true,
+            ..TeachChunkInput::default()
+        })
+        .unwrap();
+        b.save().unwrap();
+        assert!(b.base_saved);
+        assert_eq!(0, b.pending_deltas);
+
+        // 2. Teach new belief (pid=2, 7 tokens) on overlapping entities -> conflict detector finds pid=1.
+        let new_ids = [30u32, 31, 32, 35, 36, 37, 38];
+        let conflicts = b.find_conflict_parents(&new_ids, 4).unwrap();
+        assert_eq!(1, conflicts.len());
+        assert_eq!(1, conflicts[0].parent_id);
+        b.teach_chunk(TeachChunkInput {
+            parent_id: 2,
+            body_ids: &new_ids,
+            gate_ids: &new_ids,
+            is_small_fact: true,
+            ..TeachChunkInput::default()
+        })
+        .unwrap();
+        b.save().unwrap(); // appends to living-weights.delta
+        assert_eq!(1, b.pending_deltas);
+
+        assert_eq!(1, b.supersede_parent(1, 2));
+        b.persist_tombstone(journal::DeltaOp::SupersedeParent, 1, 2)
+            .unwrap();
+        assert_eq!(2, b.pending_deltas);
+
+        // 3. Reload into fresh Bank -> replays delta journal and activates ONLY pid=2 (len = 4 + 7 + 2 = 13).
+        let mut b2 = Bank::new(&tmp.path, Box::new(Mock::new()));
+        assert!(b2.load_if_present().unwrap());
+        assert_eq!(1, b2.active_unit_count());
+        let q = [30u32, 31, 32];
+        let s_new = b2.route_and_compose(&q).unwrap().expect("new belief");
+        assert_eq!(4 + 7 + 2, s_new.at);
+        b2.backend.drop_snap(s_new);
+
+        // 4. Undo/delete pid=2 -> automatically restores pid=1 (len = 4 + 5 + 2 = 11).
+        assert_eq!(1, b2.forget_parent(2));
+        let s_old = b2.route_and_compose(&q).unwrap().expect("restored belief");
+        assert_eq!(4 + 5 + 2, s_old.at);
+        b2.backend.drop_snap(s_old);
+
+        // 5. Teach 2 standing policies -> consolidation builds spectral skill_rec and compacts deltas.
+        let pol1 = [50u32, 51, 52];
+        let pol2 = [53u32, 54, 55];
+        b2.teach_chunk(TeachChunkInput {
+            parent_id: 10,
+            body_ids: &pol1,
+            gate_ids: &[],
+            is_standing: true,
+            ..TeachChunkInput::default()
+        })
+        .unwrap();
+        b2.teach_chunk(TeachChunkInput {
+            parent_id: 11,
+            body_ids: &pol2,
+            gate_ids: &[],
+            is_standing: true,
+            ..TeachChunkInput::default()
+        })
+        .unwrap();
+        let rep = b2.consolidate(true, true).unwrap();
+        assert_eq!(2, rep.consolidated_policies);
+        assert_eq!(2, b2.skill_rec.len());
+        assert_eq!(0, b2.pending_deltas);
+
+        // Reload after consolidation -> skill_rec survives pure-safetensors reload.
+        let mut b3 = Bank::new(&tmp.path, Box::new(Mock::new()));
+        assert!(b3.load_if_present().unwrap());
+        assert_eq!(2, b3.skill_rec.len());
+        assert_eq!(2, b3.skill_policy_count);
+    }
+
+    // Part B: pure-attention Transformer (family = Llama, num_rec = 0) end-to-end save/reload/route.
+    {
+        let llama = ArchSpec {
+            family: Family::Llama,
+            hidden: 64,
+            num_layers: 4,
+            layer_lex: 1,
+            layer_sem: 2,
+            num_attn: 4,
+            kv_heads: 2,
+            head_dim: 32,
+            rotary_dim: 32,
+            rope_theta: 500_000.0,
+            num_rec: 0,
+            rec_heads: 0,
+            rec_rows: 0,
+            rec_cols: 0,
+            conv_elems: 0,
+        };
+        let tmp = TempDir::new("memory-bank-llama");
+        let mut bl = Bank::new(&tmp.path, Box::new(Mock::with_arch(llama)));
+        bl.ensure_calibrated(&cal_ids, &PREF_IDS, &SUF_IDS).unwrap();
+        let f_ids = [30u32, 31, 32, 33];
+        bl.teach_chunk(TeachChunkInput {
+            parent_id: 1,
+            body_ids: &f_ids,
+            gate_ids: &f_ids,
+            is_small_fact: true,
+            ..TeachChunkInput::default()
+        })
+        .unwrap();
+        assert!(bl.save().unwrap() > 0);
+
+        let mut bl2 = Bank::new(&tmp.path, Box::new(Mock::with_arch(llama)));
+        assert!(bl2.load_if_present().unwrap());
+        let s = bl2
+            .route_and_compose(&[30u32, 31, 32])
+            .unwrap()
+            .expect("llama hit");
+        assert_eq!(4 + 4 + 2, s.at);
+        bl2.backend.drop_snap(s);
+    }
 }

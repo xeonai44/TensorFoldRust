@@ -170,6 +170,17 @@ impl Log {
         write_obj(self.events[event].iter(), &mut out);
         out
     }
+
+    /// Events recorded so far. Upstream tests read `log.events.items.len`
+    /// directly; the Rust field is private, so this is the host test accessor.
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Whether no event was recorded yet. Companion to [`Log::len`].
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
 }
 
 fn write_obj<'a>(fields: impl Iterator<Item = &'a Field<'a>>, out: &mut String) {

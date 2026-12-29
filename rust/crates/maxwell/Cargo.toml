@@ -1,0 +1,10 @@
+[package]
+name = "tensorfold-maxwell"
+description = "Maxwell host component geometry, named binding loader and float64 reference (port of zig/src/families/maxwell)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tensorfold-core = { path = "../core" }
