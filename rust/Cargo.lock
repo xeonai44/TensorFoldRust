@@ -1998,6 +1998,7 @@ dependencies = [
  "tensorfold-core",
  "tensorfold-hip",
  "tensorfold-lanes",
+ "tensorfold-living",
  "tensorfold-metal",
  "tensorfold-safetensors",
 ]
@@ -2331,6 +2332,7 @@ dependencies = [
  "tensorfold-cuda",
  "tensorfold-engine",
  "tensorfold-lanes",
+ "tensorfold-living",
  "tensorfold-metal",
  "tensorfold-safetensors",
 ]
@@ -2404,6 +2406,7 @@ dependencies = [
  "tensorfold-engine",
  "tensorfold-hip",
  "tensorfold-lanes",
+ "tensorfold-living",
  "tensorfold-metal",
  "tensorfold-qwen27",
  "tensorfold-safetensors",
