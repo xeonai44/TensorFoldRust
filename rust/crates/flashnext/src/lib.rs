@@ -60,6 +60,7 @@ pub mod cuda_projection_load;
 pub mod cuda_widths;
 pub mod cuda_window_graph;
 pub mod cuda_prompt_wt;
+pub mod cuda_head;
 pub mod cuda_heads;
 pub mod cuda_pages;
 pub mod cuda_scratch_sizes;
@@ -179,6 +180,7 @@ pub mod window_config;
 
 pub mod fsr_layout;
 pub mod replay_buffers;
+pub mod session;
 pub mod rows_load;
 pub mod sample;
 pub mod session_binding;
