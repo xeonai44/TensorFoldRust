@@ -16,6 +16,9 @@ use std::sync::Arc;
 
 #[derive(Debug)]
 pub enum OpenError {
+    /// A whole-checkpoint save is unresolved; reopening stays closed
+    /// (upstream checkpoint.zig:93 save_guard.check).
+    CheckpointSaveUncertain,
     /// The checkpoint directory has no safetensors to serve.
     NoShards,
     /// The index names a shard file that is not in the folder.
@@ -32,6 +35,7 @@ pub enum OpenError {
 impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            OpenError::CheckpointSaveUncertain => f.write_str("CheckpointSaveUncertain"),
             OpenError::NoShards => f.write_str("the model folder has no safetensors files"),
             OpenError::MissingShard(name) => write!(f, "the weight map names {} but the folder does not hold it", name),
             OpenError::LeftoverShard(name) => write!(f, "{} is a model safetensors file the index does not name", name),
@@ -275,6 +279,7 @@ impl Checkpoint {
     }
 
     pub fn open(dir: &Path) -> Result<Checkpoint, OpenError> {
+        crate::save_guard::check(dir).map_err(|_| OpenError::CheckpointSaveUncertain)?;
         let shard_paths = shard_files(dir)?;
         let mut shards = Vec::with_capacity(shard_paths.len());
         for path in shard_paths {
@@ -293,6 +298,7 @@ impl Checkpoint {
     /// The prefix-filtered open: only the entries naming `prefix` load.
     /// Upstream: checkpoint.zig's `openModelPrefix`.
     pub fn open_prefix(dir: &Path, prefix: &str) -> Result<Checkpoint, OpenError> {
+        crate::save_guard::check(dir).map_err(|_| OpenError::CheckpointSaveUncertain)?;
         let shard_paths = shard_files(dir)?;
         let mut shards = Vec::with_capacity(shard_paths.len());
         for path in shard_paths {

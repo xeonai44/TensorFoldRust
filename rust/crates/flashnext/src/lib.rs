@@ -110,6 +110,7 @@ pub mod hybrid_hc_sources;
 pub mod hybrid_ple_source;
 pub mod hybrid_sources;
 pub mod index;
+pub mod living;
 #[cfg(target_os = "macos")]
 pub mod lane_w;
 #[cfg(target_os = "macos")]

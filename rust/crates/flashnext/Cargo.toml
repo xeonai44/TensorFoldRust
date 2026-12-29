@@ -11,6 +11,7 @@ tensorfold-core = { path = "../core" }
 tensorfold-hip = { path = "../hip" }
 tensorfold-safetensors = { path = "../safetensors" }
 tensorfold-lanes = { path = "../lanes" }
+tensorfold-living = { path = "../living" }
 serde_json.workspace = true
 sha2.workspace = true
 

@@ -120,7 +120,7 @@ pub fn bake(dir: &Path, edits: &[Replacement<'_>]) -> Result<(), ShardEditError>
     for (shard, list) in &shards {
         let path = dir.join(shard);
         if !in_place(&path, list)? {
-            grown += rewrite(&path, list)?;
+            grown += rewrite_refs(&path, list)?;
         }
     }
     if let Some(ix) = &index {
@@ -165,6 +165,157 @@ pub fn bake(dir: &Path, edits: &[Replacement<'_>]) -> Result<(), ShardEditError>
     }
     write_json(&config_path, &config)?;
     Ok(())
+}
+
+/// `edits` of any size into `dir`'s shards (in place if sizes hold, else
+/// rewritten whole), the index total updated (upstream shard_edit.zig:105
+/// grow).
+///
+/// # Errors
+/// Malformed replacements, index or shard shape, a missing tensor, or I/O.
+pub fn grow(dir: &Path, edits: &[Replacement<'_>]) -> Result<(), ShardEditError> {
+    for r in edits {
+        if r.bytes.len() != numel(r.shape) * r.dtype.size() {
+            return Err(ShardEditError::BadReplacement);
+        }
+    }
+    let index_path = dir.join(INDEX_NAME);
+    let index: Option<Value> = match fs::read_to_string(&index_path) {
+        Ok(text) => Some(serde_json::from_str(&text).map_err(|_| ShardEditError::BadIndex)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    if let Some(ix) = &index {
+        crate::checkpoint_names::plain_weight_map(ix).map_err(|_| ShardEditError::BadIndex)?;
+    }
+    let mut shards: Vec<(String, Vec<&Replacement>)> = Vec::new();
+    for r in edits {
+        let shard = match &index {
+            Some(ix) => field(field(ix, "weight_map")?, r.name)?
+                .as_str()
+                .ok_or(ShardEditError::BadIndex)?
+                .to_string(),
+            None => SINGLE_NAME.to_string(),
+        };
+        match shards.iter_mut().find(|(s, _)| *s == shard) {
+            Some((_, list)) => list.push(r),
+            None => shards.push((shard, vec![r])),
+        }
+    }
+    let mut grown: i64 = 0;
+    for (shard, list) in &shards {
+        let path = dir.join(shard);
+        if !in_place(&path, list)? {
+            grown += rewrite_refs(&path, list)?;
+        }
+    }
+    if let Some(ix) = &index {
+        if grown != 0 {
+            let mut root = ix.clone();
+            if let Some(size) = root
+                .get_mut("metadata")
+                .and_then(Value::as_object_mut)
+                .and_then(|m| m.get_mut("total_size"))
+            {
+                if let Some(n) = size.as_i64() {
+                    *size = Value::from(n + grown);
+                }
+            }
+            write_json(&index_path, &root)?;
+        }
+    }
+    Ok(())
+}
+
+/// One shard rewritten with `edits`, tensors in their old order at
+/// contiguous offsets; returns the bytes it gained (upstream
+/// shard_edit.zig:246 rewrite).
+///
+/// # Errors
+/// A missing tensor, a malformed shard, or the staged write's refusal.
+pub fn rewrite(path: &Path, edits: &[Replacement<'_>]) -> Result<i64, ShardEditError> {
+    let refs: Vec<&Replacement<'_>> = edits.iter().collect();
+    rewrite_refs(path, &refs)
+}
+
+/// config.json in `dir` with each of `ints` set, every other key as it was
+/// (upstream shard_edit.zig:140 setConfig).
+///
+/// # Errors
+/// A malformed or missing config.json, or its write's refusal.
+pub fn set_config(dir: &Path, ints: &[(&str, i64)]) -> Result<(), ShardEditError> {
+    set_config_in(dir, None, ints)
+}
+
+/// config.json in `dir` with each of `ints` set inside the object `scope`
+/// names (`None`: the top level), as [`set_config`] (upstream
+/// shard_edit.zig:145 setConfigIn).
+///
+/// # Errors
+/// A malformed or missing config.json, a missing scope, or its write's
+/// refusal.
+pub fn set_config_in(
+    dir: &Path,
+    scope: Option<&str>,
+    ints: &[(&str, i64)],
+) -> Result<(), ShardEditError> {
+    let path = dir.join("config.json");
+    let text = fs::read_to_string(&path)?;
+    let mut config: Value = serde_json::from_str(&text).map_err(|_| ShardEditError::BadConfig)?;
+    if !config.is_object() {
+        return Err(ShardEditError::BadConfig);
+    }
+    let object = match scope {
+        Some(name) => config
+            .get_mut(name)
+            .and_then(Value::as_object_mut)
+            .ok_or(ShardEditError::BadConfig)?,
+        None => config.as_object_mut().ok_or(ShardEditError::BadConfig)?,
+    };
+    for (key, value) in ints {
+        object.insert((*key).to_string(), Value::from(*value));
+    }
+    write_json(&path, &config)
+}
+
+/// An integer of `dir`'s config.json, or None when it has none (upstream
+/// shard_edit.zig:161 configInt).
+///
+/// # Errors
+/// A malformed or missing config.json, or a non-integer value.
+pub fn config_int(dir: &Path, key: &str) -> Result<Option<i64>, ShardEditError> {
+    config_int_in(dir, None, key)
+}
+
+/// An integer of the object `scope` names in `dir`'s config.json (`None`:
+/// the top level), or None when it has none (upstream shard_edit.zig:166
+/// configIntIn).
+///
+/// # Errors
+/// A malformed or missing config.json, a missing scope, or a non-integer
+/// value.
+pub fn config_int_in(
+    dir: &Path,
+    scope: Option<&str>,
+    key: &str,
+) -> Result<Option<i64>, ShardEditError> {
+    let path = dir.join("config.json");
+    let text = fs::read_to_string(&path)?;
+    let config: Value = serde_json::from_str(&text).map_err(|_| ShardEditError::BadConfig)?;
+    if !config.is_object() {
+        return Err(ShardEditError::BadConfig);
+    }
+    let object = match scope {
+        Some(name) => config
+            .get(name)
+            .and_then(Value::as_object)
+            .ok_or(ShardEditError::BadConfig)?,
+        None => config.as_object().ok_or(ShardEditError::BadConfig)?,
+    };
+    match object.get(key) {
+        None => Ok(None),
+        Some(v) => v.as_i64().map(Some).ok_or(ShardEditError::BadConfig),
+    }
 }
 
 /// `edits` over their tensors in place, each keeping its dtype and size;
@@ -279,25 +430,30 @@ fn in_place(path: &Path, edits: &[&Replacement<'_>]) -> Result<bool, ShardEditEr
         }
         places.push(data_start + e.start);
     }
-    let fd = fs::OpenOptions::new().write(true).open(path)?;
+    let fd = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(|_| ShardEditError::ShardWrite)?;
     for (r, at) in edits.iter().zip(&places) {
         let mut done = 0usize;
         while done < r.bytes.len() {
-            let n = fd.write_at(&r.bytes[done..], (at + done) as u64)?;
+            let n = fd
+                .write_at(&r.bytes[done..], (at + done) as u64)
+                .map_err(|_| ShardEditError::ShardWrite)?;
             if n == 0 {
                 return Err(ShardEditError::ShardWrite);
             }
             done += n;
         }
     }
-    fd.sync_all()?;
+    fd.sync_all().map_err(|_| ShardEditError::ShardWrite)?;
     Ok(true)
 }
 
 /// One shard rewritten with `edits`, tensors in their old order at
 /// contiguous offsets; returns the bytes it gained (upstream
 /// shard_edit.zig:105 rewrite).
-fn rewrite(path: &Path, edits: &[&Replacement<'_>]) -> Result<i64, ShardEditError> {
+fn rewrite_refs(path: &Path, edits: &[&Replacement<'_>]) -> Result<i64, ShardEditError> {
     let file = fs::File::open(path)?;
     let map = unsafe { Mmap::map(&file)? };
     let st = SafeTensors::parse(&map).map_err(|_| ShardEditError::BadSafetensors)?;
