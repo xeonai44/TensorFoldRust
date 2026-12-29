@@ -265,6 +265,9 @@ pub struct Fake {
     pub warm_images: bool,
     /// The last verify's rows, for test clocks (fake.zig:86 last_rows).
     pub last_rows: usize,
+    /// The head gives its held chain back as alternatives (upstream
+    /// `fake.zig:78  ranked`), so suffix-match grafts can read it.
+    pub ranked: bool,
     /// Upstream target flags copied by wrappers (`backend.zig:84-94`).
     pub first_before_draft: bool,
     pub defer_lone_draft: bool,
@@ -359,6 +362,7 @@ impl Default for Fake {
             memory_lanes: None,
             warm_images: true,
             last_rows: 0,
+            ranked: false,
             first_before_draft: false,
             defer_lone_draft: false,
             keep_full_lone: false,
@@ -387,6 +391,12 @@ impl Fake {
     /// The live lanes' count (upstream's `target.lanes.count()` reads).
     pub fn lanes_count(&self) -> usize {
         self.lanes.len()
+    }
+
+    /// Verify rounds the fake ran (upstream tests read `target.rounds`
+    /// directly; the Rust field is private, so this is the test accessor).
+    pub fn rounds(&self) -> u64 {
+        self.rounds
     }
 
     /// A test seam reading a stream's fake lane (upstream tests reach
@@ -1183,6 +1193,36 @@ impl Backend for Fake {
             ready: None,
             normalized: None,
         })
+    }
+
+    fn has_alternatives(&self) -> bool {
+        true
+    }
+
+    /// Upstream: `fake.zig:413  fn alternatives`.
+    fn alternatives(
+        &mut self,
+        s: *mut Stream<'_>,
+        out: &mut [crate::backend::Alternative],
+    ) -> Result<usize, Error> {
+        if !self.ranked {
+            return Ok(0);
+        }
+        let held = self
+            .lanes
+            .get(&(s as usize))
+            .map_or(&[][..], |lane| lane.held.as_slice());
+        let n = out.len().min(held.len());
+        for (o, &t) in out[..n].iter_mut().zip(held[..n].iter()) {
+            o.tokens = [
+                t,
+                (t + 1) % VOCAB,
+                (t + 2) % VOCAB,
+                (t + 3) % VOCAB,
+            ];
+            o.probs = [0.5, 0.2, 0.1, 0.1];
+        }
+        Ok(n)
     }
 
     fn release(&mut self, s: *mut Stream<'_>) {

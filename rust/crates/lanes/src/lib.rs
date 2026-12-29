@@ -162,6 +162,8 @@ pub(crate) mod preempt_fake;
 #[cfg(test)]
 mod lone_costs_test;
 #[cfg(test)]
+mod deep_chain_test;
+#[cfg(test)]
 mod memory_pressure;
 #[cfg(test)]
 mod prompt_cache_others_test;
