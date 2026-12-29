@@ -345,6 +345,9 @@ pub struct Stream<'a> {
     /// Prompt tokens the backend restored from `reuse` (its prompt pass started
     /// there).
     pub cached: u32,
+    /// A restored stream's pass re-ran the kept rows from here (upstream
+    /// `stream.zig:206  rebuilt`): a fresh_only drafter's taps.
+    pub rebuilt: Option<u32>,
     /// The backend's account of why it resumed no deeper (stream.zig:207
     /// cache_why).
     pub cache_why: Option<tensorfold_core::why::Why>,
@@ -523,6 +526,7 @@ impl<'a> Stream<'a> {
             key: spec.key,
             cache_salt: spec.cache_salt,
             cached: 0,
+            rebuilt: None,
             cache_why: None,
             reuse_failed: false,
             reuse_error: None,
