@@ -208,10 +208,9 @@ impl<'a> Drafted<'a> {
     /// Where the target's prompt pass started: the restore, or below it where
     /// the pass re-ran the kept rows.
     ///
-    /// Upstream: `drafted.zig:165  fn passFrom`. The port's `Stream` has only
-    /// `cached`, so a re-run below the restore is not told apart.
+    /// Upstream: `drafted.zig:165  fn passFrom`.
     fn pass_from(s: &Stream<'_>) -> u32 {
-        s.cached
+        s.rebuilt.unwrap_or(s.cached)
     }
 
     /// A fresh_only drafter's slot holds no restored row: unless the pass
@@ -579,7 +578,9 @@ impl<'a> Drafted<'a> {
                 start,
                 follow: &self.pending_follow[i..][..1],
                 rows: None,
-                prompt: false,
+                // upstream's deferred last-prompt-row literal keeps Absorb's
+                // default `prompt = true` (drafted.zig:398)
+                prompt: true,
                 propose,
                 offered: 0,
             });
@@ -652,6 +653,46 @@ impl<'a> Drafted<'a> {
         );
         Ok(())
     }
+
+    /// A test's view of a stream's wrapper lane (upstream tests read
+    /// `x.lanes.getPtr(s)` directly).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn lane_for_test(&self, s: *const Stream<'_>) -> Option<DraftedLaneTest> {
+        self.lanes.get(&(s as usize)).map(|l| DraftedLaneTest {
+            rows: l.rows,
+            filler: l.filler,
+            tree_first: l.tree_first,
+            offered: l.offered,
+            stepped: l.stepped,
+        })
+    }
+
+    /// A test's replacement of a stream's wrapper lane fields (upstream
+    /// tests assign `.{}` into `x.lanes.getPtr(s)`).
+    #[doc(hidden)]
+    pub fn set_lane_for_test(&mut self, s: *const Stream<'_>, v: DraftedLaneTest) -> bool {
+        let Some(lane) = self.lanes.get_mut(&(s as usize)) else {
+            return false;
+        };
+        lane.rows = v.rows;
+        lane.filler = v.filler;
+        lane.tree_first = v.tree_first;
+        lane.offered = v.offered;
+        lane.stepped = v.stepped;
+        true
+    }
+}
+
+/// The wrapper lane fields upstream tests read and write directly.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DraftedLaneTest {
+    pub rows: bool,
+    pub filler: u32,
+    pub tree_first: Option<u32>,
+    pub offered: u32,
+    pub stepped: Option<u64>,
 }
 
 impl<'a> Backend for Drafted<'a> {
@@ -681,12 +722,59 @@ impl<'a> Backend for Drafted<'a> {
         self.target.first(s, position)
     }
 
+    fn first_before_draft(&self) -> bool {
+        self.target.first_before_draft() || self.drafter.lazy()
+    }
+
+    fn keep_full_lone(&self) -> bool {
+        self.target.keep_full_lone()
+    }
+
+    fn penalties(&self) -> bool {
+        self.target.penalties()
+    }
+
+    fn warm_images(&self) -> bool {
+        self.target.warm_images()
+    }
+
+    fn chunk_invariant(&self) -> bool {
+        self.target.chunk_invariant()
+    }
+
+    fn has_cancel_prefill(&self) -> bool {
+        self.target.has_cancel_prefill()
+    }
+
+    fn has_first_row(&self) -> bool {
+        self.first_rows
+    }
+
+    fn has_first_masked(&self) -> bool {
+        self.target.has_first_masked()
+    }
+
+    fn has_held(&self) -> bool {
+        true
+    }
+
+    fn has_probabilities(&self) -> bool {
+        true
+    }
+
+    fn has_tree(&self) -> bool {
+        true
+    }
+
     fn first_masked(
         &mut self,
         s: *mut Stream<'_>,
         position: u64,
         mask: &[u32],
     ) -> Result<u64, Error> {
+        if !self.target.has_first_masked() {
+            return Err(Error::Backend("StructuresUnsupported".into()));
+        }
         self.target.first_masked(s, position, mask)
     }
 
@@ -927,8 +1015,13 @@ impl<'a> Backend for Drafted<'a> {
         }
     }
 
-    fn probabilities(&mut self, _s: *mut Stream<'_>, _out: &mut [f64]) -> Result<bool, Error> {
-        Ok(false)
+    /// Each held draft's chance from the drafter when the stream has a lane;
+    /// false when it has none (`drafted.zig:440  fn probabilities`).
+    fn probabilities(&mut self, s: *mut Stream<'_>, out: &mut [f64]) -> Result<bool, Error> {
+        if !self.lanes.contains_key(&(s as usize)) {
+            return Ok(false);
+        }
+        self.drafter.chances(s, out)
     }
 
     fn tree(&mut self, _s: *mut Stream<'_>) -> Result<Option<Held>, Error> {

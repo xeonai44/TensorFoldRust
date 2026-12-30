@@ -66,6 +66,7 @@ members = [
     "crates/muse_spark",
     "crates/ricursive",
     "crates/kolibri1",
+    "crates/maxwell",
 ]
 
 [workspace.package]

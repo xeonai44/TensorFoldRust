@@ -248,11 +248,16 @@ pub fn generate<T: crate::draft_iface::Target>(
 mod tests {
     use super::*;
     use crate::draft_branches::{BranchError, Chains, Resolver, Segment as BranchSegment};
+    use crate::draft_costs;
     use crate::draft_dspark::Shape;
     use crate::draft_iface::{Segment, Taps, Target};
-    use crate::draft_twin::{Dims, Twin};
+    use crate::draft_lanes::{Lanes, Options};
+    use crate::draft_twin::{Dims, Drafter, Twin};
     use crate::draft_tree;
-    use tensorfold_lanes::LogprobRow;
+    use tensorfold_core::contract::zig_random::Random;
+    use tensorfold_lanes::accept::accept_path;
+    use tensorfold_lanes::sampling::Sampling as LanesSampling;
+    use tensorfold_lanes::{Config, Engine, FixedClock, LogprobRow, Spec, Stream};
 
     fn to_engine(s: Option<tensorfold_lanes::sampling::Sampling>) -> Option<tensorfold_lanes::Sampling> {
         s.map(|s| tensorfold_lanes::Sampling {
@@ -511,5 +516,316 @@ mod tests {
         propose_once(&mut o, &mut drafts, &mut conf, off);
         assert_eq!(1, o.off_anchor);
         assert_eq!([2, 3, 4], drafts);
+    }
+
+    fn engine_sampling(s: Option<LanesSampling>) -> Option<tensorfold_lanes::Sampling> {
+        s.map(|s| tensorfold_lanes::Sampling {
+            seed: s.seed,
+            temperature: s.temperature,
+            top_p: s.top_p,
+            top_k: s.top_k,
+            min_p: s.min_p,
+        })
+    }
+
+    /// One stream through lanes over `target` with the twin's DSpark and the
+    /// tree settings (`branches_test.zig:88 runLanes`).
+    #[allow(clippy::too_many_arguments)]
+    fn run_lanes_target<'a, T: Target>(
+        target: &'a mut T,
+        drafter: &'a mut Drafter,
+        prompt: &[u32],
+        max_new: u32,
+        smp: Option<LanesSampling>,
+        set: draft_tree::Settings,
+    ) -> Result<(Vec<u32>, u64, u64, u64, u64), tensorfold_lanes::Error> {
+        let costs = draft_costs::defaults(64);
+        let opts = Options {
+            shape: drafter.shape,
+            siblings: set.siblings,
+            sib_rows: set.sib_rows,
+            dup: set.dup,
+            slots: 1,
+            ..Options::default()
+        };
+        let mut lanes = Lanes::init(target, drafter.pass(), costs, opts)?;
+        let facts = lanes.model(64)?;
+        let cfg = Config::new(&facts.as_model(), 16, 15)?;
+        let mut clock = FixedClock::default();
+        let trim = lanes.attach();
+        let (out, drafted, accepted) = {
+            let mut engine = Engine::init(&cfg, &mut lanes, &mut clock);
+            engine.trim = trim;
+            let mut spec = Spec::new("s", prompt, max_new);
+            spec.sampling = engine_sampling(smp);
+            let mut s = Box::new(Stream::init(spec));
+            let ptr = &mut *s as *mut Stream<'_>;
+            // SAFETY: boxed, unmoved stream alive until the engine drops.
+            unsafe { engine.add_stream(ptr) }?;
+            while engine.active_count() > 0 {
+                engine.step()?;
+            }
+            (s.emitted().to_vec(), engine.drafted, engine.accepted)
+        };
+        let trees = lanes.trees();
+        let sib_wins = lanes.sib_wins();
+        Ok((out, drafted, accepted, trees, sib_wins))
+    }
+
+    struct LanesStats {
+        out: Vec<u32>,
+        drafted: u64,
+        accepted: u64,
+        trees: u64,
+        sib_wins: u64,
+        chains: u64,
+    }
+
+    /// One stream through lanes with the twin's DSpark and first-position
+    /// siblings, over the native or chain-only target
+    /// (`branches_test.zig:88 runLanes`).
+    fn run_lanes(
+        prompt: &[u32],
+        max_new: u32,
+        smp: Option<LanesSampling>,
+        set: draft_tree::Settings,
+        chain_only: bool,
+    ) -> Result<LanesStats, tensorfold_lanes::Error> {
+        let dims = Dims::default();
+        if chain_only {
+            let twin = Twin::new(dims, 2);
+            let mut drafter = Drafter::new(&twin, 2);
+            let mut ct = ChainTwin {
+                twin,
+                res: std::array::from_fn(|_| Resolver::default()),
+            };
+            let (out, drafted, accepted, trees, sib_wins) =
+                run_lanes_target(&mut ct, &mut drafter, prompt, max_new, smp, set)?;
+            let chains = ct.res[0].stats.chains;
+            Ok(LanesStats {
+                out,
+                drafted,
+                accepted,
+                trees,
+                sib_wins,
+                chains,
+            })
+        } else {
+            let mut twin = Twin::new(dims, 2);
+            let mut drafter = Drafter::new(&twin, 2);
+            let (out, drafted, accepted, trees, sib_wins) =
+                run_lanes_target(&mut twin, &mut drafter, prompt, max_new, smp, set)?;
+            Ok(LanesStats {
+                out,
+                drafted,
+                accepted,
+                trees,
+                sib_wins,
+                chains: 0,
+            })
+        }
+    }
+
+    /// Mirrors `branches_test.zig:119` test "trees resolved as chains: the
+    /// native tree window's rounds, the serial decode".
+    #[test]
+    fn trees_resolved_as_chains_the_native_tree_windows_rounds_the_serial_decode() {
+        let p1 = [3u32, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3, 2, 3, 8, 4];
+        let p2 = [2u32, 7, 1, 8, 2, 8, 1, 8, 2, 8, 4, 5, 9, 0, 4, 5];
+        let p3 = [10u32, 20, 30, 40, 10, 20, 30, 40, 10, 20, 30];
+        let hot = LanesSampling {
+            seed: 11,
+            temperature: 0.8,
+            top_k: 0,
+            top_p: 0.9,
+            ..LanesSampling::default()
+        };
+        let sets = [
+            draft_tree::Settings {
+                siblings: 2,
+                sib_rows: 4,
+                dup: draft_tree::Dup::default(),
+            },
+            draft_tree::Settings {
+                siblings: 2,
+                ..draft_tree::Settings::default()
+            },
+            draft_tree::Settings {
+                siblings: 3,
+                sib_rows: 6,
+                ..draft_tree::Settings::default()
+            },
+        ];
+        let mut trees = 0u64;
+        let mut wins = 0u64;
+        for prompt in [&p1[..], &p2[..], &p3[..]] {
+            for set in sets {
+                for smp in [None, Some(hot)] {
+                    let native = run_lanes(prompt, 70, smp, set, false).unwrap();
+                    let mine = run_lanes(prompt, 70, smp, set, true).unwrap();
+                    let serial = Twin::new(Dims::default(), 1)
+                        .serial(0, prompt, 70, smp, None)
+                        .unwrap();
+                    assert_eq!(serial, mine.out);
+                    assert_eq!(native.out, mine.out);
+                    assert_eq!(native.drafted, mine.drafted);
+                    assert_eq!(native.accepted, mine.accepted);
+                    assert_eq!(native.trees, mine.trees);
+                    assert_eq!(native.sib_wins, mine.sib_wins);
+                    assert_eq!(0, native.chains);
+                    trees += mine.trees;
+                    wins += mine.sib_wins;
+                }
+            }
+        }
+        assert!(trees > 0 && wins > 0);
+    }
+
+    /// The twin's own tree window over the rows, dropped after (the slot
+    /// unchanged; `branches_test.zig:227 nativeWindow`).
+    fn native_window(
+        t: &mut Twin,
+        start: u64,
+        tokens: &[u32],
+        parents: &[i32],
+        draws: &[u64],
+        out: &mut [u32],
+    ) -> Result<(), tensorfold_lanes::Error> {
+        let mut rows: [LogprobRow; 0] = [];
+        let mut segs = [Segment {
+            slot: 0,
+            start,
+            tokens,
+            parents: Some(parents),
+            draws,
+            sampling: None,
+            masks: &[],
+            logprobs: None,
+            logrows: &mut rows,
+        }];
+        let mut outs = [vec![0u32; tokens.len()]];
+        t.window(&mut segs, &mut outs)?;
+        out.copy_from_slice(&outs[0]);
+        t.drop(0);
+        Ok(())
+    }
+
+    /// The resolver's tree window over the chain-only target.
+    #[allow(clippy::too_many_arguments)]
+    fn chain_window(
+        t: &mut Twin,
+        res: &mut Resolver,
+        start: u64,
+        tokens: &[u32],
+        parents: &[i32],
+        draws: &[u64],
+        out: &mut [u32],
+    ) -> Result<(), BranchError> {
+        let mut logrows: [LogprobRow; 0] = [];
+        let mut seg = BranchSegment {
+            slot: 0,
+            start,
+            tokens,
+            parents: Some(parents),
+            draws,
+            sampling: None,
+            logprobs: None,
+            logrows: &mut logrows,
+        };
+        let mut ch = TwinChains { twin: t };
+        res.window(&mut ch, &mut seg, out)
+    }
+
+    /// Zig's `r.float(f32)` threshold draw: a uniform `[0, 1)` f32 from one
+    /// 32-bit xoshiro draw (the port's `zig_random::Random` has `float` f64,
+    /// `u32`, and the bounded integer methods).
+    fn float32(r: &mut Random) -> f32 {
+        (f64::from(r.u32()) / 4_294_967_296.0) as f32
+    }
+
+    /// Mirrors `branches_test.zig:176` test "any tree shape: the resolver's
+    /// accepted path and its choices equal the tree window's".
+    #[test]
+    fn any_tree_shape_the_resolvers_accepted_path_and_its_choices_equal_the_tree_windows() {
+        let mut rng = Random::new(42);
+        let dims = Dims::default();
+        let mut t = Twin::new(dims, 2);
+        let prompt = [5u32, 9, 2, 6, 5, 3, 5, 8];
+        t.run_prefill(0, &prompt, None, prompt.len() as u64).unwrap();
+        let mut start: u64 = prompt.len() as u64;
+        let mut res = Resolver::default();
+        for _ in 0..200 {
+            let n = 2 + rng.uint_less_than_usize(13); // intRangeAtMost(usize, 2, 14)
+            let mut parents = [-1i32; 16];
+            let mut depth = [0u64; 16];
+            let mut tokens = [0u32; 16];
+            let mut draws = [0u64; 16];
+            let mut native = [0u32; 16];
+            parents[0] = -1;
+            depth[0] = 0;
+            tokens[0] = rng.uint_less_than_u32(dims.vocab);
+            for row in 1..n {
+                parents[row] = rng.uint_less_than_usize(row) as i32;
+                depth[row] = depth[parents[row] as usize] + 1;
+            }
+            for row in 0..n {
+                draws[row] = start + depth[row] + 1;
+            }
+            // tokens row by row: often the parent's choice (from the tree
+            // window over the rows so far), so paths branch
+            for row in 1..n {
+                if float32(&mut rng) < 0.65 {
+                    native_window(
+                        &mut t,
+                        start,
+                        &tokens[..row],
+                        &parents[..row],
+                        &draws[..row],
+                        &mut native[..row],
+                    )
+                    .unwrap();
+                    tokens[row] = native[parents[row] as usize];
+                } else {
+                    tokens[row] = rng.uint_less_than_u32(dims.vocab);
+                }
+            }
+            native_window(
+                &mut t,
+                start,
+                &tokens[..n],
+                &parents[..n],
+                &draws[..n],
+                &mut native[..n],
+            )
+            .unwrap();
+            let want = accept_path(&tokens[..n], &parents[..n], &native[..n]);
+            let mut mine = [0u32; 16];
+            chain_window(
+                &mut t,
+                &mut res,
+                start,
+                &tokens[..n],
+                &parents[..n],
+                &draws[..n],
+                &mut mine[..n],
+            )
+            .unwrap();
+            let path = accept_path(&tokens[..n], &parents[..n], &mine[..n]);
+            assert_eq!(want, path);
+            for &row in &path {
+                assert_eq!(native[row as usize], mine[row as usize]);
+            }
+            // the path kept: the slot moves on by its rows, the taps map them
+            // to the chain's first rows
+            let k = res.keep(&path).unwrap();
+            let rows: Vec<u32> = (0..=k).collect();
+            t.keep(0, &rows).unwrap();
+            let map = res.map().unwrap();
+            for (i, &row) in path.iter().enumerate() {
+                assert_eq!(i as u32, map[row as usize]);
+            }
+            start += path.len() as u64;
+        }
+        assert!(res.stats.deep > 0); // branches below row 0 re-ran their path's rows
     }
 }
