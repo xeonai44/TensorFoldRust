@@ -111,8 +111,7 @@ pub fn estimate(startup: &Table, samples: &Table, rows: usize, overhead: f64) ->
         }
     }
     if let Some(width) = nearest {
-        let price = samples.get(width as i64 - 1).expect("nearest sample")
-            + base
+        let price = samples.get(width as i64 - 1).expect("nearest sample") + base
             - startup.get(width as i64).expect("nearest startup");
         if usable(Some(price)) {
             return Some(price);
@@ -272,10 +271,7 @@ pub const CARRY_MOST: u64 = 256;
 
 /// The kept calibration a stream starts from and leaves: its sampling mode's,
 /// at its prompt's band, whatever its reply (lone_costs.zig:153 slot).
-pub fn slot<'a>(
-    kept: &'a mut [[Option<Kept>; BANDS]; 2],
-    s: &Stream<'_>,
-) -> &'a mut Option<Kept> {
+pub fn slot<'a>(kept: &'a mut [[Option<Kept>; BANDS]; 2], s: &Stream<'_>) -> &'a mut Option<Kept> {
     &mut kept[usize::from(s.sampling.is_some())][band(s.prompt_len)]
 }
 
@@ -524,7 +520,10 @@ pub fn trial(s: &Stream<'_>, chances: &[f64], rows: u32) -> Trial {
             continue;
         }
         let ms = ms.expect("usable");
-        if out.best.is_none_or(|best| expected / ms > best.expected / best.ms) {
+        if out
+            .best
+            .is_none_or(|best| expected / ms > best.expected / best.ms)
+        {
             out.best = Some(Best { expected, ms });
         }
     }
@@ -590,3 +589,228 @@ pub fn observe(s: &mut Stream<'_>, requested: Option<u32>, rows: usize, ms: f64)
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use crate::FixedClock;
+    use crate::config::{Config, Model};
+    use crate::depth::State;
+    use crate::engine::Engine;
+    use crate::fake::Fake;
+    use crate::stream::{Spec, Stream};
+    use crate::windows as win;
+
+    /// The backoff walks' stream: every prior rate one, as upstream's
+    /// `@memset(rule.rates(win.who(&s)), 1)` sets (`lone_backoff_test.zig:15`).
+    fn seed_rates(e: &Engine<'_>, s: &mut Stream<'_>) {
+        let n = e.rule.prior.len().min((e.rule.most_drafts as usize).max(1));
+        s.depth = Some(State {
+            p: vec![1.0; n],
+            rounds: 0,
+            plain: None,
+            wait: None,
+            ms: None,
+            copy_ms: None,
+            copy_rounds: 0,
+            last: None,
+            probe: None,
+            copy_plain: None,
+            copy_wait: None,
+            copy_band: None,
+        });
+    }
+
+    fn observe(e: &mut Engine<'_>, drafts: i64, ms: f64, s: &mut Stream<'_>) {
+        // Safety: the stream is live and owned by the test.
+        let who = unsafe { win::who(s as *mut Stream<'_>) };
+        e.rule.observe_cost(drafts, ms, false, Some(who)).unwrap();
+    }
+
+    fn base_model<'a>() -> Model<'a> {
+        Model {
+            exact_width: 64,
+            mtp: true,
+            speculate: true,
+            drafts: 63,
+            plain_guard: true,
+            draft_probabilities: true,
+            hidden_rows: true,
+            batch_rows: 128,
+            lone_cost_tile: 16,
+            ..Model::default()
+        }
+    }
+
+    fn head_plan<'s>(stream: *mut Stream<'s>, tokens: &'static [u32]) -> win::Plan<'s> {
+        win::Plan {
+            stream,
+            position: 1,
+            kind: win::Kind::Head,
+            held: 0,
+            cost_probe_rows: None,
+            probe_rows: None,
+            tokens,
+            forced: &[],
+            parents: None,
+            branch_from: 0,
+            tried: false,
+            recalled: false,
+            lanes: None,
+            masks: &[],
+            context_copy: false,
+            copy_trusted: true,
+            deferred_copy: &[],
+            grammar_from: 0,
+            graft_recalled: &[],
+        }
+    }
+
+    /// Upstream: `lone_backoff_test.zig:9  fn trials`.
+    fn trials(costs: &[f64], waits: &[u64]) {
+        let model = base_model();
+        let mut cfg = Config::new(&model, 64, 63).unwrap();
+        for rows in 1..65 {
+            cfg.shared_costs
+                .put(rows, if rows <= 16 { 10.0 } else { 80.0 });
+        }
+        let mut target = Fake::new();
+        let mut clock = FixedClock::default();
+        let mut e = Engine::init(&cfg, &mut target, &mut clock);
+        e.alone = true;
+        let mut s = Stream::init(Spec::new("backoff", &[3], 8192));
+        seed_rates(&e, &mut s);
+        observe(&mut e, 0, 20.0, &mut s);
+        observe(&mut e, 15, 20.0, &mut s);
+        let tokens: &'static [u32] = Box::leak(vec![7u32; 63].into_boxed_slice());
+        for (i, (&ms, &wait)) in costs.iter().zip(waits.iter()).enumerate() {
+            s.rounds = s.cost_probe_after;
+            let rows = 32 + 16 * i;
+            let ptr: *mut Stream<'_> = &mut s;
+            let mut p = [head_plan(ptr, &tokens[..rows - 1])];
+            win::allocate(&mut e, &mut p).unwrap();
+            assert_eq!(p[0].cost_probe_rows, Some(rows as u32));
+            observe(&mut e, (rows - 1) as i64, ms, &mut s);
+            s.rounds += 1;
+            crate::lone_costs::observe(&mut s, p[0].cost_probe_rows, rows, ms);
+            assert_eq!(s.rounds + wait, s.cost_probe_after);
+            s.rounds = s.cost_probe_after - 1;
+            assert_eq!(crate::lone_costs::probe(&e, &p[0], None), None);
+        }
+    }
+
+    /// Upstream: `lone_backoff_test.zig:39` test "lone backoff: different widths
+    /// have independent loss spacing and a winning trial resets its own".
+    #[test]
+    fn different_widths_have_independent_loss_spacing_and_a_winning_trial_resets_its_own() {
+        trials(&[80.0, 120.0, 60.0], &[16, 16, 8]);
+    }
+
+    /// Upstream: `lone_backoff_test.zig:43` test "lone backoff: a narrow expected
+    /// advantage must repay the entire trial before another probe".
+    #[test]
+    fn a_narrow_expected_advantage_must_repay_the_entire_trial_before_another_probe() {
+        // Expected 16/20 beats 32/40.5: a 0.25 ms saving needs 162 rounds to
+        // cover 40.5 ms.
+        trials(&[40.5], &[162]);
+    }
+
+    /// Upstream: `lone_backoff_test.zig:47  fn recovered`.
+    fn recovered(losses: usize, ordinary_first: bool) {
+        let model = base_model();
+        let mut cfg = Config::new(&model, 64, 63).unwrap();
+        for rows in 1..65 {
+            cfg.shared_costs.put(
+                rows,
+                if rows <= 16 {
+                    10.0
+                } else if ordinary_first {
+                    20.0
+                } else {
+                    80.0
+                },
+            );
+        }
+        let mut target = Fake::new();
+        let mut clock = FixedClock::default();
+        let mut e = Engine::init(&cfg, &mut target, &mut clock);
+        e.alone = true;
+        let mut s = Stream::init(Spec::new("same-width-recovery", &[3], 8192));
+        seed_rates(&e, &mut s);
+        observe(&mut e, 0, 20.0, &mut s);
+        observe(&mut e, 15, 20.0, &mut s);
+        let tokens: &'static [u32] = Box::leak(vec![7u32; 31].into_boxed_slice());
+        let mut attempts: usize = 0;
+        let mut retried = false;
+        for completed in 1..129usize {
+            s.rounds = completed as u64;
+            let ptr: *mut Stream<'_> = &mut s;
+            let mut p = [head_plan(ptr, tokens)];
+            win::allocate(&mut e, &mut p).unwrap();
+            let rows = p[0].count() + 1;
+            let ms: f64 = if rows < 32 {
+                20.0
+            } else if attempts < losses {
+                80.0
+            } else {
+                35.0
+            };
+            attempts += usize::from(rows == 32);
+            observe(&mut e, (rows - 1) as i64, ms, &mut s);
+            s.rounds += 1;
+            let recovery = p[0].cost_probe_rows == Some(32) && attempts == losses + 1;
+            if recovery {
+                assert!(
+                    s.depth
+                        .as_ref()
+                        .unwrap()
+                        .ms
+                        .as_ref()
+                        .unwrap()
+                        .get(31)
+                        .unwrap()
+                        > ms
+                );
+            }
+            crate::lone_costs::observe(&mut s, p[0].cost_probe_rows, rows, ms);
+            if p[0].cost_probe_rows == Some(32) {
+                if attempts <= losses {
+                    assert!(s.cost_probes[32].retry);
+                    assert_eq!(s.cost_probes[32].spacing, 8u64 << attempts);
+                } else {
+                    assert_eq!(s.cost_probes[32].spacing, 8);
+                    assert!(!s.cost_probes[32].retry);
+                    assert_eq!(
+                        s.depth.as_ref().unwrap().ms.as_ref().unwrap().get(31),
+                        Some(ms)
+                    );
+                    retried = true;
+                }
+            }
+        }
+        assert!(attempts > losses && retried);
+        assert_eq!(
+            s.depth.as_ref().unwrap().ms.as_ref().unwrap().get(31),
+            Some(35.0)
+        );
+    }
+
+    /// Upstream: `lone_backoff_test.zig:94` test "lone backoff: the same width
+    /// recovers after one bad trial instead of starving forever".
+    #[test]
+    fn the_same_width_recovers_after_one_bad_trial_instead_of_starving_forever() {
+        recovered(1, false);
+    }
+
+    /// Upstream: `lone_backoff_test.zig:97` test "lone backoff: repeated losses
+    /// at one width double only its cooldown before fresh-time recovery".
+    #[test]
+    fn repeated_losses_at_one_width_double_only_its_cooldown_before_fresh_time_recovery() {
+        recovered(2, false);
+    }
+
+    /// Upstream: `lone_backoff_test.zig:101` test "lone backoff: an ordinary bad
+    /// first sample ages into a same-width recovery trial".
+    #[test]
+    fn an_ordinary_bad_first_sample_ages_into_a_same_width_recovery_trial() {
+        recovered(1, true);
+    }
+}

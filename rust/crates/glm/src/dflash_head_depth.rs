@@ -113,7 +113,7 @@ impl Head {
     pub fn init(m: &Model<'_>) -> Result<Box<Head>, Error> {
         let cfg = Box::new(Config::new(m, MAX_ROWS, MAX_ROWS - 1)?);
         let mut rule = Rule::new(
-            cfg.k,
+            cfg.k.clone(),
             &cfg.depth_prior,
             cfg.most_drafts,
             &cfg.family_costs,

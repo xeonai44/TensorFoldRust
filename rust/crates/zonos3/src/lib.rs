@@ -3,6 +3,8 @@
 pub mod config;
 pub mod features;
 pub mod codec;
+pub mod codec_weights;
+pub mod quantizer;
 pub mod engine;
 pub mod host;
 pub mod generation;

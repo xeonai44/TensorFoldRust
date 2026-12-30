@@ -71,6 +71,12 @@ pub fn accept_path(tokens: &[u32], parents: &[i32], picks: &[u32]) -> Vec<u32> {
     }
 }
 
+/// The target's pick at an accepted row's parent: the reply's token, never
+/// the draft's proposal. Upstream: `accept.zig:60  pub fn targetPick`.
+pub fn target_pick(picks: &[u32], parents: &[i32], row: u32) -> u32 {
+    picks[parents[row as usize] as usize]
+}
+
 /// Upstream: `accept.zig:59  pub const Tree`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tree {

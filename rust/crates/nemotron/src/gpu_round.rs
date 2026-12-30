@@ -768,9 +768,7 @@ pub fn run(
     let mut queued: u64 = 0; // rounds submitted
     let mut read: u64 = 0; // rounds whose records the host took
     let log = std::env::var("TF_ROUND_LOG").is_ok();
-    let mut depth = Depth::new(o.depth, o.fixed);
     let mut windows: [usize; RING] = [0; RING]; // each queued round's verify rows
-    let mut levels = depth.next(); // the levels the last queued head drafts
     let mut copy: u32 = 0; // the copy rows the last queued round may take
     let mut copies = crate::copy_lanes::Copy::new(o.copy_max);
     let mut sib_offered: f64 = 0.0; // second choices' chances offered, and how many landed
@@ -785,6 +783,8 @@ pub fn run(
         rows: &window_ms[..b.costs.windows],
         widths: &widths[..b.costs.windows],
     };
+    let mut depth = Depth::init(o.depth, o.fixed, costs, b.costs.head_ms);
+    let mut levels = depth.levels; // the levels the last queued head drafts (the next verify's rows - 1)
     {
         // the prompt's chain: the head drafts before the first verify
         let r_ptr: *mut Round = &mut r;
