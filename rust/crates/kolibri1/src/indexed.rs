@@ -167,6 +167,106 @@ impl Split {
     }
 }
 
+/// What `Indexed.init`'s plan path counted: which layers keep every row's
+/// picks and the per-layer pick buffers, plus the shared tile buffers.
+///
+/// Upstream: `indexed.zig:90  Indexed.init` (the `planned` path, layout
+/// `:104-133`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexPlan {
+    pub whole: Vec<bool>,
+    pub top: Vec<u64>,
+    pub picked: Vec<u64>,
+    pub scores: u64,
+    pub counts: u64,
+    pub list: u64,
+    pub lcounts: u64,
+}
+
+/// Why the indexed buffer plan refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanError {
+    /// Layer roles refused.
+    Topology(tensorfold_core::sparse_topology::Error),
+    /// The configured score heads disagree with one KV group.
+    IndexHeads,
+}
+
+impl std::fmt::Display for PlanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PlanError::Topology(e) => write!(f, "{e}"),
+            PlanError::IndexHeads => f.write_str("IndexHeads"),
+        }
+    }
+}
+
+impl std::error::Error for PlanError {}
+
+/// The host plan of `Indexed.init` over `m`'s `alloc`: no device buffers,
+/// only the counts (and the shared/whole assignments).
+///
+/// Upstream: `indexed.zig:90  Indexed.init`.
+///
+/// # Errors
+/// A layer-role refusal or an index-head mismatch.
+pub fn plan_buffers(
+    m: &mut crate::forward::Model,
+    keep_picks: bool,
+) -> Result<IndexPlan, PlanError> {
+    let c = m.c.clone();
+    let roles = sparse::roles(&c).map_err(PlanError::Topology)?;
+    let p = sparse::policy(&c);
+    sparse::index_heads(&c).map_err(|_| PlanError::IndexHeads)?;
+    let cap = sparse::capacity(&c);
+    let rows = m.max_rows;
+    let t = rows.min(TILE_ROWS);
+    let mut whole = vec![false; roles.len()];
+    let mut top = vec![0u64; roles.len()];
+    let mut picked = vec![0u64; roles.len()];
+    let mut shared: Option<(u64, u64)> = None;
+    for (i, e) in roles.iter().enumerate() {
+        if !scores(e, i) {
+            continue;
+        }
+        let mut read = keep_picks;
+        for (j, f) in roles.iter().enumerate().skip(i + 1) {
+            if f.select_owner.is_some_and(|owner| owner as usize == i) && !scores(f, j) {
+                read = true;
+            }
+        }
+        if !read {
+            let pair = match shared {
+                Some(pair) => pair,
+                None => {
+                    let pair = (m.alloc(t * p.topk * 4), m.alloc(t * 4));
+                    shared = Some(pair);
+                    pair
+                }
+            };
+            top[i] = pair.0;
+            picked[i] = pair.1;
+            continue;
+        }
+        whole[i] = true;
+        top[i] = m.alloc(rows * p.topk * 4);
+        picked[i] = m.alloc(rows * 4);
+    }
+    let scores = m.alloc(t * m.context * 4);
+    let counts = m.alloc(t * 4);
+    let list = m.alloc(t * c.kv_heads * cap * 4);
+    let lcounts = m.alloc(t * c.kv_heads * 4);
+    Ok(IndexPlan {
+        whole,
+        top,
+        picked,
+        scores,
+        counts,
+        list,
+        lcounts,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,7 +274,8 @@ mod tests {
 
     /// Upstream: `indexed.zig:236  test "kolibri1_1 split: rows under 2,184 keys attend every key, rows past it their lists, by position"`.
     #[test]
-    fn kolibri1_1_split_rows_under_2184_keys_attend_every_key_rows_past_it_their_lists_by_position() {
+    fn kolibri1_1_split_rows_under_2184_keys_attend_every_key_rows_past_it_their_lists_by_position()
+    {
         let cap = 2184;
         let straddle = Split::of(
             cap,
@@ -186,10 +287,7 @@ mod tests {
         )
         .unwrap();
         assert!(straddle.dense && straddle.past.len() == 1 && straddle.mode() == Mode::Mixed);
-        assert_eq!(
-            straddle.past[0],
-            Range { from: 184, to: 300 }
-        ); // row 184 sits at 2,184: 2,185 keys
+        assert_eq!(straddle.past[0], Range { from: 184, to: 300 }); // row 184 sits at 2,184: 2,185 keys
         let under = Split::of(
             cap,
             &[Chain {
@@ -247,7 +345,17 @@ mod tests {
         assert_eq!(Split::lone(true).mode(), Mode::Past);
         assert_eq!(Split::lone(false).mode(), Mode::Dense);
         assert_eq!(
-            Split::of(cap, &vec![Chain { slot: 0, p0: 0, tokens: 1 }; 65]),
+            Split::of(
+                cap,
+                &vec![
+                    Chain {
+                        slot: 0,
+                        p0: 0,
+                        tokens: 1
+                    };
+                    65
+                ]
+            ),
             Err(SplitError::TooManyStreams)
         );
     }
@@ -263,5 +371,30 @@ mod tests {
         assert!(scores(&roles[14], 14));
         assert!(scores(&roles[24], 24));
         assert!(!scores(&roles[5], 5));
+    }
+
+    /// Upstream: `indexed.zig:213  test "kolibri1_1 indexed: a 512-row tile's
+    /// buffers are counted in full at 8,192 rows and 17,408 positions"`.
+    #[test]
+    fn kolibri1_1_indexed_a_512_row_tiles_buffers_are_counted_in_full_at_8192_rows_and_17408_positions()
+     {
+        use crate::config_v11;
+        use crate::forward::Model;
+        let mut why = config::Why::default();
+        let c = config::parse(config_v11::PINNED, &mut why).unwrap();
+        let mut m = Model::host(c, 17408, 1, 8192, false);
+        m.planned = Some(0);
+        let x = plan_buffers(&mut m, false).unwrap();
+        let t = TILE_ROWS;
+        let want = (t * 2048 * 4 + t * 4) + t * 17408 * 4 + t * 4 + t * 4 * 2184 * 4 + t * 4 * 4;
+        assert_eq!(m.planned.unwrap(), want);
+        assert!(x.whole.iter().take(m.c.layers).all(|w| !*w));
+        m.planned = Some(0);
+        let y = plan_buffers(&mut m, true).unwrap();
+        assert_eq!(
+            m.planned.unwrap(),
+            10 * (8192 * 2048 * 4 + 8192 * 4) + want - (t * 2048 * 4 + t * 4)
+        );
+        assert!(y.whole.iter().filter(|w| **w).count() == 10);
     }
 }
