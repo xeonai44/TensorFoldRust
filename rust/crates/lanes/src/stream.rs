@@ -225,6 +225,9 @@ pub struct Spec<'a> {
     /// None: open when a budget is set (the server's rule).
     pub think_open: Option<bool>,
     pub loop_guard: bool,
+    /// With loop_guard: finish where it fires instead of forcing the close
+    /// (stream.zig:139 loop_stop).
+    pub loop_stop: bool,
     /// Where prefill chunks start after 0 (Python's PrefillPlan); empty: the
     /// backend's step.
     pub chunks: &'a [u32],
@@ -282,6 +285,7 @@ impl Spec<'_> {
             memory_active: false,
             think_open: None,
             loop_guard: false,
+            loop_stop: false,
             chunks: &[],
             message_starts: &[],
             history_len: 0,
@@ -325,6 +329,9 @@ pub struct Stream<'a> {
     /// (lane_host_srpt.zig:53).
     pub think_seen: bool,
     pub loop_guard: bool,
+    /// With loop_guard: finish where it fires instead of forcing the close
+    /// (stream.zig:181 loop_stop).
+    pub loop_stop: bool,
     pub loop_period: Option<u32>,
     /// The reasoning's runs, for passages repeated verbatim
     /// (stream.zig:183).
@@ -512,6 +519,7 @@ impl<'a> Stream<'a> {
             think_seen: false,
             think_open,
             loop_guard: spec.loop_guard,
+            loop_stop: spec.loop_stop,
             loop_period: None,
             long_loop: crate::long_loop::Index::default(),
             chunks: spec.chunks,
@@ -882,7 +890,7 @@ impl<'a> Stream<'a> {
                 if self.budget_left() <= 0 {
                     self.finished = true;
                     self.reason = Reason::Length;
-                } else if self.think_close.is_empty() {
+                } else if self.think_close.is_empty() || self.loop_stop {
                     self.finished = true;
                     self.reason = Reason::Stop;
                 } else {
