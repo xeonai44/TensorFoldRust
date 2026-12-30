@@ -3,11 +3,13 @@
 pub mod budget;
 pub mod config;
 pub mod cuda_shard;
+pub mod dflash2_config;
 pub mod expert_choice;
 pub mod grouped_slots;
 pub mod hold_batch;
 pub mod names;
 pub mod prefill_steps;
+pub mod prompt_pass;
 pub mod prompt_tail;
 pub mod residency;
 pub mod round_costs;

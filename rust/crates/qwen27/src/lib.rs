@@ -169,5 +169,8 @@ pub mod tap_gather;
 pub mod steer;
 pub mod slot_pages;
 pub mod ane_policy;
+pub mod ane_mlp;
+pub mod exlr8_weights;
+pub mod sn_mtp_batch;
 #[cfg(target_os = "macos")]
 pub mod myelin_open;
