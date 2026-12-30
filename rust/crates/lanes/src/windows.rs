@@ -8,7 +8,7 @@ use crate::allocate;
 use crate::backend::{Alternative, Verified, Window};
 use crate::depth::{Probe, Who};
 use crate::engine::Engine;
-use crate::events::{f, Value};
+use crate::events::{bits, f, Value};
 use crate::fill;
 use crate::shape;
 use crate::stream::Stream;
@@ -232,6 +232,14 @@ where
         && (p.parents.is_none() || p.lanes.is_some())
     {
         fill_lanes(e, s, &mut p)?;
+    }
+    // a depth probe asked one draft past the priced width: this round verifies it, so its estimate can move
+    if let Some(st) = stream.depth.as_mut() {
+        if let Some(rows) = st.probe {
+            let rows = rows.min(p.count() as i64);
+            p.probe_rows = Some(u32::try_from(rows).unwrap_or(0));
+            st.probe = None;
+        }
     }
     crate::trail::event(
         e,
@@ -721,8 +729,16 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
     let mut fixed: Vec<u32> = Vec::with_capacity(plans.len());
     let mut owned: Vec<Vec<f64>> = Vec::with_capacity(plans.len());
     let mut cuts: Vec<Option<usize>> = Vec::with_capacity(plans.len());
-    for p in plans.iter() {
-        let prior = unsafe { (*p.stream).draft_chances_cut };
+    let logging = e.log.is_some();
+    let mut first_id = String::new();
+    for (i, p) in plans.iter().enumerate() {
+        let (prior, id) = unsafe {
+            let st = &*p.stream;
+            (st.draft_chances_cut, st.id)
+        };
+        if logging && i == 0 {
+            first_id.push_str(id);
+        }
         unsafe {
             (*p.stream).draft_chances_cut = None;
         }
@@ -795,6 +811,7 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
     let most = plans.len().max(e.cfg.batch_rows as usize) as u64;
     let live = plans.len() == 1 && crate::lone_costs::enabled(e, &plans[0]);
     let mut _own = Table::new();
+    let mut _trial: Option<u32> = None;
     let mut counts = if live {
         if !unsafe { (*plans[0].stream).prices_seeded } {
             // Safety: the stream pointer, under the crate invariants.
@@ -808,6 +825,7 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
         }
         let pick = crate::lone_costs::choose(e, &mut plans[0], probs[0], 0, false);
         _own = pick.prices;
+        _trial = pick.trial;
         if let Some(rows) = pick.trial {
             plans[0].cost_probe_rows = Some(rows);
         }
@@ -860,6 +878,22 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
     };
     if live {
         keep_probe(&plans[0], &mut counts);
+        let mut expected: f64 = 1.0;
+        for &chance in &probs[0][..(counts[0] as usize).min(probs[0].len())] {
+            expected += chance;
+        }
+        let ms = _own.get(1 + i64::from(counts[0]));
+        crate::trail::event(
+            e,
+            &[
+                f("ev", Value::Str("lone-price")),
+                f("stream", Value::Str(&first_id)),
+                f("rows", Value::Int(i64::from(counts[0]) + 1)),
+                f("expected", bits(expected)),
+                f("ms", ms.map_or(Value::Null, bits)),
+                f("probe", Value::Bool(_trial.is_some())),
+            ],
+        )?;
     }
     for (p, (&chances, &c)) in plans.iter_mut().zip(probs.iter().zip(counts.iter())) {
         if p.kind == Kind::Head {

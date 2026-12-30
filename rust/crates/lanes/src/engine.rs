@@ -99,7 +99,7 @@ impl<'a> Engine<'a> {
         clock: &'a mut dyn Clock,
     ) -> Engine<'a> {
         let mut rule = Rule::new(
-            cfg.k,
+            cfg.k.clone(),
             &cfg.depth_prior,
             cfg.most_drafts,
             &cfg.family_costs,
@@ -1053,6 +1053,8 @@ impl<'a> Engine<'a> {
             plan_position,
             plan.forced,
             plan.branch_from,
+            plan.context_copy,
+            plan.copy_trusted,
             plan.tried,
             plan.graft_recalled,
             plan.lanes,
@@ -1191,6 +1193,8 @@ impl<'a> Engine<'a> {
         _position: u64,
         forced: &'static [u32],
         branch_from: u32,
+        context_copy: bool,
+        copy_trusted: bool,
         tried: bool,
         graft_recalled: &'static [bool],
         lanes: Option<*const shape::Shape>,
@@ -1281,7 +1285,8 @@ impl<'a> Engine<'a> {
                         let i = r - branch_from as usize;
                         i < graft_recalled.len() && graft_recalled[i]
                     };
-                    // Safety: the branch counters.
+                    // Safety: the branch counters, the proposer's observation
+                    // (engine.zig:321) and the context copy's anchor (engine.zig:323).
                     unsafe {
                         (*s).branch_rows += rows as u64 - branch_from as u64;
                     }
@@ -1299,9 +1304,35 @@ impl<'a> Engine<'a> {
                             }
                         }
                     }
-                    // Safety: the stream's own branch counters.
+                    // Safety: the stream's own branch counters and context-copy
+                    // observation.
                     unsafe {
                         (*s).branch_accepted += kept_branch + kept_recall;
+                    }
+                    if context_copy {
+                        // Safety: the proposer's observation (engine.zig:321).
+                        unsafe {
+                            let x = &mut *s;
+                            if let Some(pr) = x.proposer.as_deref_mut() {
+                                pr.observe(
+                                    (rows - branch_from as usize) as i64,
+                                    kept_branch as i64,
+                                );
+                            }
+                        }
+                        // a copy whose anchor row landed: its kept run, and
+                        // whether it broke before its end
+                        let anchor = parents[branch_from as usize];
+                        if anchor <= 0 || path.contains(&(anchor as u32)) {
+                            // Safety: the stream's context-copy observation.
+                            windows::observe_copy(
+                                self,
+                                s,
+                                copy_trusted,
+                                kept_branch,
+                                rows as u64 - branch_from as u64,
+                            );
+                        }
                     }
                 }
                 if tried {

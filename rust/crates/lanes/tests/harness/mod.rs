@@ -157,9 +157,23 @@ impl FakeDrafter {
             l.held.clear();
         }
     }
-}
 
-fn injected(name: &str) -> Error {
+    /// The lane's absorbed history, for wrappers that check a hold's context
+    /// (upstream `head.lanes.getPtr(s).?.history.items`, as in
+    /// `granted_reservation_test.zig:231`).
+    pub fn history_for_test(&self, s: *const Stream<'_>) -> Option<&[u32]> {
+        self.lanes
+            .get(&(s as usize))
+            .map(|l| l.history.as_slice())
+    }
+
+    /// The lane's held draft count, for wrappers pricing a held chain
+    /// (`granted_reservation_test.zig:239-240`).
+    pub fn held_len_for_test(&self, s: *const Stream<'_>) -> Option<usize> {
+        self.lanes.get(&(s as usize)).map(|l| l.held.len())
+    }
+}
+(name: &str) -> Error {
     Error::Backend(name.to_owned())
 }
 

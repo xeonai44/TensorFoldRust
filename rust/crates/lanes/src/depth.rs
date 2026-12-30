@@ -104,7 +104,7 @@ pub struct Overhead {
 
 /// Upstream: `depth.zig:48  pub const Rule`.
 pub struct Rule {
-    pub k: Constants<'static>,
+    pub k: Constants,
     pub prior: Vec<f64>,
     pub most_drafts: u32,
     pub family_costs: *const Table,
@@ -151,7 +151,7 @@ impl Rule {
     /// (engine.zig:50-61).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        k: Constants<'static>,
+        k: Constants,
         prior: &[f64],
         most_drafts: u32,
         family_costs: *const Table,
@@ -1073,7 +1073,7 @@ impl Rule {
             return Ok(());
         };
         let probe_ms = if probes > 0 {
-            hold_price::hold_ms(self.k.hold_costs, probes, deepest) + self.k.absorb_ms
+            hold_price::hold_ms(&self.k.hold_costs, probes, deepest) + self.k.absorb_ms
         } else {
             0.0
         };
@@ -1097,7 +1097,7 @@ impl Rule {
                         extra
                     })
                     + fixed
-                    + hold_price::hold_ms(self.k.hold_costs, k + 1 + probes, deepest)
+                    + hold_price::hold_ms(&self.k.hold_costs, k + 1 + probes, deepest)
                     + self.k.absorb_ms);
             if now > best {
                 best = now;
