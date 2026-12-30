@@ -97,6 +97,13 @@ pub trait Hooks {
     // fixture that overrides a hook also answers true here, so the
     // harness can tell an absent hook from a hook that failed.
 
+    /// Upstream's optional `check` pointer is present (a kernel that checks
+    /// itself replaces gates 1 and 3's float64 comparison with its own check;
+    /// gates.zig:125, :153, :232).
+    fn has_check(&self) -> bool {
+        false
+    }
+
     fn has_bounds(&self) -> bool {
         false
     }
@@ -171,6 +178,13 @@ pub fn nonfinite(k: &mut Kernel<'_>, seed: u64) -> Result<Verdict, Fail> {
     k.hooks.run()?;
     if let Some(why) = k.hooks.check(Gate::Nonfinite)? {
         return Ok(say(Verdict::Fail, Gate::Nonfinite, &name, &why));
+    }
+    if k.hooks.has_check() {
+        let rule = match k.spec.nan {
+            contract::Nan::Stated(text) => text,
+            contract::Nan::Propagate => "outputs equal the float64 reference's bytes",
+        };
+        return Ok(say(Verdict::Pass, Gate::Nonfinite, &name, &format!("the stated rule holds: {rule}")));
     }
     let n = k.hooks.count();
     let mut want = vec![0f64; n];
@@ -276,6 +290,9 @@ pub fn shapes(k: &mut Kernel<'_>, seed: u64) -> Result<Verdict, Fail> {
         if let Some(why) = k.hooks.check(Gate::Shapes)? {
             return Ok(say(Verdict::Fail, Gate::Shapes, &name, &format!("at {}x{}x{}: {why}", shape.rows, shape.n, shape.k)));
         }
+        if k.hooks.has_check() {
+            continue;
+        }
         let n = k.hooks.count();
         let mut want = vec![0f64; n];
         let mut mag = vec![0f64; n];
@@ -297,7 +314,7 @@ pub fn shapes(k: &mut Kernel<'_>, seed: u64) -> Result<Verdict, Fail> {
     }
     let how = if k.spec.replaces.is_some() {
         "bit-equal to the kernel it replaces"
-    } else if k.hooks.check(Gate::Shapes).is_ok_and(|c| c.is_some()) {
+    } else if k.hooks.has_check() {
         "exact by its own check"
     } else {
         "within the float64 bound"

@@ -76,6 +76,7 @@ pub mod weights;
 pub mod exlr8_experts;
 pub mod exlr8_host_values;
 pub mod exlr8_pack;
+pub mod exlr8_jobs_contract;
 pub mod exlr8_runtime;
 #[cfg(target_os = "macos")]
 pub mod limits_sources;
