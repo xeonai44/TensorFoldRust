@@ -481,7 +481,7 @@ pub fn read(dir: &std::path::Path) -> Result<Geometry, crate::Error> {
         return Err(crate::Error::BadQwenConfig);
     }
     let mut g = parse(&bytes)?;
-    g.exlr8 = tensorfold_qwen_shared::reader::probe(dir)
+    g.exlr8 = tensorfold_qwen_shared::reader::Reader::probe(dir)
         .map_err(|_| crate::Error::BadQwenConfig)?;
     if g.kinds.ct {
         g.kinds = cuda_modelopt::ct_kinds(dir, &g)?;
