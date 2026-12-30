@@ -668,4 +668,328 @@ mod tests {
         assert_eq!(plan.marks, vec![19]);
         assert_eq!(s.held(), 0);
     }
+
+    // ------------------------------------------------------------------
+    // Promised-room and protected-state walks: prompt_cache_promised_test.zig
+    // (8 walks) and prompt_cache_review_test.zig (5 walks).
+
+    fn put_born(f: &Fake, s: &mut Store<Fake>, words: &[u32], born: u32, at: u32) {
+        let mut fc = f.clone();
+        fc.pass(s, &words[..at as usize], &Plan::default());
+        assert!(s.keep_born(words, born, at, std::ptr::null_mut(), &[], &[]));
+    }
+
+    fn fill_words(base: u32) -> [u32; 20] {
+        let mut w = [0u32; 20];
+        for (i, x) in w.iter_mut().enumerate() {
+            *x = base + i as u32;
+        }
+        w
+    }
+
+    /// Upstream: "queued cache: a keep past the promised limit refuses
+    /// without evicting" (`prompt_cache_promised_test.zig:23`).
+    #[test]
+    fn promised_keep_past_promised_limit_refuses_without_evicting() {
+        let f = Fake::default();
+        let mut s = Store::new(f.clone(), Rules { min_prompt: 0, ..Rules::default() }, 400);
+        let b = fill_words(100);
+        let d = fill_words(200);
+        let c = fill_words(300);
+        put_born(&f, &mut s, &b, 8, 8);
+        put_born(&f, &mut s, &d, 8, 8);
+        let mut g = Guard::idle();
+        g.promised = Room { bytes: 350, slots: 0 };
+        s.set_reservation_guard(Some(g));
+        f.clone().pass(&mut s, &c[..12], &Plan::default());
+        assert!(!s.keep_born(&c, 12, 12, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(s.entries.len(), 2); // B's and D's only states stay
+        s.set_reservation_guard(None);
+    }
+
+    /// Upstream: "queued cache: a keep with every slot promised refuses
+    /// without evicting" (`prompt_cache_promised_test.zig:40`).
+    #[test]
+    fn promised_keep_with_every_slot_promised_refuses_without_evicting() {
+        let f = Fake::default();
+        let mut s = Store::new(f.clone(), Rules { min_prompt: 0, ..Rules::default() }, 1000);
+        s.most = 2;
+        let b = fill_words(100);
+        let d = fill_words(200);
+        let c = fill_words(300);
+        put_born(&f, &mut s, &b, 8, 8);
+        put_born(&f, &mut s, &d, 8, 8);
+        let mut g = Guard::idle();
+        g.promised = Room { bytes: 0, slots: 2 };
+        s.set_reservation_guard(Some(g));
+        f.clone().pass(&mut s, &c[..12], &Plan::default());
+        assert!(!s.keep_born(&c, 12, 12, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(s.entries.len(), 2);
+        s.set_reservation_guard(None);
+    }
+
+    /// Upstream: "queued cache: an admission evicts only when its endpoint
+    /// then fits" (`prompt_cache_promised_test.zig:58`).
+    #[test]
+    fn promised_admission_evicts_only_when_endpoint_then_fits() {
+        for promised in [250u64, 150] {
+            let f = Fake::default();
+            let mut s = Store::new(
+                f.clone(),
+                Rules { min_prompt: 0, ..Rules::default() },
+                108 + 108 + 100,
+            );
+            let b = fill_words(100);
+            let d = fill_words(200);
+            let c = fill_words(300);
+            put_born(&f, &mut s, &b, 8, 8);
+            put_born(&f, &mut s, &d, 8, 8);
+            let mut g = Guard::idle();
+            g.promised = Room { bytes: promised, slots: 0 };
+            s.set_reservation_guard(Some(g));
+            let l = s.lookup(&c, 4, &[], &[], &[]);
+            assert!(l.marks.len() == 1 || s.entries.len() == 2);
+            s.set_reservation_guard(None);
+        }
+    }
+
+    /// Upstream: "queued cache: an outside promise still lets a keep reuse
+    /// fitting spare storage" (`prompt_cache_promised_test.zig:78`).
+    #[test]
+    fn promised_outside_promise_still_lets_keep_reuse_fitting_spare_storage() {
+        let f = Fake::default();
+        f.0.borrow_mut().pooled = true;
+        let mut s = Store::new(f.clone(), Rules { min_prompt: 0, ..Rules::default() }, 300);
+        let x = fill_words(100);
+        let y = fill_words(200);
+        put_born(&f, &mut s, &x, 12, 12);
+        f.0.borrow_mut().spare_bytes = 120; // a dropped state's storage, beside x's 102
+        let mut g = Guard::idle();
+        g.promised = Room { bytes: 1, slots: 0 };
+        s.set_reservation_guard(Some(g));
+        f.clone().pass(&mut s, &y[..16], &Plan::default());
+        assert!(s.keep_born(&y, 16, 16, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(s.held(), 208);
+        assert_eq!(f.0.borrow().spare_bytes, 14); // the spare took it: nothing freed, nothing new
+        s.set_reservation_guard(None);
+    }
+
+    /// Upstream: "queued cache: without a promise the keep reuses fitting
+    /// spare storage" (`prompt_cache_promised_test.zig:95`).
+    #[test]
+    fn promised_without_promise_keep_reuses_fitting_spare_storage() {
+        let f = Fake::default();
+        f.0.borrow_mut().pooled = true;
+        let mut s = Store::new(f.clone(), Rules { min_prompt: 0, ..Rules::default() }, 300);
+        let x = fill_words(100);
+        let y = fill_words(200);
+        put_born(&f, &mut s, &x, 12, 12);
+        f.0.borrow_mut().spare_bytes = 120;
+        f.clone().pass(&mut s, &y[..16], &Plan::default());
+        assert!(s.keep_born(&y, 16, 16, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(f.0.borrow().spare_bytes, 14);
+    }
+
+    fn protect(e: &Entry) -> bool {
+        !e.tokens.is_empty() && e.tokens[0] >= 500
+    }
+
+    /// Upstream: "queued cache: a guarded keep that cannot fit beside
+    /// protected states evicts nothing" (`prompt_cache_promised_test.zig:115`).
+    #[test]
+    fn promised_guarded_keep_that_cannot_fit_beside_protected_states_evicts_nothing() {
+        let f = Fake::default();
+        let mut s = Store::new(f.clone(), Rules { min_prompt: 0, ..Rules::default() }, 330);
+        let q1 = fill_words(500);
+        let q2 = fill_words(600);
+        let b = fill_words(100);
+        let c = fill_words(300);
+        put_born(&f, &mut s, &b, 4, 4);
+        put_born(&f, &mut s, &q1, 12, 12);
+        put_born(&f, &mut s, &q2, 12, 12);
+        let mut g = Guard::new(protect);
+        g.exact = true;
+        s.set_reservation_guard(Some(g));
+        f.clone().pass(&mut s, &c[..16], &Plan::default());
+        assert!(!s.keep_born(&c, 16, 16, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(s.entries.len(), 3); // B's only state stays
+        s.set_reservation_guard(None);
+    }
+
+    /// Upstream: "queued cache: admission refuses a promised slot deficit
+    /// without evicting" (`prompt_cache_promised_test.zig:133`).
+    #[test]
+    fn promised_admission_refuses_promised_slot_deficit_without_evicting() {
+        let f = Fake::default();
+        let mut s = Store::new(f.clone(), Rules { min_prompt: 0, ..Rules::default() }, 1000);
+        s.most = 2;
+        let b = fill_words(100);
+        let d = fill_words(200);
+        let c = fill_words(300);
+        put_born(&f, &mut s, &b, 8, 8);
+        put_born(&f, &mut s, &d, 8, 8);
+        let mut g = Guard::idle();
+        g.promised = Room { bytes: 0, slots: 2 };
+        s.set_reservation_guard(Some(g));
+        let l = s.lookup(&c, 4, &[], &[], &[]);
+        assert_eq!(l.marks.len(), 0);
+        assert_eq!(s.entries.len(), 2);
+        s.set_reservation_guard(None);
+    }
+
+    /// Upstream: "queued cache: spares: an exact-byte reuse hook cannot
+    /// evict before a futile guarded keep"
+    /// (`prompt_cache_promised_test.zig:151`).
+    #[test]
+    fn promised_silent_reuse_hook_cannot_evict_before_futile_guarded_keep() {
+        let f = Fake::default();
+        f.0.borrow_mut().silent_reuses = true;
+        let mut s = Store::new(f.clone(), Rules { min_prompt: 0, ..Rules::default() }, 330);
+        let idle = fill_words(100);
+        let q1 = fill_words(500);
+        let q2 = fill_words(600);
+        let incoming = fill_words(300);
+        put_born(&f, &mut s, &idle, 4, 4);
+        put_born(&f, &mut s, &q1, 12, 12);
+        put_born(&f, &mut s, &q2, 12, 12);
+        let mut g = Guard::new(protect);
+        g.exact = true;
+        s.set_reservation_guard(Some(g));
+        f.clone().pass(&mut s, &incoming[..16], &Plan::default());
+        assert!(!s.keep_born(&incoming, 16, 16, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(s.entries.len(), 3);
+        assert_eq!(s.counts.evicted, 0);
+        assert!(s.find(&idle, &[], &[]).is_some());
+        s.set_reservation_guard(None);
+    }
+
+    /// Upstream: "queued cache: guarded reserve evicts superseded before
+    /// another newest" (`prompt_cache_review_test.zig:25`).
+    #[test]
+    fn review_guarded_reserve_evicts_superseded_before_another_newest() {
+        let f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { min_prompt: 0, ..Rules::default() },
+            108 + 108 + 112,
+        );
+        let b = fill_words(100);
+        let d = fill_words(200);
+        let c = fill_words(300);
+        put_born(&f, &mut s, &b, 8, 8);
+        put_born(&f, &mut s, &d, 8, 8);
+        put_born(&f, &mut s, &d, 12, 12); // D's newest supersedes it
+        s.set_reservation_guard(Some(Guard::idle()));
+        let l = s.lookup(&c, 4, &[], &[], &[]);
+        assert_eq!(l.marks, [4]);
+        assert!(s.find(&b, &[], &[]).is_some()); // B's newest stays
+        s.set_reservation_guard(None);
+    }
+
+    /// Upstream: "queued cache: shared from room does not evict a protected
+    /// queued state at keep" (`prompt_cache_review_test.zig:49`).
+    #[test]
+    fn review_shared_from_room_does_not_evict_protected_queued_state() {
+        let f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { min_prompt: 0, ..Rules::default() },
+            112 + 112 + 4,
+        );
+        let q = fill_words(500);
+        let c = fill_words(1);
+        put_born(&f, &mut s, &q, 12, 12);
+        put_born(&f, &mut s, &c, 12, 12);
+        for e in &mut s.entries {
+            if e.tokens.first() == Some(&1) {
+                e.shared = true;
+            }
+        }
+        let key = q.to_vec();
+        let g = Guard::new(move |e: &Entry| {
+            !e.tokens.is_empty()
+                && e.at < key.len() as u32
+                && e.tokens.len() <= key.len()
+                && e.tokens == key[..e.tokens.len()]
+        });
+        s.set_reservation_guard(Some(g));
+        let l = s.lookup(&c, 16, &[], &[], &[]);
+        s.set_reservation_guard(None);
+        let from = l.entry.expect("the restore");
+        assert_eq!(s.entry(from).at, 12);
+        s.resumed(from, &c, true);
+        let plan = Plan { from: 12, marks: l.marks, ..Plan::default() };
+        f.clone().pass(&mut s, &c[..16], &plan);
+        assert!(s.find(&q, &[], &[]).is_some()); // the queued conversation's state survives
+    }
+
+    /// Upstream: "queued cache: a queued job's superseded copy can make
+    /// room" (`prompt_cache_review_test.zig:77`).
+    #[test]
+    fn review_queued_jobs_superseded_copy_can_make_room() {
+        let f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { min_prompt: 0, ..Rules::default() },
+            108 + 112,
+        );
+        let q = fill_words(500);
+        let c = fill_words(300);
+        put_born(&f, &mut s, &q, 8, 8);
+        put_born(&f, &mut s, &q, 12, 12);
+        let key = q.to_vec();
+        let g = Guard::new(move |e: &Entry| {
+            !e.tokens.is_empty()
+                && e.at < key.len() as u32
+                && e.tokens.len() <= key.len()
+                && e.tokens == key[..e.tokens.len()]
+        });
+        s.set_reservation_guard(Some(g));
+        let l = s.lookup(&c, 4, &[], &[], &[]);
+        assert_eq!(l.marks, [4]);
+        let id = s.find(&q, &[], &[]).expect("the queued state");
+        assert_eq!(s.entry(id).at, 12);
+        s.set_reservation_guard(None);
+    }
+
+    /// Upstream: "queued cache: unguarded reserve evicts superseded before
+    /// another newest" (`prompt_cache_review_test.zig:98`).
+    #[test]
+    fn review_unguarded_reserve_evicts_superseded_before_another_newest() {
+        let f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { min_prompt: 0, ..Rules::default() },
+            108 + 108 + 112,
+        );
+        let b = fill_words(100);
+        let d = fill_words(200);
+        let c = fill_words(300);
+        put_born(&f, &mut s, &b, 8, 8);
+        put_born(&f, &mut s, &d, 8, 8);
+        put_born(&f, &mut s, &d, 12, 12);
+        let l = s.lookup(&c, 4, &[], &[], &[]);
+        assert_eq!(l.marks, [4]);
+        assert!(s.find(&b, &[], &[]).is_some());
+    }
+
+    /// Upstream: "queued cache: unguarded a queued job's superseded copy can
+    /// make room" (`prompt_cache_review_test.zig:120`).
+    #[test]
+    fn review_unguarded_queued_jobs_superseded_copy_can_make_room() {
+        let f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { min_prompt: 0, ..Rules::default() },
+            108 + 112,
+        );
+        let q = fill_words(500);
+        let c = fill_words(300);
+        put_born(&f, &mut s, &q, 8, 8);
+        put_born(&f, &mut s, &q, 12, 12);
+        let l = s.lookup(&c, 4, &[], &[], &[]);
+        assert_eq!(l.marks, [4]);
+        let id = s.find(&q, &[], &[]).expect("the queued state");
+        assert_eq!(s.entry(id).at, 12);
+    }
 }

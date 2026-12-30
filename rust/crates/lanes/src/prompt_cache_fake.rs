@@ -56,6 +56,9 @@ pub struct FakeInner {
     pub fresh_blank: bool,
     /// The pool's free spare storage.
     pub spare_bytes: u64,
+    /// A reuse hook that is present (upstream vtable slot non-null) but
+    /// never accepts: used by the promised-room spare walk.
+    pub silent_reuses: bool,
 }
 
 /// The fake's saved state: a position and the running sum.
@@ -88,7 +91,8 @@ impl Snapshots for Fake {
         }
     }
     fn has_charged(&self) -> bool {
-        true
+        // Upstream's snapshots() vtable has no charged slot; pooled() does.
+        self.0.borrow().pooled
     }
     fn save(
         &mut self,
@@ -151,7 +155,7 @@ impl Snapshots for Fake {
     }
     fn reuses(&mut self, at: u32) -> bool {
         let f = self.0.borrow();
-        f.pooled && f.spare_bytes >= 90 + at as u64
+        !f.silent_reuses && f.pooled && f.spare_bytes >= 90 + at as u64
     }
     fn has_spare(&self) -> bool {
         self.0.borrow().pooled
@@ -161,7 +165,8 @@ impl Snapshots for Fake {
         f.pooled && !f.trim_removed
     }
     fn has_reuses(&self) -> bool {
-        self.0.borrow().pooled
+        let f = self.0.borrow();
+        f.pooled || f.silent_reuses
     }
     fn rows_image(&mut self) -> Option<&mut dyn RowsImage> {
         Some(self)
@@ -281,7 +286,7 @@ impl Fake {
             // and the write counter (prompt_cache_fake.zig:181) — and the
             // port's disk flag, which rides where upstream's vtable
             // choice does
-            let (live, fail_save, fail_restore, fail_write, writes, disk, pooled, trim_removed, fresh_blank, spare_bytes) = {
+            let (live, fail_save, fail_restore, fail_write, writes, disk, pooled, trim_removed, fresh_blank, spare_bytes, silent_reuses) = {
                 let f = self.0.borrow();
                 (
                     f.live,
@@ -294,6 +299,7 @@ impl Fake {
                     f.trim_removed,
                     f.fresh_blank,
                     f.spare_bytes,
+                    f.silent_reuses,
                 )
             };
             *self.0.borrow_mut() = FakeInner {
@@ -307,6 +313,7 @@ impl Fake {
                 trim_removed,
                 fresh_blank,
                 spare_bytes,
+                silent_reuses,
                 ..FakeInner::default()
             };
         }

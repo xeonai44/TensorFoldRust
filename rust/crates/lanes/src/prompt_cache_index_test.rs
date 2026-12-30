@@ -40,7 +40,7 @@ mod oracle {
         best
     }
 
-    fn start_at(s: &Store<Fake>, starts: &[u32], at: u32) -> u32 {
+    fn start_at<F: Snapshots>(s: &Store<F>, starts: &[u32], at: u32) -> u32 {
         if starts.is_empty() && s.rules().grid > 0 {
             at - at % s.rules().grid
         } else {
@@ -48,7 +48,7 @@ mod oracle {
         }
     }
 
-    fn usable(s: &Store<Fake>, at: u32, starts: &[u32]) -> bool {
+    fn usable<F: Snapshots>(s: &Store<F>, at: u32, starts: &[u32]) -> bool {
         at > 0 && (!s.rules().planned || start_at(s, starts, at) == at)
     }
 
@@ -56,7 +56,12 @@ mod oracle {
     /// order, a later one only when longer.
     ///
     /// Upstream: `prompt_cache_index_oracle.zig:8  pub fn find`.
-    pub fn find(s: &Store<Fake>, prompt: &[u32], starts: &[u32], spans: &[Span]) -> Option<u64> {
+    pub fn find<F: Snapshots>(
+        s: &Store<F>,
+        prompt: &[u32],
+        starts: &[u32],
+        spans: &[Span],
+    ) -> Option<u64> {
         let mut best: Option<u64> = None;
         for e in s.entries() {
             if e.expired
@@ -86,8 +91,8 @@ mod oracle {
 
     /// `prompt_cache_index.zig:10  pub fn find`: the nonowning index walked
     /// longest first, the first match winning.
-    pub fn indexed_find(
-        s: &Store<Fake>,
+    pub fn indexed_find<F: Snapshots>(
+        s: &Store<F>,
         prompt: &[u32],
         starts: &[u32],
         spans: &[Span],
@@ -129,7 +134,7 @@ mod oracle {
     /// descending positions and stable ties.
     ///
     /// Upstream: `prompt_cache_index_oracle.zig:26  pub fn check`.
-    pub fn check(s: &Store<Fake>) {
+    pub fn check<F: Snapshots>(s: &Store<F>) {
         assert_eq!(s.entries().len(), s.by_position.len());
         let mut held: u64 = 0;
         for e in s.entries() {
@@ -989,3 +994,164 @@ fn snapshot_index_forked_conversations_on_full_stores_resume_and_evict_as_the_wh
 // pulls in the learned/row-file persistence walks. Those have no Rust module
 // yet, so there is nothing to reference here; lib.rs registers this module's
 // tests under #[cfg(test)].
+
+// ----------------------------------------------------------------------
+// Persistence walks from prompt_cache_index_persistence_test.zig.
+// Ported: learned restart, row-file restart and the refused row-store retry.
+// Labelled gaps (matching the file's existing allocator adaptation): the two
+// failing-allocator sweeps (`snapshot index: learned recall unwinds metadata
+// and either publication allocation` and `row recall unwinds metadata spans
+// and either publication allocation`) have no safe-Rust analogue, and the
+// slow-worker gate walk needs the unported global rows write IO hook.
+
+use crate::rows_fake::{Fake as RowFake, fresh as row_fresh};
+use crate::rows_store::{Options, Rows};
+
+fn persist_rules() -> Rules {
+    Rules { lookahead: 1, min_prompt: 0, min_gap: 1, ..Rules::default() }
+}
+
+fn persistence_root(tag: &str) -> String {
+    let p = std::env::temp_dir().join(format!("tf-index-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
+    p.to_str().unwrap().to_string()
+}
+
+fn seed_learned(dir: &str) {
+    use crate::prompt_imprint::{key_of, Imprint};
+    let mut im = Imprint::open(dir, 13, 1 << 30).unwrap();
+    im.admission.floor = 1 << 20;
+    let mut f = Fake::default().learned();
+    let mut s = Store::new(f.clone(), persist_rules(), 1 << 20).with_imprint(im);
+    let harness = [7u32; 6];
+    let mut first = harness.to_vec();
+    first.extend_from_slice(&[1, 2, 9]);
+    let plan = s.begin(&first, 8, &[5], &[], std::ptr::null_mut(), &[]);
+    assert_eq!(fresh(&first), f.pass(&mut s, &first, &plan));
+    assert!(s.imprint().unwrap().has(key_of(&harness)));
+    oracle::check(&s);
+}
+
+/// Upstream: "snapshot index: learned restart publishes an indexed state and
+/// preserves the old winner" (`prompt_cache_index_persistence_test.zig:40`).
+#[test]
+fn snapshot_index_learned_restart_publishes_indexed_state_and_preserves_winner() {
+    use crate::prompt_imprint::Imprint;
+    let dir = persistence_root("learned");
+    seed_learned(&dir);
+    let mut im = Imprint::open(&dir, 13, 1 << 30).unwrap();
+    im.admission.floor = 1 << 20;
+    let mut f = Fake::default().learned();
+    let mut s = Store::new(f.clone(), persist_rules(), 1 << 20);
+    let other = [1u32, 2, 3, 4];
+    keep(&mut s, &f, &other, 2, &[]);
+    s.imprint = Some(im);
+    let harness = [7u32; 6];
+    let mut second = harness.to_vec();
+    second.extend_from_slice(&[3, 4, 9]);
+    let plan = s.begin(&second, 0, &[], &[], std::ptr::null_mut(), &[]);
+    assert_eq!(5, plan.from);
+    assert_eq!(2, s.entries().len());
+    assert_eq!(2, s.entries()[0].at);
+    assert_eq!(5, s.entries()[1].at);
+    assert_eq!(oracle::find(&s, &second, &[], &[]), s.find(&second, &[], &[]));
+    assert_eq!(fresh(&second), f.pass(&mut s, &second, &plan));
+    oracle::check(&s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn rows_options(dir: &str) -> Options {
+    Options {
+        root: dir.to_string(),
+        identity: 17,
+        cap: 1 << 34,
+        floor: 0,
+        daily: 1 << 40,
+        lookahead: 1,
+        ..Options::default()
+    }
+}
+
+fn row_prompt(out: &mut [u32]) {
+    for (i, t) in out.iter_mut().enumerate() {
+        *t = 1000 + (i as u32 * 7) % 997;
+    }
+}
+
+fn seed_rows(dir: &str, prompt: &[u32]) {
+    let spans: Vec<Span> = vec![[500, 600]];
+    let mut f = RowFake::default();
+    f.0.borrow_mut().prompt = prompt.to_vec();
+    f.0.borrow_mut().spans = spans.clone();
+    let r = Rows::open(&mut f, rows_options(dir)).unwrap();
+    let mut s = Store::new(f.clone(), persist_rules(), 1 << 30);
+    s.disk = Some(r);
+    let plan = s.begin(prompt, 1400, &[], &[], std::ptr::null_mut(), &spans);
+    assert_eq!(row_fresh(prompt), f.pass(&mut s, &plan));
+    crate::rows_test_wait::published(&mut s).unwrap();
+    assert_eq!(1, s.disk.as_ref().unwrap().states.len());
+    oracle::check(&s);
+}
+
+/// Upstream: "snapshot index: row-file restart publishes exact spans and a
+/// byte-equal resumed image"
+/// (`prompt_cache_index_persistence_test.zig:142`).
+#[test]
+fn snapshot_index_row_file_restart_publishes_exact_spans_and_resumed_image() {
+    let dir = persistence_root("rows");
+    let mut prompt = vec![0u32; 1500];
+    row_prompt(&mut prompt);
+    seed_rows(&dir, &prompt);
+    prompt[1499] = 987;
+    let spans: Vec<Span> = vec![[500, 600]];
+    let mut f = RowFake::default();
+    f.0.borrow_mut().prompt = prompt.clone();
+    f.0.borrow_mut().spans = spans.clone();
+    let r = Rows::open(&mut f, rows_options(&dir)).unwrap();
+    let mut s = Store::new(f.clone(), persist_rules(), 1 << 30);
+    f.0.borrow_mut().at = 200;
+    assert!(s.keep(&prompt, 200, std::ptr::null_mut(), &[], &spans));
+    s.disk = Some(r);
+    let plan = s.begin(&prompt, 0, &[], &[], std::ptr::null_mut(), &spans);
+    assert_eq!(1400, plan.from);
+    assert!(f.0.borrow().restored_ok);
+    assert_eq!(row_fresh(&prompt), f.pass(&mut s, &plan));
+    assert_eq!(2, s.entries().len());
+    assert_eq!(200, s.entries()[0].at);
+    assert_eq!(1400, s.entries()[1].at);
+    assert_eq!(spans, s.entries()[1].decode_spans);
+    assert_eq!(
+        oracle::find(&s, &prompt, &[], &spans),
+        s.find(&prompt, &[], &spans)
+    );
+    assert_eq!(1, s.disk.as_ref().unwrap().counts.reads);
+    oracle::check(&s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Upstream: "a refused row-store state ends the retry: the pass from the
+/// start, one failure, no borrow"
+/// (`prompt_cache_index_persistence_test.zig:247`).
+#[test]
+fn snapshot_index_refused_row_store_state_ends_the_retry() {
+    let dir = persistence_root("rows-refuse");
+    let mut prompt = vec![0u32; 1500];
+    row_prompt(&mut prompt);
+    seed_rows(&dir, &prompt);
+    let spans: Vec<Span> = vec![[500, 600]];
+    let mut f = RowFake::default();
+    f.0.borrow_mut().prompt = prompt.clone();
+    f.0.borrow_mut().spans = spans.clone();
+    f.0.borrow_mut().refuse = true;
+    let r = Rows::open(&mut f, rows_options(&dir)).unwrap();
+    let mut s = Store::new(f.clone(), persist_rules(), 1 << 30);
+    s.disk = Some(r);
+    let plan = s.begin(&prompt, 1400, &[], &[], std::ptr::null_mut(), &spans);
+    assert_eq!(0, plan.from); // the pass from the start
+    assert_eq!(1, s.counts.failed); // one failure, the one state: no recall loop
+    assert_eq!(0, s.entries().len()); // the refused state is gone, not re-read
+    assert_eq!(1, s.disk.as_ref().unwrap().counts.reads); // the retry stays in RAM
+    assert_eq!(row_fresh(&prompt), f.pass(&mut s, &plan));
+    oracle::check(&s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

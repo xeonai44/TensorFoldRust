@@ -60,6 +60,12 @@ impl ModelView<'_> {
     }
 }
 
+/// Bytes one row of a layer's cache takes (`snap.zig:26  pub fn rowBytes`).
+#[must_use]
+pub fn row_bytes(m: &ModelView<'_>) -> usize {
+    m.geo.kv_width() * 2
+}
+
 /// Positions a sliding layer keeps at `at`: the keys the next row's window reaches
 /// back to.
 /// Upstream: `snap.zig:22  pub fn tail`.
