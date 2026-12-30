@@ -40,6 +40,7 @@ pub mod cuda_share;
 pub mod cuda_start;
 pub mod cuda_load_owner;
 pub mod cuda_open_owner;
+pub mod cuda_prompt_cuts;
 pub mod cuda_prompt_hold;
 pub mod prompt_images;
 pub mod draw_dispatch;
