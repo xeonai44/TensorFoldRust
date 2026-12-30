@@ -83,6 +83,23 @@ pub fn changed(ms: f64, reference: f64) -> bool {
     (ms - reference).abs() > DRIFT * reference
 }
 
+/// A window table's entry from its timed runs: the fastest, so one slow run
+/// cannot set the table (upstream cost_rule.zig:155 keepFastest).
+#[must_use]
+pub fn keep_fastest(runs: &[f64]) -> f64 {
+    runs.iter().fold(f64::INFINITY, |best, v| best.min(*v))
+}
+
+/// A kept table's spot check: one width's quick reading against the stored
+/// entry (upstream cost_rule.zig:163 entryHolds).
+#[must_use]
+pub fn entry_holds(stored: f64, probed: f64) -> bool {
+    if stored <= 0.0 || !stored.is_finite() {
+        return false;
+    }
+    !changed(probed, stored)
+}
+
 /// A second full pass, each entry keeping its faster value (upstream
 /// cost_rule.zig:46 again).
 pub fn again(ctx: &mut impl Timer, ms: &mut [f64]) -> Result<(), Error> {
@@ -296,4 +313,18 @@ mod tests {
         assert!(drifted(&[10.0], &[10.0, 20.0]));
         assert!(drifted(&[10.0], &[0.0]));
     }
+    /// Port-added: keepFastest and entryHolds mirror cost_rule.zig:155/:163.
+    #[test]
+    fn the_kept_entry_spot_check() {
+        use super::{entry_holds, keep_fastest};
+        assert_eq!(keep_fastest(&[5.0, 2.0, 9.0]), 2.0);
+        assert_eq!(keep_fastest(&[]), f64::INFINITY);
+        assert!(entry_holds(10.0, 11.0));
+        assert!(!entry_holds(10.0, 12.0));
+        assert!(!entry_holds(0.0, 1.0));
+        assert!(!entry_holds(f64::NAN, 1.0));
+        // upstream cost_rule.zig:163: a NaN probe makes `changed` false, so the entry holds
+        assert!(entry_holds(10.0, f64::NAN));
+    }
+
 }
