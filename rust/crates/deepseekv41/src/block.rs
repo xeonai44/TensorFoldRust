@@ -79,6 +79,8 @@ pub struct Options {
     pub world: u32,
     pub rank: u32,
     pub limit: i64,
+    /// Index scratch budget (`block.zig:114  index_budget`).
+    pub index_budget: i64,
     pub l2pf_budget: u64,
     pub l2pf_chunk: i64,
     pub l2pf_pace_gbps: f64,
@@ -93,6 +95,7 @@ impl Default for Options {
             world: 2,
             rank: 0,
             limit: 4096,
+            index_budget: 256 << 20,
             l2pf_budget: 12 << 20,
             l2pf_chunk: 32768,
             l2pf_pace_gbps: 150.0,
