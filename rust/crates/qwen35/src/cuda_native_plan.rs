@@ -9,12 +9,42 @@
 use tensorfold_core::kv_pool;
 use tensorfold_core::recurrent_workspace::Overlay;
 
-use crate::cuda_mtp_memory::{EngineSizing, MOST_WINDOW_ROWS, PEND_CAP};
-use crate::cuda_sm110::{Geometry, DK};
+use crate::cuda_mtp_memory::{EngineSizing, MAX_SEGS, MOST_WINDOW_ROWS, PEND_CAP};
+use crate::cuda_sm110::{DK, Geometry};
+use tensorfold_lanes::config::Model as LaneModel;
 
 /// Rows past a request's prompt and reply its pages hold: one more forward's
 /// (`cuda_pages.zig:11  pub const window_rows = engine.grid_rows`).
 pub const WINDOW_ROWS: u32 = 4096;
+
+/// A checkpoint's facts without a drafter: the base model's lane facts with
+/// root copies enabled for the dense 27B.
+///
+/// Upstream: `cuda_native_plan.zig:20  pub fn modelFacts`.
+#[must_use]
+pub fn model_facts(window: u32, verify: u32, g: &Geometry) -> LaneModel<'static> {
+    let mut facts = lane_facts(window, verify);
+    facts.root_copies = g.dense27();
+    facts
+}
+
+/// The base lane facts (no copy beside a drafter, target copy match 5).
+///
+/// Upstream: `cuda_native_plan.zig:26  pub fn laneFacts`.
+#[must_use]
+pub fn lane_facts(window: u32, verify: u32) -> LaneModel<'static> {
+    LaneModel {
+        exact_width: window,
+        hidden_rows: true,
+        batch_rows: verify,
+        max_streams: MAX_SEGS as u32,
+        streams_exact: true,
+        copy_match: 5,
+        context_copies: true,
+        lone_cost_tile: 16,
+        ..LaneModel::default()
+    }
+}
 
 /// A cache's pending buffer: `pend_cap` rows of every linear layer's head.
 ///
@@ -124,12 +154,7 @@ pub fn cache_rows(cap: usize, tokens: usize) -> Result<usize, PlanError> {
 ///
 /// # Errors
 /// [`PlanError::BadQwenPageTest`] from `cache_rows`.
-pub fn page_extra(
-    g: &Geometry,
-    cap: usize,
-    tokens: usize,
-    kv8: bool,
-) -> Result<usize, PlanError> {
+pub fn page_extra(g: &Geometry, cap: usize, tokens: usize, kv8: bool) -> Result<usize, PlanError> {
     if tokens == 0 {
         return Ok(0);
     }
@@ -138,7 +163,11 @@ pub fn page_extra(
         .checked_mul(g.kv_bytes(1, kv8))
         .ok_or(PlanError::BadQwenPageTest)?;
     padding
-        .checked_add((rows / tokens).checked_mul(4).ok_or(PlanError::BadQwenPageTest)?)
+        .checked_add(
+            (rows / tokens)
+                .checked_mul(4)
+                .ok_or(PlanError::BadQwenPageTest)?,
+        )
         .ok_or(PlanError::BadQwenPageTest)
 }
 
@@ -156,20 +185,14 @@ pub fn cache_bytes_with_taps(
 ) -> Result<usize, PlanError> {
     let stream = e.stream_bytes_with_taps(cap, taps);
     let extra = page_extra(&e.g, cap, test_tokens, e.kv8)?;
-    stream
-        .checked_add(extra)
-        .ok_or(PlanError::CacheUnderflow)
+    stream.checked_add(extra).ok_or(PlanError::CacheUnderflow)
 }
 
 /// Upstream: `cuda_native_plan.zig:12  pub fn cacheBytes`.
 ///
 /// # Errors
 /// [`PlanError::BadQwenPageTest`] or a size overflow.
-pub fn cache_bytes(
-    e: &EngineSizing,
-    cap: usize,
-    test_tokens: usize,
-) -> Result<usize, PlanError> {
+pub fn cache_bytes(e: &EngineSizing, cap: usize, test_tokens: usize) -> Result<usize, PlanError> {
     cache_bytes_with_taps(e, cap, test_tokens, e.n_taps)
 }
 
@@ -179,12 +202,7 @@ pub fn cache_bytes(
 /// Upstream: `cuda_cache.zig:203  pub fn runBytes`.
 #[must_use]
 pub fn run_bytes(e: &EngineSizing, ring: usize) -> usize {
-    let parts = [
-        e.g.state_bytes(),
-        overlay(e).bytes,
-        e.tap_bytes(),
-        ring,
-    ];
+    let parts = [e.g.state_bytes(), overlay(e).bytes, e.tap_bytes(), ring];
     parts.iter().map(|&len| len.div_ceil(256) * 256).sum()
 }
 

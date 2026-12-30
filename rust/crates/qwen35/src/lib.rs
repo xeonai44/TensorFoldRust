@@ -111,6 +111,7 @@ pub mod cuda_cost_adapter;
 pub mod cuda_bf16_bytes;
 pub mod cuda_kv_host;
 pub mod cuda_scratch;
+pub mod cuda_draft_support;
 pub mod cuda_modelopt_experts;
 pub mod cuda_native_explain;
 pub mod cuda_decide;
