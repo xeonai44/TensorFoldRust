@@ -401,6 +401,19 @@ impl Fake {
         self.rounds
     }
 
+    /// A test seam appending one token to a stream's fake lane history
+    /// (upstream tests write `target.lanes.getPtr(s).?.history.append(...)`).
+    #[doc(hidden)]
+    pub fn lane_push_for_test(&mut self, s: *const Stream<'_>, token: u32) -> bool {
+        match self.lanes.get_mut(&(s as usize)) {
+            Some(l) => {
+                l.history.push(token);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// A test seam reading a stream's fake lane (upstream tests reach
     /// `f.lanes.get(stream)` for its history, base, rows and held drafts).
     #[doc(hidden)]
@@ -814,6 +827,8 @@ impl Backend for Fake {
         true
     }
 
+    /// Upstream: `fake.zig:422  fn heldDrafts` — the stream's held drafts
+    /// (the grammar window's read); a test hook overrides it when set.
     fn held_drafts(
         &mut self,
         s: *mut Stream<'_>,
