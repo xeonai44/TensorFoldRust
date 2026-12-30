@@ -56,6 +56,7 @@ pub mod config;
 pub mod cuda_disk_image;
 pub mod dsa_config;
 pub mod dflash_candidates;
+pub mod dflash_draw;
 pub mod fit_candidates;
 pub mod vision_config;
 pub mod prompt_input;

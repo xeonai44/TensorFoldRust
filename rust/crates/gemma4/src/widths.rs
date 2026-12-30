@@ -373,4 +373,56 @@ mod tests {
                 .all_fast(12)
         );
     }
+
+    /// Upstream's seventh walk (widths.zig:209): only the per-layer input
+    /// modules of an E-series may be BF16, and one spelling cannot name both.
+    #[test]
+    fn only_the_per_layer_input_modules_of_an_e_series_may_be_bf16_and_one_spelling_cannot_name_both()
+    {
+        let cases: [(&str, bool, Error); 7] = [
+            (
+                r#"{"bits": 4, "group_size": 64, "layers.3.per_layer_input_gate": false}"#,
+                false,
+                Error::GemmaModuleUnquantized,
+            ),
+            (
+                r#"{"bits": 4, "group_size": 64, "layers.3.self_attn.q_proj": false}"#,
+                true,
+                Error::GemmaModuleUnquantized,
+            ),
+            (
+                r#"{"bits": 4, "group_size": 64, "layers.3.mlp.up_proj": {}}"#,
+                true,
+                Error::GemmaModuleUnquantized,
+            ),
+            (
+                r#"{"bits": 4, "group_size": 64, "embed_tokens": false}"#,
+                true,
+                Error::GemmaModuleUnquantized,
+            ),
+            (
+                r#"{"bits": 4, "group_size": 64, "layers.3.per_layer_projection_norm": false}"#,
+                true,
+                Error::GemmaModuleUnquantized,
+            ),
+            (
+                r#"{"bits": 4, "group_size": 64, "layers.3.per_layer_projection": false, "model.layers.3.per_layer_projection": {"bits": 8, "group_size": 64}}"#,
+                true,
+                Error::UnsupportedGemmaQuantization,
+            ),
+            (
+                r#"{"bits": 4, "group_size": 64, "layers.3.per_layer_input_gate": {"bits": 7, "group_size": 64}}"#,
+                true,
+                Error::GemmaWidthNotRead,
+            ),
+        ];
+        for (text, layer_input_table, want) in cases {
+            let got = if layer_input_table {
+                table_e(text).unwrap_err()
+            } else {
+                table(text).unwrap_err()
+            };
+            assert_eq!(got, want, "{text}");
+        }
+    }
 }

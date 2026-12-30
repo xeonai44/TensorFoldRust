@@ -234,22 +234,7 @@ pub struct Drafter {
 
 /// The drafter's opt-in knobs (`dflash_draw.zig:15  Knobs`): sampled picks
 /// keyed to the target's draw, and the chain cut.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Knobs {
-    pub noise: f64,
-    pub edge: f64,
-    pub beta: Option<f64>,
-}
-
-impl Default for Knobs {
-    fn default() -> Self {
-        Knobs {
-            noise: 0.0,
-            edge: 1.0,
-            beta: None,
-        }
-    }
-}
+pub use crate::dflash_draw::Knobs;
 
 /// The confidence setting's registered name (`dflash.zig:48`).
 pub const CONFIDENCE_NAME: &str = "TF_GLM_DRAFT_CONFIDENCE";
