@@ -8,6 +8,8 @@
 
 pub mod backend;
 pub mod config;
+pub mod cuda_snap;
+pub mod cuda_weights;
 pub mod prefill_steps;
 pub mod snapshot;
 pub mod segments;
