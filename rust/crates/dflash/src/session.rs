@@ -1,13 +1,17 @@
 //! Only contiguous committed tap positions advance draft caches; the pending
 //! token is an input, not a committed tap.
 //!
-//! Port of `zig/src/families/dflash/session.zig` (98 lines). The host state
-//! and admission checks are ported in full; `absorb`, `absorbTreeBlock`,
-//! `propose`, `treeBlock` and `tree` drive the Metal `execution` module, which
-//! is not part of this crate's host slice and stays a documented gap.
+//! Port of `zig/src/families/dflash/session.zig` (98 lines). The host state,
+//! admission checks and the callback-driven `absorb`/`absorbTreeBlock`/
+//! `propose`/`treeBlock`/`tree` walks are ported; the device adapters live
+//! behind [`crate::operators::Ops`].
 
 use crate::config::{self, Config, MAX_TAPS};
+use crate::execution;
+use crate::operators::Ops;
 use crate::operators::{self, Context, Mode, Preparation, View};
+use crate::selector::{self, Options, Tree};
+use crate::weights::Graph;
 use tensorfold_core::dflash_checkpoint::DType;
 
 /// Why a session or admission was refused.
@@ -15,6 +19,8 @@ use tensorfold_core::dflash_checkpoint::DType;
 pub enum Error {
     Config(config::Error),
     Operators(operators::Error),
+    Execution(execution::Error),
+    Selector(selector::Error),
     BadDraftContext,
     BadCommittedTaps,
     DraftContextNotReady,
@@ -27,6 +33,8 @@ impl std::fmt::Display for Error {
         match self {
             Error::Config(e) => e.fmt(f),
             Error::Operators(e) => e.fmt(f),
+            Error::Execution(e) => e.fmt(f),
+            Error::Selector(e) => e.fmt(f),
             Error::BadDraftContext => f.write_str("BadDraftContext"),
             Error::BadCommittedTaps => f.write_str("BadCommittedTaps"),
             Error::DraftContextNotReady => f.write_str("DraftContextNotReady"),
@@ -37,6 +45,25 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl From<execution::Error> for Error {
+    fn from(e: execution::Error) -> Self {
+        match e {
+            execution::Error::Operators(o) => Error::Operators(o),
+            execution::Error::Config(c) => Error::Config(c),
+            execution::Error::BadDraftContext => Error::BadDraftContext,
+            execution::Error::BadCommittedTaps => Error::BadCommittedTaps,
+            execution::Error::BadRuntimeBlock => Error::Execution(e),
+            execution::Error::Overflow => Error::Overflow,
+        }
+    }
+}
+
+impl From<selector::Error> for Error {
+    fn from(e: selector::Error) -> Self {
+        Error::Selector(e)
+    }
+}
 
 impl From<config::Error> for Error {
     fn from(e: config::Error) -> Self {
@@ -142,27 +169,155 @@ impl Session {
         self.context.end.checked_add(1).ok_or(Error::Overflow)
     }
 
-    /// `execute` of a draft batch needs the Metal execution module (gap); the
-    /// signature is kept for callers once a device adapter exists.
+    /// The committed taps into the caches (upstream `session.zig:27
+    /// absorb`).
     ///
     /// # Errors
-    /// [`Error::BadDraftContext`] or an admission refusal.
-    pub fn check_absorb(
-        &self,
-        graph: &crate::weights::Graph<'_>,
+    /// [`Error::BadDraftContext`] for a config mismatch, an admission
+    /// refusal or an execution callback refusal.
+    pub fn absorb(
+        &mut self,
+        ops: &mut dyn Ops,
+        graph: &Graph<'_>,
+        preparation: &Preparation,
         batch: &Batch<'_>,
-    ) -> Result<Context> {
+    ) -> Result<()> {
         if self.config != graph.config {
             return Err(Error::BadDraftContext);
         }
-        self.admit(batch)
+        let next = self.admit(batch)?;
+        execution::append(
+            ops,
+            graph,
+            preparation,
+            self.context,
+            batch.values,
+            batch.positions,
+            next,
+        )?;
+        self.context = next;
+        self.ready = true;
+        Ok(())
     }
 
-    /// The device-side absorb gap: validates the configuration pair before
-    /// any execution adapter is supplied.
+    /// absorb and treeBlock in one drafter frame
+    /// (upstream `session.zig:35  absorbTreeBlock`).
+    ///
+    /// # Errors
+    /// [`Error::BadDraftContext`] before a ready matching session; an
+    /// admission, execution or selector refusal otherwise.
+    #[allow(clippy::too_many_arguments)]
+    pub fn absorb_tree_block(
+        &mut self,
+        ops: &mut dyn Ops,
+        graph: &Graph<'_>,
+        preparation: &Preparation,
+        batch: &Batch<'_>,
+        pending: u32,
+        block: u32,
+        options: Options,
+    ) -> Result<Tree> {
+        if self.config != graph.config || !self.ready {
+            return Err(Error::BadDraftContext);
+        }
+        let next = self.admit(batch)?;
+        let lattice = execution::append_block(
+            ops,
+            graph,
+            preparation,
+            self.context,
+            batch.values,
+            batch.positions,
+            next,
+            pending,
+            block,
+        )?;
+        self.context = next;
+        let first = next.end.checked_add(1).ok_or(Error::Overflow)?;
+        Ok(selector::propose(graph, &lattice, pending, first, options)?)
+    }
+
+    /// The single draw (upstream `session.zig:49  propose`).
+    ///
+    /// # Errors
+    /// [`Error::BadDraftPosition`] for a config or draw mismatch; an
+    /// execution refusal otherwise.
+    pub fn propose(
+        &self,
+        ops: &mut dyn Ops,
+        graph: &Graph<'_>,
+        preparation: &Preparation,
+        pending: u32,
+        first_draw: u64,
+    ) -> Result<operators::Lattice> {
+        if self.config != graph.config || first_draw != self.first_draw()? {
+            return Err(Error::BadDraftPosition);
+        }
+        Ok(execution::forward(
+            ops,
+            graph,
+            preparation,
+            self.context,
+            pending,
+        )?)
+    }
+
+    /// The block's tree (upstream `session.zig:53  treeBlock`).
+    ///
+    /// # Errors
+    /// [`Error::BadDraftPosition`] for a config or draw mismatch; an
+    /// execution or selector refusal otherwise.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tree_block(
+        &self,
+        ops: &mut dyn Ops,
+        graph: &Graph<'_>,
+        preparation: &Preparation,
+        pending: u32,
+        first_draw: u64,
+        block: u32,
+        options: Options,
+    ) -> Result<Tree> {
+        if self.config != graph.config || first_draw != self.first_draw()? {
+            return Err(Error::BadDraftPosition);
+        }
+        let lattice =
+            execution::forward_block(ops, graph, preparation, self.context, pending, block)?;
+        Ok(selector::propose(
+            graph, &lattice, pending, first_draw, options,
+        )?)
+    }
+
+    /// The full tree (upstream `session.zig:61  tree`).
+    ///
+    /// # Errors
+    /// [`Error::BadDraftPosition`] for a config or draw mismatch; an
+    /// execution or selector refusal otherwise.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tree(
+        &self,
+        ops: &mut dyn Ops,
+        graph: &Graph<'_>,
+        preparation: &Preparation,
+        pending: u32,
+        first_draw: u64,
+        options: Options,
+    ) -> Result<Tree> {
+        let lattice = self.propose(ops, graph, preparation, pending, first_draw)?;
+        Ok(selector::propose(
+            graph, &lattice, pending, first_draw, options,
+        )?)
+    }
+
+    /// Validate a matching graph and draw mode without running an adapter
+    /// (the host half of upstream's `propose` gate).
+    ///
+    /// # Errors
+    /// [`Error::BadDraftPosition`] for a config or draw mismatch;
+    /// [`Error::Operators`] for an unqualified preparation.
     pub fn check_propose(
         &self,
-        graph: &crate::weights::Graph<'_>,
+        graph: &Graph<'_>,
         preparation: &Preparation,
         first_draw: u64,
     ) -> Result<Mode> {
@@ -208,10 +363,7 @@ mod tests {
         let mut bad = batch;
         bad.positions = &[12, 14];
         bad.target_end = 14;
-        assert_eq!(
-            Err(Error::BadCommittedTaps),
-            s.admit(&bad).map(|_| ())
-        );
+        assert_eq!(Err(Error::BadCommittedTaps), s.admit(&bad).map(|_| ()));
         let _ = TAP_IDS;
     }
 
