@@ -947,4 +947,111 @@ mod tests {
             );
         }
     }
+
+    const DSQ_PUBLIC_CONFIG: &str = include_str!("../fixtures/flash1017-dsq-config.json");
+
+    /// `dsq_storage_test.zig:13` `groupImage`: a synthetic trellis group image.
+    fn dsq_group_image(words: usize, output_scale: usize, marker: bool) -> Vec<u8> {
+        let trellis = [8, 8, words];
+        let suh = [128];
+        let svh = [output_scale];
+        let mut specs = vec![
+            crate::pack::Spec { name: "p.trellis", dtype: "I16", shape: &trellis, fill: 7 },
+            crate::pack::Spec { name: "p.suh", dtype: "F16", shape: &suh, fill: 0 },
+            crate::pack::Spec { name: "p.svh", dtype: "F16", shape: &svh, fill: 0 },
+        ];
+        if marker {
+            specs.push(crate::pack::Spec { name: "p.mul1", dtype: "I32", shape: &[], fill: 0 });
+        }
+        crate::pack::image(&specs).unwrap()
+    }
+
+    /// Mirrors `dsq_storage_test.zig:23` "dsq admission: config does not waive
+    /// native trellis, scale, header or marker checks".
+    #[test]
+    fn dsq_admission_config_does_not_waive_trellis_scale_header_or_marker_checks() {
+        Config::parse(DSQ_PUBLIC_CONFIG).unwrap();
+
+        let bad_shape = dsq_group_image(8, 128, true);
+        let mut shapes = Pack::init();
+        shapes.add_header_dump("shape", &bad_shape).unwrap();
+        assert_eq!(CheckpointPlan::init(&shapes, &["p"]), Err(Error::BadTrellis));
+
+        let bad_scale = dsq_group_image(32, 64, true);
+        let mut scales = Pack::init();
+        scales.add_header_dump("scale", &bad_scale).unwrap();
+        assert_eq!(CheckpointPlan::init(&scales, &["p"]), Err(Error::BadScales));
+
+        let odd = dsq_group_image(24, 128, false);
+        let mut missing_marker = Pack::init();
+        missing_marker.add_header_dump("odd", &odd).unwrap();
+        assert_eq!(CheckpointPlan::init(&missing_marker, &["p"]), Err(Error::BadMarker));
+
+        let mm_trellis = [8, 8, 32];
+        let mm_scale = [128];
+        let mm_marker = [1];
+        let malformed_marker = crate::pack::image(&[
+            crate::pack::Spec { name: "p.trellis", dtype: "I16", shape: &mm_trellis, fill: 0 },
+            crate::pack::Spec { name: "p.suh", dtype: "F16", shape: &mm_scale, fill: 0 },
+            crate::pack::Spec { name: "p.svh", dtype: "F16", shape: &mm_scale, fill: 0 },
+            crate::pack::Spec { name: "p.mul1", dtype: "I32", shape: &mm_marker, fill: 0 },
+        ])
+        .unwrap();
+        let mut markers = Pack::init();
+        markers.add_header_dump("marker", &malformed_marker).unwrap();
+        assert_eq!(CheckpointPlan::init(&markers, &["p"]), Err(Error::BadMarker));
+        assert_eq!(exl3_layout::from_marker(0), Err(exl3_layout::Error::UnknownCodebookMarker));
+
+        let mut truncated = Pack::init();
+        assert_eq!(
+            truncated.add_header_dump("truncated", &[1, 2, 3]),
+            Err(crate::pack::Error::BadSafetensors)
+        );
+    }
+
+    /// Mirrors `dsq_storage_test.zig:58` "dsq admission: native file bytes
+    /// select mul1 and invalid magic is refused without changing storage".
+    #[test]
+    fn dsq_admission_native_bytes_select_mul1_and_invalid_magic_is_refused() {
+        use std::io::{Seek, SeekFrom, Write};
+
+        Config::parse(DSQ_PUBLIC_CONFIG).unwrap();
+        let mut image = dsq_group_image(32, 128, true);
+        let n = image.len();
+        image[n - 4..].copy_from_slice(&exl3_layout::MARKER_MUL1.to_le_bytes());
+        let dir = tmp_dir("dsq-native");
+        let path = dir.join("model.safetensors");
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(&image).unwrap();
+        file.flush().unwrap();
+
+        let pack = Pack::open(&dir).unwrap();
+        let pl = CheckpointPlan::init(&pack, &["p"]).unwrap();
+        assert_eq!(pack.codebook("p").unwrap(), exl3_layout::Codebook::Mul1);
+        let Projection::Exl3 { geometry, .. } = pl.projections[0].storage else {
+            panic!("expected exl3 storage");
+        };
+        assert_eq!(geometry.k2(), 4);
+        let info = pack.get("p.trellis").unwrap();
+        let mut bytes = vec![0u8; info.nbytes as usize];
+        pack.read(
+            info,
+            crate::pack::Span { offset: 0, len: info.nbytes, stride: 0, count: 1 },
+            &mut bytes,
+        )
+        .unwrap();
+        assert!(bytes.iter().all(|&b| b == 7));
+
+        file.seek(SeekFrom::End(-4)).unwrap();
+        file.write_all(&[0, 0, 0, 0]).unwrap();
+        file.flush().unwrap();
+        assert_eq!(pack.codebook("p"), Err(crate::pack::Error::UnknownCodebookMarker));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
