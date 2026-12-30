@@ -707,6 +707,9 @@ pub fn dequant_rows_bf16<S: Store + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cuda_heads::Heads;
+    use crate::heads_cut;
+    use tensorfold_cuda::{modelopt, qmmf};
     use tensorfold_safetensors::{DType, Tensor};
 
     // Upstream: cuda_projection_load_test.zig
@@ -1574,6 +1577,221 @@ mod tests {
         assert_eq!(
             copy_ranges(&mut small, &src, 4, empty).err(),
             Some(Error::UnexpectedTensor)
+        );
+    }
+
+    fn expect_ranges(want: &[(usize, usize)], got: Ranges) {
+        assert_eq!(want.len(), got.len);
+        for (&(from, to), c) in want.iter().zip(got.items()) {
+            assert_eq!((c.from, c.to), (from, to));
+        }
+    }
+
+    /// Mirrors `cuda_projection_load_test.zig:194`.
+    #[test]
+    fn the_head_split_keeps_each_stitched_parts_ranged_rows_in_order_and_two_ranks_cover_every_row() {
+        let mut fake = Whole::new();
+        for linear in [true, false] {
+            let parts: &[&str] = if linear {
+                &heads_cut::DELTA_PARTS
+            } else {
+                &heads_cut::ATTENTION_PARTS
+            };
+            let first: usize = if linear { 0 } else { 4 };
+            let mut seen = [[0u8; 12_288]; 4];
+            for r in 0..2 {
+                let s = if linear {
+                    heads_cut::delta(Heads::HALF, r).unwrap()
+                } else {
+                    heads_cut::attention(Heads::HALF, r).unwrap()
+                };
+                assert_eq!(s.n, if linear { 8240 } else { 7296 });
+                let bytes = stitch_cut(&mut fake, "root", parts, &s.ranges, s.n, K64).unwrap();
+                assert_eq!(bytes.len(), s.n * K64 * 2);
+                let mut pos: usize = 0;
+                for (i, (name, kept)) in parts.iter().zip(s.ranges.iter()).enumerate() {
+                    let whole_name = format!("root{name}.weight");
+                    let whole = fake.tensor(&whole_name).unwrap().data.to_vec();
+                    assert_eq!(whole.len(), WHOLE_COUNTS[first + i] * K64 * 2);
+                    for c in kept.items() {
+                        let len = c.width() * K64 * 2;
+                        assert_eq!(
+                            &whole[c.from * K64 * 2..][..len],
+                            &bytes[pos..][..len]
+                        );
+                        for cell in &mut seen[i][c.from..c.to] {
+                            *cell += 1;
+                        }
+                        pos += len;
+                    }
+                }
+                assert_eq!(bytes.len(), pos);
+            }
+            for i in 0..4 {
+                for &count in &seen[i][..WHOLE_COUNTS[first + i]] {
+                    assert_eq!(count, if !linear && i == 3 { 2 } else { 1 });
+                }
+            }
+        }
+    }
+
+    /// Mirrors `cuda_projection_load_test.zig:237`.
+    #[test]
+    fn each_ranks_ranges_are_the_designs_q_k_v_z_b_a_the_attention_heads_the_indexer_whole() {
+        for r in 0..2 {
+            let d = heads_cut::delta(Heads::HALF, r).unwrap();
+            let qkv = [
+                (1024 * r, 1024 * r + 1024),
+                (2048 + 1024 * r, 3072 + 1024 * r),
+                (4096 + 3072 * r, 7168 + 3072 * r),
+            ];
+            expect_ranges(&qkv, d.ranges[0]);
+            expect_ranges(&[(3072 * r, 3072 * r + 3072)], d.ranges[1]);
+            for kept in &d.ranges[2..] {
+                expect_ranges(&[(24 * r, 24 * r + 24)], *kept);
+            }
+            expect_ranges(&qkv, heads_cut::conv_channels(Heads::HALF, r).unwrap());
+            let t = heads_cut::attention(Heads::HALF, r).unwrap();
+            expect_ranges(&[(6144 * r, 6144 * r + 6144)], t.ranges[0]);
+            for kept in &t.ranges[1..3] {
+                expect_ranges(&[(256 * r, 256 * r + 256)], *kept);
+            }
+            expect_ranges(&[(0, 640)], t.ranges[3]);
+        }
+        let whole = heads_cut::delta(Heads::FULL, 0).unwrap();
+        assert_eq!(whole.n, 16_480);
+        expect_ranges(&[(0, 6144)], whole.ranges[1]);
+        assert_eq!(heads_cut::attention(Heads::FULL, 0).unwrap().n, 13_952);
+        assert_eq!(
+            heads_cut::delta(Heads::FULL, 1).unwrap_err(),
+            heads_cut::Error::UnevenHeadSplit
+        );
+        assert_eq!(
+            heads_cut::attention(Heads::HALF, 2).unwrap_err(),
+            heads_cut::Error::UnevenHeadSplit
+        );
+        assert_eq!(
+            heads_cut::delta(
+                Heads {
+                    nk: 8,
+                    nv: 24,
+                    q: 24,
+                    kv: 2
+                },
+                0
+            )
+            .unwrap_err(),
+            heads_cut::Error::UnevenHeadSplit
+        );
+        assert_eq!(
+            heads_cut::value_heads(
+                Heads {
+                    nk: 0,
+                    nv: 24,
+                    q: 12,
+                    kv: 1
+                },
+                0
+            )
+            .unwrap_err(),
+            heads_cut::Error::UnevenHeadSplit
+        );
+        assert_eq!(
+            heads_cut::value_heads(
+                Heads {
+                    nk: 8,
+                    nv: 0x8000_0018,
+                    q: 12,
+                    kv: 1
+                },
+                0
+            )
+            .unwrap_err(),
+            heads_cut::Error::UnevenHeadSplit
+        );
+    }
+
+    /// Mirrors `cuda_projection_load_test.zig:261`.
+    #[test]
+    fn a_cut_projection_pins_the_whole_stitched_shapes_k_slices_so_each_kept_row_plans_as_the_whole_one_does()
+    {
+        for linear in [true, false] {
+            let whole_n: usize = if linear { 16_480 } else { 13_952 };
+            for r in 0..2 {
+                let s = if linear {
+                    heads_cut::delta(Heads::HALF, r).unwrap()
+                } else {
+                    heads_cut::attention(Heads::HALF, r).unwrap()
+                };
+                assert_eq!(s.sk, qmmf::split_k(whole_n, 2560));
+                assert_ne!(qmmf::split_k(s.n, 2560), s.sk);
+                let w = qmmf::pinned(modelopt::bf16_weight(0, s.n, 2560), s.sk).unwrap();
+                for cl in [true, false] {
+                    for m in [1usize, 16, 64, 1536] {
+                        assert_eq!(qmmf::plan(m, whole_n, 2560, cl), qmmf::plan_for(m, w, cl));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Mirrors `cuda_projection_load_test.zig:276`.
+    #[test]
+    fn conv1d_keeps_the_ranks_q_k_and_v_channels_and_a_log_and_dt_bias_its_24_value_heads() {
+        let mut whole = vec![0u8; 10_240 * 4 * 2];
+        for i in 0..10_240 * 4 {
+            let v = Whole::value(9, i);
+            whole[i * 2..][..2].copy_from_slice(&v.to_le_bytes());
+        }
+        let t = Tensor {
+            dtype: DType::BF16,
+            shape: &[10_240, 1, 4, 1, 1],
+            data: &whole,
+        };
+        let values: Vec<f32> = (0..48).map(|i| i as f32).collect();
+        for r in 0..2 {
+            let local = heads_cut::conv_rows(&t, Heads::HALF, r).unwrap();
+            assert_eq!(local.len(), 5120 * 4 * 2);
+            for row in 0..5120 {
+                let channel = if row < 1024 {
+                    1024 * r + row
+                } else if row < 2048 {
+                    2048 + 1024 * r + row - 1024
+                } else {
+                    4096 + 3072 * r + row - 2048
+                };
+                assert_eq!(
+                    &whole[channel * 8..][..8],
+                    &local[row * 8..][..8]
+                );
+            }
+            let kept = heads_cut::value_slice(&values, Heads::HALF, r).unwrap();
+            assert_eq!(kept.len(), 24);
+            for (i, &v) in kept.iter().enumerate() {
+                assert_eq!(v, (24 * r + i) as f32);
+            }
+        }
+        let short = Tensor {
+            dtype: DType::BF16,
+            shape: t.shape,
+            data: &whole[..whole.len() - 2],
+        };
+        assert_eq!(
+            heads_cut::conv_rows(&short, Heads::HALF, 0).unwrap_err(),
+            heads_cut::Error::UnexpectedTensor
+        );
+        let other = Tensor {
+            dtype: DType::F32,
+            shape: t.shape,
+            data: &whole,
+        };
+        assert_eq!(
+            heads_cut::conv_rows(&other, Heads::HALF, 0).unwrap_err(),
+            heads_cut::Error::UnexpectedTensor
+        );
+        assert_eq!(
+            heads_cut::value_slice(&values[..24], Heads::HALF, 0).unwrap_err(),
+            heads_cut::Error::UnexpectedTensor
         );
     }
 }

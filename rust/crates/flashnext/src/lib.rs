@@ -84,6 +84,10 @@ pub mod cuda_qmm;
 pub mod cuda_mtp_bytes;
 pub mod cuda_score;
 pub mod cuda_rank_media;
+pub mod cuda_dense_split;
+pub mod cuda_rank_memory;
+pub mod cuda_rank_verify;
+pub mod heads_cut;
 #[cfg(target_os = "macos")]
 pub mod dense;
 pub mod drafts;
