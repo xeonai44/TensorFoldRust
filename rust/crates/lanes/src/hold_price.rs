@@ -26,7 +26,9 @@ pub fn hold_ms(costs: &[HoldCost], streams: usize, depth: i64) -> f64 {
             above = Some(c.streams);
         }
     }
-    let lo = below.expect("a timed count at or below");
+    // Zig `const lo = below orelse above.?;`: a count below every timed pass
+    // prices as the nearest pass above (`hi == lo`, `above != null`).
+    let lo = below.or(above).expect("a timed count");
     let hi = above.unwrap_or(lo);
     let at_lo = at_depth(costs, lo, depth);
     if hi == lo {
