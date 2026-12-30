@@ -8,6 +8,7 @@
 
 pub mod backend;
 pub mod config;
+pub mod cuda_host;
 pub mod prefill_steps;
 pub mod snapshot;
 pub mod segments;

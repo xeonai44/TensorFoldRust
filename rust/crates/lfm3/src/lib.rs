@@ -8,6 +8,7 @@
 
 pub mod backend_host;
 pub mod config;
+pub mod cuda_host;
 pub mod greedy;
 pub mod image;
 pub mod image_fill;

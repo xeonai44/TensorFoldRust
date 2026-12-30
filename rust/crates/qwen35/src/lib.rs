@@ -27,6 +27,8 @@ pub mod cuda_mtp_dense;
 pub mod cuda_mtp_dense_file;
 pub mod cuda_mtp_weights;
 pub mod cuda_mtp_prompt;
+pub mod cuda_pages;
+pub mod cuda_prompt_tail;
 pub mod cuda_pdl;
 pub mod cuda_prefill;
 pub mod cuda_signatures;
