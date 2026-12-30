@@ -530,6 +530,185 @@ mod tests {
         }
     }
 
+    /// Mirrors suffix_test.zig:62: the suffix cone's row counts match the
+    /// release numbers.
+    #[test]
+    fn the_suffix_cones_row_counts_match_the_release_numbers() {
+        let cfg = CedConfig::default();
+        assert_eq!(decoder_start(&cfg).unwrap(), 20);
+        assert_eq!(suffix_rows(&cfg, 1).unwrap(), 2541);
+        assert_eq!(suffix_rows(&cfg, 128).unwrap(), 2668);
+        // the decoder's layers shrink by a window each: the last layer keeps only the kept rows
+        assert_eq!(layer_rows(&cfg, 1, 20).unwrap(), 2414);
+        assert_eq!(layer_rows(&cfg, 1, 39).unwrap(), 1);
+        assert_eq!(layer_rows(&cfg, 128, 39).unwrap(), 128);
+        // an encoder layer keeps every row
+        assert_eq!(layer_rows(&cfg, 1, 19).unwrap(), ALL_ROWS);
+        assert_eq!(layer_rows(&cfg, 128, 19).unwrap(), ALL_ROWS);
+        assert_eq!(layer_rows_of(&cfg, 1, 19, 4096).unwrap(), 4096);
+        assert_eq!(layer_rows_of(&cfg, 1, 20, 4096).unwrap(), 2414);
+        // a prompt shorter than the cone: the cone's rows are the prompt's
+        assert_eq!(layer_rows_of(&cfg, 1, 39, 4096).unwrap(), 1);
+        assert_eq!(layer_rows_of(&cfg, 128, 39, 4096).unwrap(), 128);
+        // the rule at the cone's rows is exact
+        let r = rule(&cfg, 1).unwrap();
+        assert_eq!(r.rows, 2541);
+        assert!(r.exact);
+    }
+
+    /// A toy model where every decoder layer's row p reads rows
+    /// [p - (w - 1), p] of the layer below (suffix_test.zig:8 `Toy`).
+    struct Toy {
+        cfg: CedConfig,
+        d: u32,
+        layers: u32,
+        w: u32,
+        kept: u32,
+        n: u64,
+    }
+
+    impl Toy {
+        fn init(d: u32, layers: u32, w: u32, kept: u32, n: u64) -> Toy {
+            let mut ratios = vec![1u32; 64];
+            for r in &mut ratios[..d as usize] {
+                *r = 0;
+            }
+            Toy {
+                cfg: CedConfig {
+                    layers,
+                    window: w,
+                    compress_ratios: ratios[..layers as usize].to_vec(),
+                    kv_sources: vec![d],
+                    engram_layers: Vec::new(),
+                },
+                d,
+                layers,
+                w,
+                kept,
+                n,
+            }
+        }
+
+        /// Which rows of each layer a cone run of `suffix` rows makes exact;
+        /// a row is exact iff its window below is.
+        fn oracle(&self, suffix: u32) -> Vec<bool> {
+            let n = self.n as usize;
+            let mut exact = vec![false; self.layers as usize * n];
+            // the encoder's layers below the boundary run whole
+            for l in 0..self.d as usize - 1 {
+                for p in 0..n {
+                    exact[l * n + p] = true;
+                }
+            }
+            // the boundary layer keeps the cone's rows
+            let rows_e = (suffix as u64).min(self.n) as usize;
+            let boundary = self.d as usize - 1;
+            for p in 0..rows_e {
+                exact[boundary * n + (n - rows_e + p)] = true;
+            }
+            for l in self.d as usize..self.layers as usize {
+                let rows_l =
+                    layer_rows_of(&self.cfg, self.kept, l as u32, self.n as u32).unwrap() as u64;
+                let rows_l = rows_l.min(self.n) as usize;
+                let lo = n - rows_l;
+                for p in 0..rows_l {
+                    let pos = lo + p;
+                    let wlo = pos.saturating_sub(self.w as usize - 1);
+                    let mut ok = true;
+                    for q in wlo..pos + 1 {
+                        if !exact[(l - 1) * n + q] {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    exact[l * n + pos] = ok;
+                }
+            }
+            exact
+        }
+    }
+
+    /// Mirrors suffix_test.zig:85: the cone oracle's rows are exact, one row
+    /// fewer is not.
+    #[test]
+    fn the_cone_oracles_rows_are_exact_one_row_fewer_is_not() {
+        let d = 2u32;
+        let n = 8192u64;
+        for w in [4u32, 128] {
+            for layers in [8u32, 40] {
+                for kept in [1u32, 128] {
+                    let toy = Toy::init(d, layers, w, kept, n);
+                    assert_eq!(decoder_start(&toy.cfg).unwrap(), d);
+                    let r = suffix_rows(&toy.cfg, kept).unwrap();
+                    // the oracle under the cone's rows
+                    let exact = toy.oracle(r);
+                    // the kept rows of the last layer are exact
+                    let last_rows = (kept as u64).min(n) as usize;
+                    let n_usize = n as usize;
+                    for p in 0..last_rows {
+                        assert!(exact[(layers as usize - 1) * n_usize + (n_usize - last_rows + p)]);
+                    }
+                    // every decoder layer's last window rows are exact
+                    for l in d as usize..layers as usize {
+                        let rows_l = (layer_rows_of(&toy.cfg, kept, l as u32, n as u32).unwrap()
+                            as u64)
+                            .min(n) as usize;
+                        let lo = n_usize - rows_l;
+                        let win = (w as usize).min(rows_l);
+                        for p in 0..win {
+                            assert!(exact[l * n_usize + (lo + rows_l - win + p)]);
+                        }
+                        // and so is every row the layer computes
+                        for p in 0..rows_l {
+                            assert!(exact[l * n_usize + (lo + p)]);
+                        }
+                    }
+                    // one row fewer: the decoder's first layer's first row loses its input
+                    let short = toy.oracle(r - 1);
+                    let mut any_wrong = false;
+                    for p in 0..last_rows {
+                        if !short[(layers as usize - 1) * n_usize + (n_usize - last_rows + p)] {
+                            any_wrong = true;
+                        }
+                    }
+                    assert!(any_wrong);
+                    // layerRows never drops a row the oracle needs: each layer's cone holds the next one's window
+                    for l in d as usize..layers as usize - 1 {
+                        let here = layer_rows_of(&toy.cfg, kept, l as u32, n as u32).unwrap();
+                        let next = layer_rows_of(&toy.cfg, kept, l as u32 + 1, n as u32).unwrap();
+                        assert!(here >= next);
+                        assert!(next + (w - 1) <= here + (w - 1));
+                        // the window the next layer reads lies inside this layer's computed rows
+                        let lo = n as u32 - next;
+                        let wlo = lo.saturating_sub(w - 1);
+                        assert!(wlo >= n as u32 - here);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Mirrors suffix_test.zig:134: the snapshot replay's cone's rows before
+    /// the save, or none.
+    #[test]
+    fn the_snapshot_replays_the_cones_rows_before_the_save_or_none() {
+        let cfg = CedConfig::default();
+        let r = suffix_rows(&cfg, 1).unwrap();
+        // a prompt of 4,096 tokens: S = 4,080, the cone's rows [S - R, S)
+        let rep = snapshot_replay(4096, 0, 1).unwrap().unwrap();
+        assert_eq!(rep.s, 4080);
+        assert_eq!(rep.r0, 4080 - u64::from(r));
+        assert_eq!(rep.s - rep.r0, u64::from(r));
+        // a resumed prompt: the segment since the resume is shorter than the cone, so no replay
+        assert_eq!(snapshot_replay(4096, 4000, 1), Ok(None));
+        // a segment at least the cone long: the replay reaches back before the resume point
+        let long = snapshot_replay(8192, 0, 1).unwrap().unwrap();
+        assert_eq!(long.s, 8176);
+        assert_eq!(long.r0, 8176 - u64::from(r));
+        // a prompt too short to snapshot: no save, no replay
+        assert_eq!(snapshot_replay(60, 0, 1), Ok(None));
+    }
+
     /// Mirrors ced.zig:224: CED restore or rewind cannot reuse stale rows before
     /// the replacement segment.
     #[test]

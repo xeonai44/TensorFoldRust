@@ -2,12 +2,11 @@
 //! device.
 //!
 //! Port of `zig/src/families/qwen3_5/cuda_kv_host.zig` (45 lines): the
-//! host-only cap arithmetic, device/shared checks, mode switch and refusal
-//! messages. `room` is not ported here because it reads `cuda_pages.layout`
-//! over the engine's memory layout (the unported CUDA pages/engine host path);
-//! the inline test file's host assertions (`cuda_kv_host_test.zig:92-104`) are
-//! mirrored, while the device `Storage`/`Pages` walks wait on the CUDA paging
-//! device seam.
+//! host-only cap arithmetic, device/shared checks, mode switch, refusal
+//! messages and `room` over the ported `cuda_native_plan::pages_layout`
+//! host sizing. The inline test file's host assertions
+//! (`cuda_kv_host_test.zig:92-104`) are mirrored, while the device
+//! `Storage`/`Pages` walks wait on the CUDA paging device seam.
 //!
 //! Labelled adaptations: Zig's `anyerror` refusals are [`Error`] with the
 //! upstream names; the `l`/`o` `anytype` options become explicit pure
@@ -16,6 +15,8 @@
 //! profile switch (upstream `profile.get(.TF_QWEN_KV_HOST) == "1"`).
 
 use tensorfold_core::profile::{self, Switch};
+
+use crate::cuda_mtp_memory::EngineSizing;
 
 /// The module's named refusals (upstream's inferred error set).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub enum Error {
     QwenKvHostIntegrated,
     QwenKvHostShare,
     Overflow,
+    InvalidEnvironment,
 }
 
 impl std::fmt::Display for Error {
@@ -37,6 +39,7 @@ impl std::fmt::Display for Error {
             Error::QwenKvHostIntegrated => "QwenKvHostIntegrated",
             Error::QwenKvHostShare => "QwenKvHostShare",
             Error::Overflow => "Overflow",
+            Error::InvalidEnvironment => "InvalidEnvironment",
         })
     }
 }
@@ -56,6 +59,72 @@ pub fn on_host() -> bool {
 #[must_use]
 pub fn on_host_text(raw: Option<&str>) -> bool {
     raw == Some("1")
+}
+
+/// The opt-in host room: only the explicit host path reads the GiB cap or
+/// the model's geometry, then charges a whole window of KV pages.
+///
+/// Upstream: `cuda_kv_host.zig:11  pub fn room`.
+///
+/// Labelled adaptation: upstream's `l: anytype` (`e`, `capacity`,
+/// `page_tokens`, `ringBytes()`, `extra`) is passed as explicit components
+/// over the ported [`EngineSizing`] host record.
+///
+/// # Errors
+/// [`Error::InvalidEnvironment`] for a malformed `TF_QWEN_KV_HOST_GIB`, or
+/// the [`bytes`] refusals for the computed page layout.
+pub fn room(
+    e: &EngineSizing,
+    capacity: usize,
+    page_tokens: usize,
+    ring_bytes: usize,
+    extra: usize,
+) -> Result<u64, Error> {
+    let raw = tensorfold_core::environment_read::raw_text("TF_QWEN_KV_HOST_GIB");
+    room_with(
+        e,
+        capacity,
+        page_tokens,
+        ring_bytes,
+        extra,
+        on_host(),
+        raw.as_deref(),
+    )
+}
+
+/// Pure form of [`room`]: `enabled` is the [`on_host`] switch and `gib_raw`
+/// is the raw `TF_QWEN_KV_HOST_GIB` text.
+///
+/// # Errors
+/// [`Error::InvalidEnvironment`] for a malformed GiB cap, or the [`bytes`]
+/// refusals for the computed page layout.
+pub fn room_with(
+    e: &EngineSizing,
+    capacity: usize,
+    page_tokens: usize,
+    ring_bytes: usize,
+    extra: usize,
+    enabled: bool,
+    gib_raw: Option<&str>,
+) -> Result<u64, Error> {
+    if !enabled {
+        return Ok(0);
+    }
+    let cap = tensorfold_core::environment_read::value::<u64>("TF_QWEN_KV_HOST_GIB", gib_raw, 0)
+        .map_err(|_| Error::InvalidEnvironment)?;
+    if page_tokens > u32::MAX as usize {
+        return Err(Error::Overflow);
+    }
+    let layout = crate::cuda_native_plan::pages_layout(e, capacity, page_tokens, ring_bytes, extra);
+    let rows = capacity
+        .checked_add(crate::cuda_native_plan::WINDOW_ROWS as usize)
+        .ok_or(Error::Overflow)?;
+    let limit = if cap == 0 {
+        None
+    } else {
+        Some(cap.checked_shl(30).ok_or(Error::Overflow)?)
+    };
+    bytes(rows, page_tokens, layout.page_bytes(), limit)
 }
 
 /// A whole window of KV pages, never state runs or unused host placeholders
@@ -156,12 +225,18 @@ mod tests {
         assert_eq!(bytes(129, 16, 56, Some(504)), Ok(504));
         assert_eq!(bytes(128, 0, 56, None), Err(Error::QwenKvHostNeedsPages));
         assert_eq!(bytes(129, 16, u64::MAX, None), Err(Error::Overflow));
-        assert_eq!(check_device(false, 0, false), Err(Error::QwenKvHostNeedsPages));
+        assert_eq!(
+            check_device(false, 0, false),
+            Err(Error::QwenKvHostNeedsPages)
+        );
         assert_eq!(
             check_device(false, 16, false),
             Err(Error::QwenKvHostNeedsPagedEngine)
         );
-        assert_eq!(check_device(true, 16, true), Err(Error::QwenKvHostIntegrated));
+        assert_eq!(
+            check_device(true, 16, true),
+            Err(Error::QwenKvHostIntegrated)
+        );
         assert_eq!(check_device(false, 16, true), Ok(()));
         assert_eq!(check_shared(0), Ok(()));
         assert_eq!(check_shared(1), Err(Error::QwenKvHostShare));
@@ -175,24 +250,137 @@ mod tests {
         assert!(!on_host_text(Some("true")));
         assert!(!on_host_text(Some("0")));
         assert!(!on_host_text(None));
-        let ok = RefusalOptions { lanes: 1, ..RefusalOptions::default() };
-        assert_eq!(refusal(false, &RefusalOptions { lanes: 8, spill: true, ..ok }), None);
+        let ok = RefusalOptions {
+            lanes: 1,
+            ..RefusalOptions::default()
+        };
         assert_eq!(
-            refusal(true, &RefusalOptions { lanes: 2, spill: true, learn: true, learn_conversations: true }),
+            refusal(
+                false,
+                &RefusalOptions {
+                    lanes: 8,
+                    spill: true,
+                    ..ok
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            refusal(
+                true,
+                &RefusalOptions {
+                    lanes: 2,
+                    spill: true,
+                    learn: true,
+                    learn_conversations: true
+                }
+            ),
             Some("TF_QWEN_KV_HOST supports one stream: set --parallel 1")
         );
         assert_eq!(
-            refusal(true, &RefusalOptions { lanes: 1, spill: true, learn: true, ..ok }),
+            refusal(
+                true,
+                &RefusalOptions {
+                    lanes: 1,
+                    spill: true,
+                    learn: true,
+                    ..ok
+                }
+            ),
             Some("TF_QWEN_KV_HOST cannot use --spill-gib; serve without spill")
         );
         assert_eq!(
-            refusal(true, &RefusalOptions { lanes: 1, spill: false, learn: true, ..ok }),
-            Some("TF_QWEN_KV_HOST cannot use disk snapshots; serve without --learn or --learn-conversations")
+            refusal(
+                true,
+                &RefusalOptions {
+                    lanes: 1,
+                    spill: false,
+                    learn: true,
+                    ..ok
+                }
+            ),
+            Some(
+                "TF_QWEN_KV_HOST cannot use disk snapshots; serve without --learn or --learn-conversations"
+            )
         );
         assert_eq!(
-            refusal(true, &RefusalOptions { lanes: 1, spill: false, learn: false, learn_conversations: true }),
-            Some("TF_QWEN_KV_HOST cannot use disk snapshots; serve without --learn or --learn-conversations")
+            refusal(
+                true,
+                &RefusalOptions {
+                    lanes: 1,
+                    spill: false,
+                    learn: false,
+                    learn_conversations: true
+                }
+            ),
+            Some(
+                "TF_QWEN_KV_HOST cannot use disk snapshots; serve without --learn or --learn-conversations"
+            )
         );
         assert_eq!(refusal(true, &ok), None);
+    }
+
+    fn sizing() -> EngineSizing {
+        let mut g = crate::cuda_sm110::Geometry {
+            hidden: 256,
+            intermediate: 256,
+            layers: 2,
+            vocab: 8,
+            k_heads: 1,
+            v_heads: 1,
+            q_heads: 1,
+            kv_heads: 1,
+            eps: 1e-6,
+            tied: true,
+            context: 64,
+            ..crate::cuda_sm110::Geometry::default()
+        };
+        g.linear[0] = true;
+        EngineSizing {
+            g,
+            kv8: false,
+            scratch_rows: crate::cuda_mtp_memory::GRID_ROWS,
+            taps: [0; 8],
+            n_taps: 0,
+            rollback_capable: false,
+        }
+    }
+
+    /// Port-added: `room` is zero when host KV is off, otherwise charges the
+    /// whole page window over `cuda_native_plan::pages_layout` and applies
+    /// the GiB cap (malformed cap is `InvalidEnvironment`, too small is
+    /// `QwenKvHostCap`).
+    #[test]
+    fn room_charges_the_window_pages_and_applies_the_gib_cap() {
+        let e = sizing();
+        let capacity = 64;
+        let tokens = 16;
+        let layout = crate::cuda_native_plan::pages_layout(&e, capacity, tokens, 0, 0);
+        let want = bytes(
+            capacity + crate::cuda_native_plan::WINDOW_ROWS as usize,
+            tokens,
+            layout.page_bytes(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(room_with(&e, capacity, tokens, 0, 0, false, None), Ok(0));
+        assert_eq!(room_with(&e, capacity, tokens, 0, 0, true, None), Ok(want));
+        assert_eq!(
+            room_with(&e, capacity, tokens, 0, 0, true, Some("0")),
+            Err(Error::InvalidEnvironment)
+        );
+        assert_eq!(
+            room_with(&e, capacity, tokens, 0, 0, true, Some("1")),
+            Ok(want)
+        );
+        assert_eq!(
+            room_with(&e, capacity, tokens, 0, 0, true, Some("not-a-number")),
+            Err(Error::InvalidEnvironment)
+        );
+        // a 2M-token window exceeds one GiB at 1024 bytes a token
+        assert_eq!(
+            room_with(&e, 2_000_000, tokens, 0, 0, true, Some("1")),
+            Err(Error::QwenKvHostCap)
+        );
     }
 }

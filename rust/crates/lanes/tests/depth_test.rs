@@ -267,7 +267,7 @@ fn a_granted_hold_stays_only_while_its_streams_expected_drafts_pay() {
     });
     let mut rule = Rule::new(
         Constants {
-            hold_costs: &CHEAP,
+            hold_costs: CHEAP.to_vec(),
             ..Constants::default()
         },
         &[0.8],
@@ -285,7 +285,7 @@ fn a_granted_hold_stays_only_while_its_streams_expected_drafts_pay() {
     let mut out = [4i64, 4, 0, 3];
     rule.pay_holds(&whos, false, &mut out).unwrap();
     assert_eq!(out, [4, 0, 0, 3]);
-    rule.k.hold_costs = &DEAR;
+    rule.k.hold_costs = DEAR.to_vec();
     out = [4, 4, 0, 3];
     rule.pay_holds(&whos, false, &mut out).unwrap();
     assert_eq!(out, [0, 0, 0, 0]); // no gain pays a 20 ms pass
