@@ -2043,6 +2043,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tensorfold-core",
+ "tensorfold-cuda",
  "tensorfold-dflash",
  "tensorfold-fabric",
  "tensorfold-flashnext",
@@ -2454,6 +2455,7 @@ name = "tensorfold-ricursive"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-lanes",
 ]
 
 [[package]]

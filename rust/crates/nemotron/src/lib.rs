@@ -207,3 +207,6 @@ pub mod nemotron;
 pub mod prefill_w;
 /// Stepped prompt passes: cuts, absorb and cancel (upstream prefill_steps.zig).
 pub mod prefill_steps;
+/// Pipelined prompt flights: cuts, one-chunk lookahead, landing and forget
+/// (upstream prompt_flight.zig).
+pub mod prompt_flight;

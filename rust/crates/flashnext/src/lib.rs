@@ -207,6 +207,7 @@ pub mod tree;
 pub mod vision_bounds;
 pub mod vision_contract;
 pub mod xpu_engine;
+pub mod xpu_host_cache;
 pub mod xpu_ple;
 pub mod xpu_weights;
 

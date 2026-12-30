@@ -109,13 +109,18 @@ pub fn opened<'a>(
         ..DraftRequest::new(s, &[], prompt_len as u64, position + 1, depth)
     };
     let requests = root_copy::prepare(e, &[base])?;
-    if let Err(err) = e.backend.draft(&requests[0..1]) {
+    if let Err(err) = e.backend.draft_in(&requests[0..1]) {
         if err == Error::Cancelled {
             e.release(s);
         }
         return Err(err);
     }
-    let held_depth = requests[0].depth;
+    let held_depth = if e.backend.proposals() {
+        // Safety: the stream pointer.
+        unsafe { (*s).proposal_depth.unwrap_or(requests[0].depth) }
+    } else {
+        requests[0].depth
+    };
     // Safety: the stream pointer.
     unsafe {
         let x = &mut *s;

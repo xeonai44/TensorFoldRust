@@ -4,12 +4,14 @@
 pub mod case;
 pub mod chunks;
 pub mod config;
+pub mod cuda_host;
 pub mod forced;
 pub mod lm;
 pub mod mel;
 pub mod names;
 pub mod prompt;
 pub mod ref_ops;
+pub mod store;
 pub mod tower;
 pub mod tower_ref;
 pub mod wav;
