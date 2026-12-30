@@ -384,13 +384,16 @@ mod tests {
     use crate::prompt_cache::Rules;
     use crate::prompt_cache_fake::Fake;
     use crate::prompt_imprint::Imprint;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     static TICK: AtomicU64 = AtomicU64::new(100);
-    static NULL_CLOCK: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        static NULL_CLOCK: Cell<bool> = const { Cell::new(false) };
+    }
 
     fn disk_clock() -> Option<u64> {
-        (!NULL_CLOCK.load(Ordering::Relaxed)).then(|| TICK.load(Ordering::Relaxed))
+        (!NULL_CLOCK.with(Cell::get)).then(|| TICK.load(Ordering::Relaxed))
     }
     fn disk_free(_: &str) -> Option<u64> {
         Some(1 << 30)
@@ -473,10 +476,10 @@ mod tests {
             let im = s.imprint_mut().unwrap();
             im.add(7, 1, &[1, 2], &[], 105).unwrap();
         }
-        NULL_CLOCK.store(true, Ordering::Relaxed);
+        NULL_CLOCK.with(|c| c.set(true));
         let _ = s.lookup(&PROMPT, 7, &[5], &[], &[]);
         assert!(s.keep(&PROMPT, 5, std::ptr::null_mut(), &[], &[]));
-        NULL_CLOCK.store(false, Ordering::Relaxed);
+        NULL_CLOCK.with(|c| c.set(false));
         assert!(s.imprint().unwrap().has(7));
         assert_eq!(fake.0.borrow().disk_forgets, 0);
         assert_eq!(fake.0.borrow().writes, 0);

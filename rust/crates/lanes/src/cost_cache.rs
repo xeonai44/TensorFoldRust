@@ -21,7 +21,8 @@ pub fn key(parts: &[&str]) -> Result<[u8; 32], std::io::Error> {
     Ok(build_key(&bytes, parts))
 }
 
-fn build_key(exe: &[u8], parts: &[&str]) -> [u8; 32] {
+/// Upstream: `cost_cache.zig:32  pub fn buildKey`.
+pub fn build_key(exe: &[u8], parts: &[&str]) -> [u8; 32] {
     let mut h = Sha256::new();
     hash_part(&mut h, exe);
     for p in parts {

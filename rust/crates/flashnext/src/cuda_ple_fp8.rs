@@ -82,6 +82,30 @@ pub struct TensorView<'a> {
 }
 
 impl<'a, 'l> Table<'a, 'l> {
+    /// The borrowed row-major codes (upstream `Table.codes`).
+    #[must_use]
+    pub fn codes(&self) -> &'a [u8] {
+        self.codes
+    }
+
+    /// The table's row count (upstream `Table.rows`).
+    #[must_use]
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The row width in values (upstream `Table.width`).
+    #[must_use]
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// The scale table (upstream `Table.lut`).
+    #[must_use]
+    pub fn lut(&self) -> &'l Lut {
+        self.lut
+    }
+
     /// The caller retains the row-major E4M3 codes and the immutable LUT for
     /// their scale.
     ///
