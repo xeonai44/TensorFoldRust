@@ -35,6 +35,7 @@ pub mod tool_stream;
 pub mod tools;
 pub mod tool_types;
 pub mod sampling;
+pub mod sampling_pipe;
 pub mod template;
 pub mod session_budget;
 pub mod config;
@@ -137,3 +138,6 @@ pub mod draft_policy;
 pub mod draft_spec;
 pub mod draft_twin;
 pub mod draft_tree;
+
+#[cfg(test)]
+mod logprob_lanes_test;
