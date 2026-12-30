@@ -291,3 +291,41 @@ fn split_shared_projections_admit_and_the_separate_router_gate_is_retained() {
     .is_err());
     assert_eq!(p.name(), gate);
 }
+
+#[test]
+fn mtp_heads_31_tensors_are_admitted_and_missing_or_reencoded_ones_are_named() {
+    // upstream mtp_weights_test.zig:34's test
+    let text =
+        tensorfold_qwen4::mtp_fixture::config(r#""mtp_num_hidden_layers": 1"#).unwrap();
+    let mut p = Problem::new();
+    let c = config::parse(text.as_bytes(), &mut p).expect("the routed fixture admits");
+    let mut map = Map::default();
+    weights::walk_mtp(&c, &mut MapSink { map: &mut map }, &mut p).unwrap();
+    assert_eq!(31, map.0.len());
+    weights::admit_mtp(&c, &map.header(), &mut p).unwrap();
+    let mut missing = map.clone();
+    assert!(missing.remove("mtp.fc_hidden.weight"));
+    assert!(weights::admit_mtp(&c, &missing.header(), &mut p).is_err());
+    assert_eq!(p.name(), "mtp.fc_hidden.weight");
+    let stack = "mtp.layers.0.mlp.experts.gate_up_proj";
+    let mut wide = map.clone();
+    wide.put(
+        stack,
+        entry(
+            DType::F32,
+            &[c.experts, 2 * c.intermediate, c.hidden],
+        ),
+    );
+    assert!(weights::admit_mtp(&c, &wide.header(), &mut p).is_err());
+    assert_eq!(p.name(), stack);
+    let mut flipped = map.clone();
+    flipped.put(
+        stack,
+        entry(
+            DType::BF16,
+            &[c.experts, c.hidden, 2 * c.intermediate],
+        ),
+    );
+    assert!(weights::admit_mtp(&c, &flipped.header(), &mut p).is_err());
+    assert_eq!(p.name(), stack);
+}
