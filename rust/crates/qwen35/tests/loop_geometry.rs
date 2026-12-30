@@ -475,8 +475,6 @@ fn sensenova_loop_a_missing_layer_types_list_falls_back_to_the_default_pattern()
 }
 
 /// Mirrors `loop_geometry_test.zig:408  test "SenseNova loop: a loop schedule no longer implies SenseNova's arithmetic"`.
-/// Adaptation: `cuda_weights.total` is not ported; the arithmetic tag and
-/// the loop/weights split are checked directly.
 #[test]
 fn sensenova_loop_a_loop_schedule_no_longer_implies_sensenova_arithmetic() {
     let sn_bytes = config("sensenova_loop", SETTINGS);
@@ -485,6 +483,7 @@ fn sensenova_loop_a_loop_schedule_no_longer_implies_sensenova_arithmetic() {
     let plain_bytes = config("qwen3_5", "");
     let plain = geometry::parse(plain_bytes.as_bytes()).expect("plain");
     assert!(plain.loop_.is_none() && plain.arith != Arith::SenseNova);
+    // A loop schedule on a plain Qwen keeps Qwen's weights: no FP32 dt_bias, no mHC router bytes.
     let mut scheduled = plain;
     scheduled.loop_ = Some(loop_config::Config {
         start: 4,
@@ -493,6 +492,20 @@ fn sensenova_loop_a_loop_schedule_no_longer_implies_sensenova_arithmetic() {
         mhc: None,
     });
     assert!(scheduled.arith != Arith::SenseNova);
+    assert_eq!(
+        tensorfold_qwen35::cuda_weights::total(&plain),
+        tensorfold_qwen35::cuda_weights::total(&scheduled)
+    );
+    // SenseNova's FP32 dt_bias is sized as before (the 256-byte alignment
+    // hides it at 32 value heads: widen both).
+    let mut wide = sn;
+    wide.v_heads = 256;
+    let mut as_qwen = wide;
+    as_qwen.arith = Arith::Qwen;
+    assert!(
+        tensorfold_qwen35::cuda_weights::total(&wide)
+            > tensorfold_qwen35::cuda_weights::total(&as_qwen)
+    );
     assert_eq!(cuda_sm110::Geometry::default().arith, Arith::Qwen);
 }
 
