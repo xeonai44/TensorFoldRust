@@ -296,6 +296,143 @@ pub fn shared_expert(meta: &[u8], experts: usize, hidden: usize, inter: usize) -
     first_shared(experts, &ctx, |c, i| expert_ranges(c.meta, c.hidden, c.inter, i))
 }
 
+/// Whether `dir/<rel>` exists (cuda/tfq3_format.zig:244  hasFile).
+#[must_use]
+pub fn has_file(dir: &std::path::Path, rel: &str) -> bool {
+    dir.join(rel).exists()
+}
+
+/// Whether `dir/pw_v4_e8p_tables.bin` exists
+/// (cuda/tfq3_format.zig:231  hasTfq4Tables).
+#[must_use]
+pub fn has_tfq4_tables(dir: &std::path::Path) -> bool {
+    has_file(dir, "pw_v4_e8p_tables.bin")
+}
+
+/// Whether `dir/pw_v3_tables.bin` exists (cuda/tfq3_format.zig:236
+/// hasTables).
+#[must_use]
+pub fn has_tables(dir: &std::path::Path) -> bool {
+    has_file(dir, "pw_v3_tables.bin")
+}
+
+/// A format header must advertise records; a tables sidecar alone never
+/// selects TFQ3 (cuda/tfq3_format.zig:252  hasRecords).
+#[must_use]
+pub fn has_records(dir: &std::path::Path, file: &str, magic: u32) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(dir.join(file)) else {
+        return false;
+    };
+    let mut h = [0u8; 16];
+    if f.read(&mut h).unwrap_or(0) != h.len() {
+        return false;
+    }
+    let word = |at: usize| u32::from_le_bytes(h[at..at + 4].try_into().expect("four bytes"));
+    let count_at = if magic == MAGIC_LAYER { 12 } else { 8 };
+    word(0) == magic && word(4) == FORMAT_VERSION && word(count_at) != 0
+}
+
+/// Sorted files in `dir` matching optional `prefix` and `suffix`
+/// (cuda/tfq3_format.zig:291  listShardsExt).
+fn list_shards_ext(
+    dir: &std::path::Path,
+    prefix: &str,
+    suffix: &str,
+) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if !kind.is_file() && !kind.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.ends_with(suffix) {
+            continue;
+        }
+        if !prefix.is_empty() && !name.starts_with(prefix) {
+            continue;
+        }
+        out.push(dir.join(name));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Lists sorted `.tffpw` files in `dir` matching optional `prefix`
+/// (cuda/tfq3_format.zig:317  listShards).
+///
+/// # Errors
+/// The directory read's I/O errors.
+pub fn list_shards(
+    dir: &std::path::Path,
+    prefix: &str,
+) -> std::io::Result<Vec<std::path::PathBuf>> {
+    list_shards_ext(dir, prefix, ".tffpw")
+}
+
+/// Lists sorted `.tffp4` files in `dir` matching optional `prefix`
+/// (cuda/tfq3_format.zig:322  listTfp4Shards).
+///
+/// # Errors
+/// The directory read's I/O errors.
+pub fn list_tfp4_shards(
+    dir: &std::path::Path,
+    prefix: &str,
+) -> std::io::Result<Vec<std::path::PathBuf>> {
+    list_shards_ext(dir, prefix, ".tffp4")
+}
+
+/// Whether `dir` has the PWV3 tables file and at least one dense `.tffpw`
+/// shard advertising records (cuda/tfq3_format.zig:265  hasDense).
+#[must_use]
+pub fn has_dense(dir: &std::path::Path) -> bool {
+    if !has_tables(dir) {
+        return false;
+    }
+    let Ok(paths) = list_shards(dir, "") else {
+        return false;
+    };
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if has_records(dir, name, MAGIC_NONMOE) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `dir` contains a valid `layer_*.tffpw` shard with experts
+/// (cuda/tfq3_format.zig:274  hasAnyTfpw).
+#[must_use]
+pub fn has_any_tfpw(dir: &std::path::Path) -> bool {
+    let Ok(paths) = list_shards(dir, "layer_") else {
+        return false;
+    };
+    for path in paths {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if has_records(dir, name, MAGIC_LAYER) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `dir/layer_{layer:02}.tffpw` is a valid TFPW v3 shard
+/// (cuda/tfq3_format.zig:284  hasLayerTfpw).
+#[must_use]
+pub fn has_layer_tfpw(dir: &std::path::Path, layer: u32) -> bool {
+    has_records(dir, &format!("layer_{layer:02}.tffpw"), MAGIC_LAYER)
+}
+
 /// Lists sorted sidecar paths in `dir`: files and symlinks ending `.tffpw`
 /// or `.tffp5` (upstream `cuda_checkpoint_identity.zig:35  listSidecars`,
 /// the listing `tfq3_format.freePaths` accepts).
@@ -548,6 +685,68 @@ mod tests {
         assert_eq!(names, ["a.tffp5", "link.tffp5", "z.tffpw"]);
         #[cfg(not(unix))]
         assert_eq!(names, ["a.tffp5", "z.tffpw"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Port-added: the CUDA discovery helpers (`cuda/tfq3_format.zig:231-284`):
+    /// tables existence, record headers, dense shard detection and sorted
+    /// shard listings.
+    #[test]
+    fn cuda_dense_discovery_checks_tables_and_record_headers() {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-tfq3-discovery-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let header = |magic: u32, count_at: usize, count: u32| {
+            let mut h = [0u8; 16];
+            h[0..4].copy_from_slice(&magic.to_le_bytes());
+            h[4..8].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+            h[count_at..count_at + 4].copy_from_slice(&count.to_le_bytes());
+            h
+        };
+        assert!(!has_tables(&dir));
+        assert!(!has_dense(&dir));
+        std::fs::write(dir.join("pw_v3_tables.bin"), b"x").unwrap();
+        assert!(has_tables(&dir));
+        // tables alone do not select TFQ3
+        assert!(!has_dense(&dir));
+        // a wrong magic or zero count is not a record
+        std::fs::write(dir.join("bad.tffpw"), header(MAGIC_NONMOE, 8, 0)).unwrap();
+        std::fs::write(dir.join("wrong.tffpw"), header(0x1234, 8, 1)).unwrap();
+        assert!(!has_dense(&dir));
+        std::fs::write(dir.join("dense.tffpw"), header(MAGIC_NONMOE, 8, 1)).unwrap();
+        assert!(has_dense(&dir));
+        assert!(!has_any_tfpw(&dir));
+        std::fs::write(dir.join("layer_00.tffpw"), header(MAGIC_LAYER, 12, 1)).unwrap();
+        std::fs::write(dir.join("x.tffp4"), header(MAGIC_LAYER, 12, 1)).unwrap();
+        assert!(has_any_tfpw(&dir));
+        assert!(has_layer_tfpw(&dir, 0));
+        assert!(!has_layer_tfpw(&dir, 1));
+        assert!(!has_tfq4_tables(&dir));
+        std::fs::write(dir.join("pw_v4_e8p_tables.bin"), b"x").unwrap();
+        assert!(has_tfq4_tables(&dir));
+        let names: Vec<String> = list_shards(&dir, "")
+            .unwrap()
+            .into_iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["bad.tffpw", "dense.tffpw", "layer_00.tffpw", "wrong.tffpw"]);
+        let layers: Vec<String> = list_shards(&dir, "layer_")
+            .unwrap()
+            .into_iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(layers, ["layer_00.tffpw"]);
+        let four: Vec<String> = list_tfp4_shards(&dir, "")
+            .unwrap()
+            .into_iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(four, ["x.tffp4"]);
+        assert!(has_file(&dir, "dense.tffpw"));
+        assert!(!has_file(&dir, "absent.tffpw"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

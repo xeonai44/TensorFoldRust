@@ -9,6 +9,9 @@ pub mod attention_backward;
 pub mod attention_backward_reference;
 pub mod backend;
 pub mod config;
+pub mod cuda_dflash;
+pub mod cuda_native;
+pub mod cuda_solo;
 pub mod contracts;
 pub mod dflash_weights;
 #[cfg(target_os = "macos")]

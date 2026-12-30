@@ -15,6 +15,7 @@ tensorfold-living = { path = "../living" }
 tensorfold-core = { path = "../core" }
 tensorfold-metal = { path = "../metal" }
 tensorfold-qwen27 = { path = "../qwen27" }
+tensorfold-qwen-shared = { path = "../qwen_shared" }
 tensorfold-cuda = { path = "../cuda" }
 tensorfold-safetensors = { path = "../safetensors" }
 serde_json.workspace = true

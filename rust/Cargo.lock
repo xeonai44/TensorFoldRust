@@ -2416,6 +2416,7 @@ dependencies = [
  "tensorfold-lanes",
  "tensorfold-living",
  "tensorfold-metal",
+ "tensorfold-qwen-shared",
  "tensorfold-qwen27",
  "tensorfold-safetensors",
 ]
