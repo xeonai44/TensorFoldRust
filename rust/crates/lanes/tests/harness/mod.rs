@@ -173,7 +173,8 @@ impl FakeDrafter {
         self.lanes.get(&(s as usize)).map(|l| l.held.len())
     }
 }
-(name: &str) -> Error {
+
+fn injected(name: &str) -> Error {
     Error::Backend(name.to_owned())
 }
 
