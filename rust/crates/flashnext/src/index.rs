@@ -424,3 +424,108 @@ fn admit_with(bytes: &[u8], config: &Config, runtime: bool) -> Result<Inventory,
         bare_text: c.top_level,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config;
+
+    // Mirrors `zig/src/families/flashnext/index.zig:306-383` (three walks).
+    // The fixture files are byte-identical to the upstream ones (`cmp`).
+
+    #[test]
+    fn admission_takes_nvidias_tensors_shard_folder_and_keeps_the_escape_refusal() {
+        let c = config::parse(include_bytes!("../fixtures/config.json")).unwrap();
+        let bytes = include_str!("../fixtures/index.json");
+        let flat = admit(bytes.as_bytes(), &c).unwrap();
+        assert!(flat.shards > 1);
+        // The publisher's own export maps every tensor to `tensors/model-000NN-of-00021.safetensors`.
+        let nested = bytes.replace("\":\"model-", "\":\"tensors/model-");
+        assert_eq!(flat, admit(nested.as_bytes(), &c).unwrap());
+        let escaped = bytes.replace("\":\"model-", "\":\"../model-");
+        assert!(matches!(
+            admit(escaped.as_bytes(), &c),
+            Err(IndexError::UnsafeFlashShard)
+        ));
+    }
+
+    #[test]
+    fn a_shard_may_sit_in_a_folder_inside_the_model_folder_and_escapes_keep_their_refusal() {
+        // NVIDIA's own export writes `tensors/model-000NN-of-00021.safetensors`.
+        for name in [
+            "model-00001-of-00021.safetensors",
+            "tensors/model-00001-of-00021.safetensors",
+            "a/b/c.safetensors",
+        ] {
+            assert!(
+                tensorfold_core::checkpoint::shard_name(name),
+                "expected accepted shard {name:?}"
+            );
+        }
+        for name in [
+            "",                              // nothing to open
+            "model.bin",                     // not a safetensors file
+            "/model.safetensors",            // absolute
+            "../model.safetensors",          // leaves the folder
+            "tensors/../model.safetensors",  // leaves it through a subfolder
+            "tensors//model.safetensors",    // an empty part
+            ".cache/model.safetensors",      // hidden folder
+            "tensors/.hidden.safetensors",   // hidden file
+            "C:/model.safetensors",          // a drive name
+            "tensors\\model.safetensors",    // a Windows separator
+            "tensors/nul.safetensors",       // a reserved device stem
+            "tensors/model.safetensors ",    // trailing space
+        ] {
+            assert!(
+                !tensorfold_core::checkpoint::shard_name(name),
+                "expected refused shard {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn top_level_model_lm_head_checkpoints_with_plain_shards_admit_while_strict_language_model_rules_hold() {
+        let c = config::parse(include_bytes!("../fixtures/config.json")).unwrap();
+        let bytes = include_str!("../fixtures/index.json");
+        let prefixed = admit(bytes.as_bytes(), &c).unwrap();
+        let bare_prefix = bytes.replace("\"language_model.", "\"");
+        let plain_ngram = bare_prefix.replace("ngram_embedding.shard_", "ngram_embedding.");
+        let mut bare = admit(plain_ngram.as_bytes(), &c).unwrap();
+        assert!(!prefixed.bare_text);
+        assert!(bare.bare_text);
+        bare.bare_text = false;
+        assert_eq!(prefixed, bare);
+        fn missing(r: Result<Inventory, IndexError>) -> bool {
+            matches!(r, Err(IndexError::Config(config::Error::MissingFlashField)))
+        }
+        // language_model.* checkpoints still require block_inject_weight and all three PLE constants
+        let no_inject = bytes.replace(
+            "layers.0.attn_hyper_connection.block_inject_weight.",
+            "layers.0.attn_hyper_connection.other.",
+        );
+        assert!(missing(admit(no_inject.as_bytes(), &c)));
+        let partial_consts = bytes.replace(
+            "ple_embedding.layer_multipliers",
+            "ple_embedding.other",
+        );
+        assert!(missing(admit(partial_consts.as_bytes(), &c)));
+        // weight_scale beside sharded tables stays sharded and admitted
+        let scaled = bytes.replace(
+            "\"weight_map\":{",
+            "\"weight_map\":{\"language_model.model.layers.1.ple.ple_embedding.ngram_embedding.weight_scale\":\"model-00001-of-00030.safetensors\",",
+        );
+        let scaled_inv = admit(scaled.as_bytes(), &c).unwrap();
+        assert_eq!(NgramLayout::Sharded, scaled_inv.ngram_layout);
+        // mixing prefixes or shard spellings is refused
+        let mixed_head = plain_ngram.replace("\"lm_head.", "\"language_model.lm_head.");
+        assert!(missing(admit(mixed_head.as_bytes(), &c)));
+        let mixed_shard = plain_ngram.replace("ngram_embedding.0.", "ngram_embedding.shard_0.");
+        assert!(missing(admit(mixed_shard.as_bytes(), &c)));
+        // dual prefixes in one index are refused as ambiguous
+        let dual = bytes.replace(
+            "\"weight_map\":{",
+            "\"weight_map\":{\"model.embed_tokens.weight\":\"model-00001-of-00030.safetensors\",",
+        );
+        assert!(missing(admit(dual.as_bytes(), &c)));
+    }
+}
