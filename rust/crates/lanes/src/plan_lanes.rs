@@ -4,6 +4,7 @@
 //! Port of `zig/src/core/lanes/plan_lanes.zig`.
 
 use crate::shape::{self, Odds, Shape};
+use crate::shape_prefixes::Prefixes;
 use crate::table::Table;
 
 /// Lane counts the planner weighs for a head tree (each at most the cap).
@@ -125,8 +126,16 @@ pub fn table_price(c: &Costs<'_>, p: &Pick) -> Option<f64> {
     c.round(1 + p.depth as usize + p.grafts as usize, p.depth as usize)
 }
 
+/// Levels a borrowed prefix view spans: its deepest lane's depth plus one.
+fn view_levels(v: &crate::shape_prefixes::View<'_>) -> usize {
+    v.depths.iter().copied().map(|d| d as usize).max().unwrap_or(0)
+        + usize::from(!v.depths.is_empty())
+}
+
 /// The most expected tokens a round time: a head tree of each size to `cap` lanes,
 /// or the 1-4 draft chain with grafts. Upstream: `plan_lanes.zig:91  pub fn pick`.
+/// One prefix traversal serves every width (shape_prefixes.zig:17); only the
+/// selected tree is copied out.
 pub fn pick(
     o: &Odds,
     c: &Costs<'_>,
@@ -135,17 +144,26 @@ pub fn pick(
     grafts: Option<Grafts>,
     wider: bool,
 ) -> Pick {
+    let widest = SIZES
+        .iter()
+        .copied()
+        .filter(|&n| n <= cap)
+        .max()
+        .unwrap_or(0) as usize;
+    let prefixes: Prefixes<32> = Prefixes::init(*o, widest, depth_cap);
+    let mut selected: Option<usize> = None;
     let mut best = Pick::default();
     let mut best_rate: f64 = -1.0;
     for (i, &n) in SIZES.iter().enumerate() {
         if n > cap {
             break;
         }
-        let t = shape::best(o, n as usize, depth_cap);
-        let priced = if t.is_chain() {
-            c.round(1 + t.parents.len(), levels(&t))
+        let t = prefixes.view(n as usize);
+        let chain = t.ranks.iter().all(|&r| r == 0);
+        let priced = if chain {
+            c.round(1 + t.parents.len(), view_levels(&t))
         } else {
-            c.tree_round(1 + t.parents.len(), levels(&t))
+            c.tree_round(1 + t.parents.len(), view_levels(&t))
         };
         let cost = match priced {
             Some(p) => p + c.own(i),
@@ -153,8 +171,8 @@ pub fn pick(
         };
         let rate = (1.0 + t.expected) / cost;
         if rate > best_rate {
-            let expected = 1.0 + t.expected;
-            best = Pick { choice: i, tree: Some(t), depth: 0, grafts: 0, expected };
+            selected = Some(n as usize);
+            best = Pick { choice: i, expected: 1.0 + t.expected, ..Pick::default() };
             best_rate = rate;
         }
     }
@@ -168,6 +186,7 @@ pub fn pick(
                 };
                 let expected = 1.0 + chain_expected(o, d.min(depth_cap)) + g.hit * rows as f64;
                 if expected / cost > best_rate {
+                    selected = None;
                     best = Pick {
                         choice: CHAIN_GRAFTS,
                         tree: None,
@@ -181,9 +200,13 @@ pub fn pick(
         }
     }
     if wider && best.choice + 1 < SIZES.len() && SIZES[best.choice + 1] <= cap {
-        let t = shape::best(o, SIZES[best.choice + 1] as usize, depth_cap);
-        let expected = 1.0 + t.expected;
-        best = Pick { choice: best.choice + 1, tree: Some(t), depth: 0, grafts: 0, expected };
+        let n = SIZES[best.choice + 1] as usize;
+        let t = prefixes.view(n);
+        selected = Some(n);
+        best = Pick { choice: best.choice + 1, expected: 1.0 + t.expected, ..Pick::default() };
+    }
+    if let Some(n) = selected {
+        best.tree = Some(prefixes.copy(n));
     }
     best
 }
