@@ -3,21 +3,14 @@
 //!
 //! Port of `zig/src/core/lanes/context_copy.zig` (42 lines).
 
+use crate::Error;
 use crate::engine::Engine;
 use crate::windows::Plan;
-use crate::Error;
 
 /// Upstream: `context_copy.zig:6  pub fn extend`.
-pub fn extend(
-    e: &mut Engine<'_>,
-    p: &mut Plan<'_>,
-    copy: &[u32],
-) -> Result<(), Error> {
+pub fn extend(e: &mut Engine<'_>, p: &mut Plan<'_>, copy: &[u32]) -> Result<(), Error> {
     let first = p.count();
-    let room_limit = e
-        .cfg
-        .family_width
-        .min(e.cfg.batch_rows) as i64;
+    let room_limit = e.cfg.family_width.min(e.cfg.batch_rows) as i64;
     // Safety: the plan's stream is live under the crate invariants.
     let draft_room = unsafe { (*p.stream).draft_room() };
     let limit: usize = room_limit.min(draft_room).max(1) as usize;
@@ -86,11 +79,63 @@ pub fn extend(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Config, Model};
+    use crate::backend::{Backend, DraftRequest, Feed, FixedClock, Verified, Window};
+    use crate::config::{Config, Cost, Model};
+    use crate::engine::Engine;
     use crate::fake::Fake;
-    use crate::stream::{Spec, Stream};
-    use crate::windows::Kind;
-    use crate::FixedClock;
+    use crate::stream::{Held, Spec, Stream};
+    use crate::windows::{self, Copy, Kind};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// A fake target whose optional `probabilities` slot answers the walk's
+    /// three fixed chances (`context_copy_price_test.zig:5`).
+    struct ProbBackend {
+        inner: Fake,
+        calls: Rc<Cell<usize>>,
+    }
+
+    impl Backend for ProbBackend {
+        fn prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+            self.inner.prefill(s)
+        }
+        fn first(&mut self, s: *mut Stream<'_>, position: u64) -> Result<u64, Error> {
+            self.inner.first(s, position)
+        }
+        fn queue(&mut self, s: *mut Stream<'_>, feed: Feed, position: u64) -> Result<u64, Error> {
+            self.inner.queue(s, feed, position)
+        }
+        fn read(&mut self, handle: u64) -> Result<u32, Error> {
+            self.inner.read(handle)
+        }
+        fn verify(
+            &mut self,
+            windows: &[Window<'_>],
+            out: &mut [Verified<'_>],
+        ) -> Result<(), Error> {
+            self.inner.verify(windows, out)
+        }
+        fn keep(&mut self, windows: &[Window<'_>], paths: &[&[u32]]) -> Result<(), Error> {
+            self.inner.keep(windows, paths)
+        }
+        fn draft(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+            self.inner.draft(requests)
+        }
+        fn release(&mut self, s: *mut Stream<'_>) {
+            self.inner.release(s);
+        }
+        fn has_probabilities(&self) -> bool {
+            true
+        }
+        fn probabilities(&mut self, _s: *mut Stream<'_>, out: &mut [f64]) -> Result<bool, Error> {
+            self.calls.set(self.calls.get() + 1);
+            let values = [0.9, 0.005, 0.001];
+            for (slot, value) in out.iter_mut().zip(values) {
+                *slot = value;
+            }
+            Ok(true)
+        }
+    }
 
     /// Port-added (upstream's `context_copy_price_test.zig` drives the whole
     /// priced engine path): a context copy shares its matching prefix and appends
@@ -151,5 +196,60 @@ mod tests {
         let before = p.tokens;
         extend(&mut e, &mut p, &[5, 6]).unwrap();
         assert_eq!(p.tokens, before);
+    }
+
+    /// Mirrors `context_copy_price_test.zig:15` test "context copy: price away
+    /// a full head's weak tail before offering a useful continuation".
+    #[test]
+    fn price_away_a_full_heads_weak_tail_before_offering_a_useful_continuation() {
+        let costs = [
+            Cost { width: 1, ms: 10.0 },
+            Cost { width: 2, ms: 10.1 },
+            Cost { width: 3, ms: 10.3 },
+            Cost { width: 4, ms: 10.5 },
+        ];
+        let cfg = Config::new(
+            &Model {
+                exact_width: 4,
+                batch_rows: 4,
+                drafts: 3,
+                mtp: true,
+                speculate: true,
+                draft_probabilities: true,
+                context_copies: true,
+                window_costs: &costs,
+                ..Model::default()
+            },
+            4,
+            3,
+        )
+        .unwrap();
+        let calls = Rc::new(Cell::new(0usize));
+        let mut probe = ProbBackend {
+            inner: Fake::new(),
+            calls: calls.clone(),
+        };
+        let mut clock = FixedClock::default();
+        let mut e = Engine::init(&cfg, &mut probe, &mut clock);
+        e.alone = true;
+        let mut stream = Box::new(Stream::init(Spec::new("copy-room", &[1, 2], 32)));
+        stream.proposal_depth = Some(3);
+        stream.next = Some(Held {
+            count: 3,
+            tokens: Some(vec![10, 11, 12]),
+            parents: Some(vec![-1, 0, 1]),
+        });
+        let copy = Copy {
+            tokens: &[10, 20, 21],
+            recalled: false,
+        };
+        let mut plans = [windows::plan(&mut e, &mut *stream, Some(copy)).unwrap()];
+        assert_eq!(plans[0].count(), 3);
+        windows::allocate(&mut e, &mut plans).unwrap();
+        assert_eq!(plans[0].tokens, &[10, 20, 21]);
+        assert_eq!(plans[0].parents, Some(&[-1i32, 0, 1][..]));
+        assert!(plans[0].context_copy && plans[0].branch_from == 2);
+        assert_eq!(calls.get(), 2);
+        assert!(plans[0].count() < cfg.family_width as usize);
     }
 }

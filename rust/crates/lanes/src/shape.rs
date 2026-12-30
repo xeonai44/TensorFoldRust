@@ -50,6 +50,16 @@ impl Odds {
     pub fn chance(&self, depth: usize, rank: usize) -> f64 {
         self.took[depth][rank] / self.seen[depth][rank]
     }
+
+    /// Test seam for the ported planner-equivalence walks, which seed each
+    /// lane's odds directly (`plan_equivalence_test.zig:42-44`,
+    /// `:141-144`: `odds.took[d][r] = ...` after `Odds.init(zeros, 1)`).
+    /// Not runtime API.
+    #[doc(hidden)]
+    pub fn set_took_for_test(&mut self, depth: usize, rank: usize, took: f64) {
+        self.took[depth][rank] = took;
+        self.seen[depth][rank] = 1.0;
+    }
 }
 
 /// Draft lanes as a tree: each lane's parent lane (-1: the pending row), the head's

@@ -401,6 +401,7 @@ mod tests {
 
     /// The derived widths and counts are the struct's arithmetic, and the id
     /// lookup returns the named shapes (shape.zig:48-155, 239).
+    /// Mirrored recorded geometry assertions: `shape.zig:338` walk.
     #[test]
     fn the_derived_widths_follow_the_geometry() {
         let s = QWEN4_35B;
@@ -424,5 +425,120 @@ mod tests {
         assert_eq!(s.default_capacity(), QWEN4_35B.default_capacity);
         assert_eq!(of(Id::Qwen4_35b), QWEN4_35B);
         assert_eq!(of(Id::Flashnext125b), FLASHNEXT_125B);
+
+        // Recorded kernel and state geometry (`shape.zig:338-358`).
+        assert_eq!(10_240, FLASHNEXT_125B.wide());
+        assert_eq!(36, FLASHNEXT_125B.linear_layers());
+        assert_eq!(12, FLASHNEXT_125B.full_layers());
+        assert_eq!(16_480, FLASHNEXT_125B.gdn_proj_width());
+        assert_eq!(13_952, FLASHNEXT_125B.attn_proj_width());
+        assert_eq!(160, FLASHNEXT_125B.ngram_row_dim());
+        assert_eq!(61_440, FLASHNEXT_125B.cs_row_bytes());
+        assert_eq!(3_145_728, FLASHNEXT_125B.so_row_bytes());
+        assert_eq!(1_048_640, FLASHNEXT_125B.max_context());
+        assert_eq!(8_192, QWEN4_35B.wide());
+        assert_eq!(30, QWEN4_35B.linear_layers());
+        assert_eq!(10, QWEN4_35B.full_layers());
+        assert_eq!(12_352, QWEN4_35B.gdn_proj_width());
+        assert_eq!(9_856, QWEN4_35B.attn_proj_width());
+        assert_eq!(128, QWEN4_35B.ngram_row_dim());
+        assert_eq!(49_152, QWEN4_35B.cs_row_bytes());
+        assert_eq!(2_097_152, QWEN4_35B.so_row_bytes());
+        assert_eq!(1_048_640, QWEN4_35B.max_context());
+        assert!(!QWEN4_35B.allows_yarn());
+        assert!(FLASHNEXT_125B.allows_yarn());
+    }
+
+    /// `shape.zig:362` walk: fromTextJson admits 35B and refuses mixed dimensions.
+    #[test]
+    fn from_text_json_admits_35b_and_refuses_mixed_dimensions() {
+        let good35 = r#"{"hidden_size":2048,"num_hidden_layers":40,"num_attention_heads":16,"num_key_value_heads":2,
+"linear_num_value_heads":32,"num_experts":256,"num_experts_per_tok":8,"moe_intermediate_size":512,
+"shared_expert_intermediate_size":512,"hc_lowrank":256}"#;
+        let p35: serde_json::Value = serde_json::from_str(good35).unwrap();
+        assert_eq!(
+            Id::Qwen4_35b,
+            from_text_json(p35.as_object().unwrap()).unwrap().id
+        );
+        let mixed = good35.replace("\"num_experts\":256", "\"num_experts\":512");
+        let pm: serde_json::Value = serde_json::from_str(&mixed).unwrap();
+        assert_eq!(
+            Err(UnsupportedFlashShape),
+            from_text_json(pm.as_object().unwrap())
+        );
+    }
+
+    fn fixture_config(name: &str) -> Config {
+        let bytes: &[u8] = match name {
+            "125b" => include_bytes!("../fixtures/config.json"),
+            "35b" => include_bytes!("../fixtures/qwen4_35b_4bit_config.json"),
+            _ => unreachable!(),
+        };
+        crate::config::parse(bytes).unwrap()
+    }
+
+    /// `shape.zig:470` walk: matchConfig selects each shape and refuses mixed
+    /// geometry with the first diverging field's name.
+    #[test]
+    fn match_config_selects_each_shape_and_refuses_mixed_geometry() {
+        for s in ALL {
+            let c = fixture_config(if s.id == Id::Flashnext125b { "125b" } else { "35b" });
+            assert_eq!(None, first_mismatch(&c, s));
+            assert_eq!(s.id, match_config(&c).unwrap().id);
+        }
+        let flash = FLASHNEXT_125B;
+        let small = QWEN4_35B;
+
+        let mut mixed = fixture_config("35b");
+        mixed.hidden = flash.hidden;
+        assert_eq!(Err(UnsupportedFlashShape), match_config(&mixed));
+        assert_eq!(Some("hidden_size"), first_mismatch(&mixed, small));
+
+        mixed = fixture_config("125b");
+        mixed.experts = small.experts;
+        assert_eq!(Err(UnsupportedFlashShape), match_config(&mixed));
+        assert_eq!(Some("num_experts"), first_mismatch(&mixed, flash));
+
+        mixed = fixture_config("35b");
+        mixed.ple = [false; crate::config::MAX_LAYERS];
+        mixed.ple[3] = true;
+        assert_eq!(Some("ple_layer_ids"), first_mismatch(&mixed, small));
+
+        mixed = fixture_config("35b");
+        mixed.kinds[3] = crate::config::Kind::LinearAttention;
+        assert_eq!(Some("layer_types"), first_mismatch(&mixed, small));
+        assert_eq!(Err(UnsupportedFlashShape), match_config(&mixed));
+
+        mixed = fixture_config("35b");
+        mixed.max_pos = flash.trained + 1;
+        assert_eq!(
+            Some("max_position_embeddings"),
+            first_mismatch(&mixed, small)
+        );
+
+        let mut mixed = fixture_config("125b");
+        mixed.mtp.layers = 1;
+        assert_eq!(None, first_mismatch(&mixed, flash));
+        mixed.mtp.dedicated_embeddings = true;
+        assert_eq!(
+            Some("mtp_use_dedicated_embeddings"),
+            first_mismatch(&mixed, flash)
+        );
+    }
+
+    /// `shape.zig:510` walk: nearest names the shape a near-miss config
+    /// diverges from.
+    #[test]
+    fn nearest_names_the_shape_a_near_miss_config_diverges_from() {
+        let mut c = fixture_config("35b");
+        c.heads = FLASHNEXT_125B.heads;
+        assert_eq!(Id::Qwen4_35b, nearest(&c).id);
+        assert_eq!(
+            Some("num_attention_heads"),
+            first_mismatch(&c, nearest(&c))
+        );
+        let mut c = fixture_config("125b");
+        c.experts = 1;
+        assert_eq!(Id::Flashnext125b, nearest(&c).id);
     }
 }

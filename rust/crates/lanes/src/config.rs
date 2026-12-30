@@ -347,7 +347,7 @@ pub struct Config {
     /// Live lone-window pricing probes at target row boundaries
     /// (config.zig:126 lone_cost_tile).
     pub lone_cost_tile: u32,
-    pub k: Constants<'static>,
+    pub k: Constants,
 }
 
 impl Config {
@@ -472,6 +472,7 @@ impl Config {
                 },
                 copy_first: m.copy_first && !m.context_copies,
                 floor_rates: m.floor_rates,
+                hold_costs: m.hold_costs.to_vec(),
                 absorb_ms: m.absorb_ms,
                 ..Constants::default()
             },
