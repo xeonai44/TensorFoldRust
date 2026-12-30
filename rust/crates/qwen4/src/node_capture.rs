@@ -399,4 +399,66 @@ mod tests {
         let cuda = Oracle::parse(CUDA_REFERENCE).unwrap();
         assert!(!cuda.nodes.is_empty());
     }
+
+    #[test]
+    fn copies_precede_reuse_and_one_wrong_bit_identifies_the_first_differing_node_per_row() {
+        // upstream node_capture_test.zig:8's test
+        use crate::node_trace::Emit;
+        let mut host = Host::default();
+        let src = host.allocate(8).unwrap();
+        let words = [0x3f80u16, 0x4000, 0x4040, 0x4080];
+        for (i, w) in words.iter().enumerate() {
+            host.buffers[src][i * 2..][..2].copy_from_slice(&w.to_le_bytes());
+        }
+        let mut cap = Capture::new(&mut host);
+        {
+            let sink = cap.sink();
+            sink.emit
+                .emit("first", src, 0, 2, 2, node_trace::Kind::Bf16, 0)
+                .unwrap();
+        }
+        // a planted late mutation after the first copy
+        cap.backend.buffers[src][2 * 2..][..2].copy_from_slice(&(0x4041u16).to_le_bytes());
+        {
+            let sink = cap.sink();
+            sink.emit
+                .emit("second", src, 0, 2, 2, node_trace::Kind::Bf16, 0)
+                .unwrap();
+        }
+        let node = |name: &str, position: usize, values: Vec<f64>| Node {
+            name: name.to_string(),
+            position,
+            kind: Kind::Bf16,
+            values,
+        };
+        let oracle = Oracle {
+            nodes: vec![
+                node("first", 0, vec![1.0, 2.0]),
+                node("first", 1, vec![3.0, 4.0]),
+                node("second", 0, vec![1.0, 2.0]),
+                node("second", 1, vec![3.0, 4.0]),
+            ],
+        };
+        let summary = cap.report(&oracle, Say::Nothing).unwrap();
+        assert_eq!(summary.different, 1);
+        assert_eq!(summary.checked, 4);
+        assert_eq!(summary.first[0], None);
+        assert_eq!(summary.first[1], Some(1));
+        assert_eq!(summary.values[1], 1);
+        {
+            let sink = cap.sink();
+            let err = sink
+                .emit
+                .emit("bad", src, 0, 33, 1, node_trace::Kind::Bf16, 0)
+                .unwrap_err();
+            assert_eq!(err.to_string(), "Qwen4TraceShape");
+        }
+        let mut missing = oracle.clone();
+        missing.nodes.push(node("missing", 0, vec![1.0]));
+        assert!(matches!(
+            cap.report(&missing, Say::Nothing),
+            Err(CaptureError::Qwen4TraceMissing)
+        ));
+        cap.close().unwrap();
+    }
 }
