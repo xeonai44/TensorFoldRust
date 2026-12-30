@@ -6,10 +6,9 @@
 //! `tensorfold_core::checkpoint_identity::identity`; descriptor stamps come
 //! from `tensorfold_core::digest_key::Key`.
 //!
-//! Labelled gap: the EXLR8 branch of `checkpointVariant` probes for an EXLR8
-//! manifest, but the live `qwen_shared` `Reader` (dense mapping and matrix
-//! verification) is not ported, so a detected EXLR8 release refuses with
-//! [`Error::QwenExlr8Profile`] instead of returning the reader's digest.
+//! Live EXLR8 folders are opened through the ported `tensorfold_qwen_shared`
+//! `Reader` (`exlr8_reader.zig:10`), whose digest is returned; a folder with no
+//! EXLR8 manifest follows the structural/descriptor identity path.
 
 use std::io::Read;
 use std::path::Path;
@@ -17,14 +16,19 @@ use std::path::Path;
 use tensorfold_core::checkpoint_identity;
 use tensorfold_core::digest_key::{self, Key};
 use tensorfold_core::sha2::{Digest, Sha256};
+use tensorfold_qwen_shared::plan::Problem;
+use tensorfold_qwen_shared::reader::{Error as Exlr8Error, Reader as Exlr8Reader};
 
 const LIMIT: u64 = 1 << 26;
 
 /// Why a checkpoint identity was refused.
 #[derive(Debug)]
 pub enum Error {
-    /// An EXLR8 release was detected (or its live reader could not open it).
+    /// An EXLR8 release was detected with no selected manifest.
     QwenExlr8Profile,
+    /// The live EXLR8 reader refused the release (manifest, plan, matrix or
+    /// hash sidecar).
+    Exlr8(Exlr8Error),
     BadIndex,
     StreamTooLong,
     Identity(checkpoint_identity::Error),
@@ -37,6 +41,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::QwenExlr8Profile => f.write_str("QwenExlr8Profile"),
+            Error::Exlr8(e) => write!(f, "{e}"),
             Error::BadIndex => f.write_str("BadIndex"),
             Error::StreamTooLong => f.write_str("StreamTooLong"),
             Error::Identity(e) => write!(f, "{e}"),
@@ -73,6 +78,13 @@ impl From<digest_key::DigestStatError> for Error {
     }
 }
 
+fn from_reader(e: Exlr8Error) -> Error {
+    match e {
+        Exlr8Error::QwenExlr8Profile => Error::QwenExlr8Profile,
+        other => Error::Exlr8(other),
+    }
+}
+
 fn read_bounded(path: &Path) -> Result<Vec<u8>, Error> {
     let file = std::fs::File::open(path)?;
     let mut bytes = Vec::new();
@@ -83,50 +95,12 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-fn manifest_format(text: &str) -> bool {
-    text == "exlr8-v2-manifest" || text == "exlr8-v4-manifest"
-}
-
-fn exlr8_probe(dir: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir.join("manifests")) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !name.starts_with("exlr8-manifest-") {
-            continue;
-        }
-        if name.ends_with(".json") {
-            let Ok(bytes) = std::fs::read(entry.path()) else {
-                continue;
-            };
-            let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-                continue;
-            };
-            if value
-                .as_object()
-                .and_then(|o| o.get("format"))
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(manifest_format)
-            {
-                return true;
-            }
-        } else if name.ends_with(".safetensors") {
-            return true;
-        }
-    }
-    false
-}
-
 /// The drafter's checkpoint identity digest.
 ///
 /// Upstream: `cuda_cost_identity.zig:5  pub fn checkpoint`.
 ///
 /// # Errors
-/// [`Error`] for an EXLR8 release, a bad index, an unreadable file or an
+/// [`Error`] for an EXLR8 reader refusal, a bad index, an unreadable file or an
 /// identity refusal.
 pub fn checkpoint(dir: &Path) -> Result<[u8; 32], Error> {
     checkpoint_variant(dir, None)
@@ -138,12 +112,16 @@ pub fn checkpoint(dir: &Path) -> Result<[u8; 32], Error> {
 /// Upstream: `cuda_cost_identity.zig:10  pub fn checkpointVariant`.
 ///
 /// # Errors
-/// [`Error`] for an EXLR8 release, a bad index, an unreadable file or an
+/// [`Error`] for an EXLR8 reader refusal, a bad index, an unreadable file or an
 /// identity refusal.
 pub fn checkpoint_variant(dir: &Path, variant: Option<&str>) -> Result<[u8; 32], Error> {
-    let _ = variant; // only the unported EXLR8 reader consumes the variant name
-    if exlr8_probe(dir) {
-        return Err(Error::QwenExlr8Profile);
+    if Exlr8Reader::probe(dir).map_err(from_reader)? {
+        let mut why = Problem::default();
+        let reader = Exlr8Reader::open(dir, variant, &mut why).map_err(from_reader)?;
+        let Some(reader) = reader else {
+            return Err(Error::QwenExlr8Profile);
+        };
+        return Ok(reader.digest());
     }
     let mut hash = Sha256::new();
     let structural = checkpoint_identity::identity(dir)?;
@@ -291,14 +269,42 @@ mod tests {
         ));
         std::fs::remove_file(root.join("model.safetensors.index.json")).unwrap();
         std::fs::create_dir_all(root.join("manifests")).unwrap();
+        // A legacy manifest name is not an EXLR8 release.
         std::fs::write(
-            root.join("manifests/exlr8-manifest-bit235.json"),
-            "{\"format\":\"exlr8-v2-manifest\",\"name\":\"bit235\"}",
+            root.join("manifests/exlr8-manifest-home.json"),
+            "{\"format\":\"exlr8-manifest\",\"name\":\"home\"}",
         )
         .unwrap();
+        checkpoint(root).unwrap();
+        std::fs::write(
+            root.join("manifests/exlr8-manifest-bit235.json"),
+            "{\"format\":\"exlr8-v2-manifest\",\"name\":\"bit235\",\"layers\":{}}",
+        )
+        .unwrap();
+        // The manifest is selected and opened by the live reader; the missing
+        // release `dense/` directory is a filesystem refusal, not the unknown
+        // profile refusal.
         assert!(matches!(
             checkpoint_variant(root, Some("bit235")),
+            Err(Error::Exlr8(Exlr8Error::Io(_)))
+        ));
+        // A variant with no manifest for the profile is still refused by name.
+        assert!(matches!(
+            checkpoint_variant(root, Some("k5")),
             Err(Error::QwenExlr8Profile)
         ));
+        // An unknown profile name in the manifest is refused by the reader.
+        std::fs::write(
+            root.join("manifests/exlr8-manifest-bit235.json"),
+            "{\"format\":\"exlr8-v4-manifest\",\"name\":\"future\",\"layers\":{},\"dense\":{}}",
+        )
+        .unwrap();
+        std::fs::remove_file(root.join("manifests/exlr8-manifest-bit235.json")).unwrap();
+        std::fs::write(
+            root.join("manifests/exlr8-manifest-future.json"),
+            "{\"format\":\"exlr8-v4-manifest\",\"name\":\"future\",\"layers\":{},\"dense\":{}}",
+        )
+        .unwrap();
+        assert!(matches!(checkpoint(root), Err(Error::QwenExlr8Profile)));
     }
 }
