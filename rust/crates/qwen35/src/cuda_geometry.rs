@@ -467,6 +467,39 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
     Ok(g)
 }
 
+/// Read `dir/config.json` (4 MiB cap) and run the post-parse sweeps: the
+/// EXLR8 manifest probe, compressed-tensors index kinds, and TFQ5/TFQ3 dense
+/// shard detection (upstream `cuda_geometry.zig:107  Geometry.read`).
+///
+/// # Errors
+/// The config parse's refusals, the compressed-tensors index refusal, or
+/// [`crate::Error::BadQwenConfig`] for an unreadable/oversized config.
+pub fn read(dir: &std::path::Path) -> Result<Geometry, crate::Error> {
+    let path = dir.join("config.json");
+    let bytes = std::fs::read(&path).map_err(|_| crate::Error::BadQwenConfig)?;
+    if bytes.len() > 1 << 22 {
+        return Err(crate::Error::BadQwenConfig);
+    }
+    let mut g = parse(&bytes)?;
+    g.exlr8 = tensorfold_qwen_shared::reader::probe(dir)
+        .map_err(|_| crate::Error::BadQwenConfig)?;
+    if g.kinds.ct {
+        g.kinds = cuda_modelopt::ct_kinds(dir, &g)?;
+    }
+    let selectable =
+        !g.exlr8 && !g.moe() && !g.exl3 && (!g.kinds.modelopt || g.bf16);
+    if selectable && tensorfold_cuda::tfq5_moe::has_dense(dir) {
+        g.tfq5 = true;
+        g.bf16 = false;
+        g.kinds = Kinds::default();
+    } else if selectable && tensorfold_core::tfq3_format::has_dense(dir) {
+        g.tfq3 = true;
+        g.bf16 = false;
+        g.kinds = Kinds::default();
+    }
+    Ok(g)
+}
+
 /// The kind a parsed checkpoint assigns, for tests and callers.
 #[must_use]
 pub fn kinds(g: &Geometry) -> Kinds {
@@ -674,5 +707,90 @@ mod tests {
         assert_eq!(kinds(&g), g.kinds);
         assert_eq!(bits(&g, 0, Slot::Down), 4);
         assert!(mixed(&g));
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-qwen35-geometry-read-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const BF16_CONFIG: &str = r#"{"model_type":"qwen3_5","tie_word_embeddings":false,
+ "text_config":{"model_type":"qwen3_5_text","attention_bias":false,"attn_output_gate":true,"hidden_act":"silu",
+ "head_dim":256,"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,
+ "hidden_size":256,"intermediate_size":256,"num_hidden_layers":2,"vocab_size":256,"linear_num_key_heads":1,
+ "linear_num_value_heads":1,"num_attention_heads":2,"num_key_value_heads":1,"rms_norm_eps":1e-06,
+ "max_position_embeddings":512,"layer_types":["linear_attention","full_attention"],
+ "rope_parameters":{"rope_type":"default","rope_theta":10000000,"partial_rotary_factor":0.25}}}"#;
+
+    /// Port-added: `read` runs the post-parse sweeps (`cuda_geometry.zig:107`):
+    /// TFQ5 before TFQ3, compressed-tensors index kinds, and the EXLR8 probe
+    /// suppressing dense shard selection.
+    #[test]
+    fn port_added_read_runs_post_parse_sweeps() {
+        assert_eq!(
+            Err(crate::Error::BadQwenConfig),
+            read(std::path::Path::new("/nonexistent-qwen35-geometry")).map(|_| ())
+        );
+
+        let dir = temp_dir("tfq");
+        std::fs::write(dir.join("config.json"), BF16_CONFIG).unwrap();
+        let g = read(&dir).unwrap();
+        assert!(g.bf16 && !g.tfq3 && !g.tfq5 && !g.exlr8);
+        assert_eq!(g.kinds.head, Kind::Bf16);
+
+        // TFQ5 tables + a dense .tffp5 shard (a moe_L shard alone is skipped)
+        std::fs::write(dir.join("pw_v5_tables.bin"), b"").unwrap();
+        std::fs::write(dir.join("moe_L00.tffp5"), b"").unwrap();
+        assert!(!read(&dir).unwrap().tfq5);
+        std::fs::write(dir.join("dense.tffp5"), b"").unwrap();
+        let g = read(&dir).unwrap();
+        assert!(g.tfq5 && !g.bf16 && !g.tfq3 && !g.kinds.modelopt);
+
+        // An EXLR8 manifest suppresses TFQ5 selection
+        std::fs::create_dir_all(dir.join("manifests")).unwrap();
+        std::fs::write(
+            dir.join("manifests/exlr8-manifest-bit235.json"),
+            r#"{"format":"exlr8-v4-manifest","name":"bit235"}"#,
+        )
+        .unwrap();
+        let g = read(&dir).unwrap();
+        assert!(g.exlr8 && !g.tfq5 && g.bf16);
+        std::fs::remove_dir_all(dir.join("manifests")).unwrap();
+        std::fs::remove_file(dir.join("dense.tffp5")).unwrap();
+        std::fs::remove_file(dir.join("pw_v5_tables.bin")).unwrap();
+
+        // TFQ3: PWV3 tables plus a dense TFPN-header .tffpw record
+        std::fs::write(dir.join("pw_v3_tables.bin"), b"").unwrap();
+        let mut hdr = [0u8; 16];
+        hdr[0..4].copy_from_slice(&0x4E50_4654u32.to_le_bytes());
+        hdr[4..8].copy_from_slice(&3u32.to_le_bytes());
+        hdr[8..12].copy_from_slice(&1u32.to_le_bytes());
+        std::fs::write(dir.join("dense.tffpw"), hdr).unwrap();
+        let g = read(&dir).unwrap();
+        assert!(g.tfq3 && !g.bf16 && !g.tfq5 && !g.exlr8);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // compressed-tensors: kinds resolved from model.safetensors.index.json
+        let ct = temp_dir("ct");
+        let config = BF16_CONFIG.replace(
+            "\"model_type\":\"qwen3_5\",",
+            "\"model_type\":\"qwen3_5\",\"quantization_config\":{\"quant_method\":\"compressed-tensors\"},",
+        );
+        std::fs::write(ct.join("config.json"), config).unwrap();
+        let index = r#"{"weight_map":{"model.language_model.embed_tokens.weight":"m","lm_head.weight_packed":"m","model.language_model.layers.0.mlp.down_proj.weight_packed":"m","model.language_model.layers.1.self_attn.q_proj.weight_scale":"m"}}"#;
+        std::fs::write(ct.join("model.safetensors.index.json"), index).unwrap();
+        let g = read(&ct).unwrap();
+        assert!(g.kinds.ct && g.kinds.modelopt);
+        assert_eq!(g.kinds.head, Kind::Nvfp4);
+        assert_eq!(g.kinds.of(0, Slot::Down), Kind::Nvfp4);
+        assert_eq!(g.kinds.of(0, Slot::Gate), Kind::Bf16);
+        assert_eq!(g.kinds.of(1, Slot::Q), Kind::Fp8c);
+        assert_eq!(g.kinds.of(1, Slot::K), Kind::Bf16);
+        let _ = std::fs::remove_dir_all(&ct);
     }
 }

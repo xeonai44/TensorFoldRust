@@ -432,6 +432,10 @@ impl<B: MoeBackend> Hooks for Case<B> {
         }
         Ok(None)
     }
+
+    fn has_check(&self) -> bool {
+        true
+    }
 }
 
 /// The ids' native bytes (upstream `std.mem.sliceAsBytes`).

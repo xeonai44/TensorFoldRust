@@ -18393,6 +18393,56 @@ pub mod exl3_grouped_records {
             },
         ]
     }
+
+    #[cfg(test)]
+    mod tests {
+        use crate::contract::limits::Nvcc;
+        use crate::contract::registry::usage_for;
+        use crate::contract::registry_joins::all_cuda;
+
+        /// Upstream's `regs` helper (`exl3_grouped_records.zig:9`): every
+        /// SM's register count for the named record under `release`.
+        fn regs(name: &str, release: Nvcc) -> Result<[u32; 5], ()> {
+            for r in all_cuda() {
+                if r.launch.name == name {
+                    let u = usage_for(&r, Some(release));
+                    return Ok([u[0].regs, u[1].regs, u[2].regs, u[3].regs, u[4].regs]);
+                }
+            }
+            Err(())
+        }
+
+        /// Mirrors `exl3_grouped_records.zig:19  test "exl3 grouped records:
+        /// sm_80 to sm_89 keep main's under every nvcc, sm_120 and sm_121 the
+        /// load-ahead's"`.
+        #[test]
+        fn exl3_grouped_records_keep_mains_under_every_nvcc_and_the_load_aheads_on_sm_120() {
+            let names = [
+                "exl3_experts tf_exl3_grouped_0",
+                "exl3_experts tf_exl3_grouped_1",
+                "exl3_experts tf_exl3_grouped_2",
+            ];
+            // main's 13.0 records; the load-ahead's 13.0 and 13.3 on sm_12x;
+            // 13.2: main's 128 below, pending on sm_12x
+            let main_130 = [[128, 128, 128], [128, 127, 127], [128, 128, 128]];
+            let ahead = [[149, 157, 145], [158, 158, 148]];
+            for (k, name) in names.iter().enumerate() {
+                let old = main_130[k];
+                let v130 = regs(name, Nvcc { major: 13, minor: 0 }).unwrap();
+                assert_eq!(&v130[0..3], &old);
+                assert_eq!(&v130[3..], &[ahead[0][k], ahead[0][k]]);
+                assert_eq!(
+                    [128, 128, 128, 0, 0],
+                    regs(name, Nvcc { major: 13, minor: 2 }).unwrap()
+                );
+                assert_eq!(
+                    [128, 128, 128, ahead[1][k], ahead[1][k]],
+                    regs(name, Nvcc { major: 13, minor: 3 }).unwrap()
+                );
+            }
+            assert_eq!(Err(()), regs("no such launch", Nvcc { major: 13, minor: 0 }));
+        }
+    }
 }
 
 /// Upstream: `inc4_pending.zig`.
