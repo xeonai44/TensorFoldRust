@@ -123,6 +123,7 @@ fn run_priced<'a>(
             p.forced,
             p.branch_from,
             p.tried,
+            p.graft_recalled,
             p.lanes,
             sampled_s,
             rows_lp_s,

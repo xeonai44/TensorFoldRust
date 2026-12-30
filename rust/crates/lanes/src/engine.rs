@@ -552,15 +552,20 @@ impl<'a> Engine<'a> {
             let requests = crate::root_copy::prepare(self, &[base])?;
             let d = requests[0].depth;
             asked = Some(d);
-            self.backend.draft(&requests[0..1])?;
+            self.backend.draft_in(&requests[0..1])?;
             // Safety: the stream pointer.
             let stream = unsafe { &mut *s };
+            let held_depth = if self.backend.proposals() {
+                stream.proposal_depth.unwrap_or(d)
+            } else {
+                d
+            };
             stream.drop_held();
             stream.next = Some(Held {
-                count: d,
+                count: held_depth,
                 ..Held::default()
             });
-            if d > 0 && self.backend.has_tree() {
+            if held_depth > 0 && self.backend.has_tree() {
                 if let Some(held) = self.backend.tree(s)? {
                     // Safety: the stream pointer.
                     unsafe {
@@ -737,11 +742,18 @@ impl<'a> Engine<'a> {
             let mut request =
                 DraftRequest::new(s, &[], stream.prompt_len as u64, stream.prompt_len as u64 + 1, d);
             request.first = Some(Feed::Value(token));
-            self.backend.draft(&[request])?;
+            self.backend.draft_in(&[request])?;
+            let held_depth = if self.backend.proposals() {
+                stream.proposal_depth.unwrap_or(d)
+            } else {
+                d
+            };
             stream.drop_held();
-            stream.next = Some(Held { count: d, ..Held::default() });
-            if let Some(held) = self.backend.tree(s)? {
-                stream.next = Some(held);
+            stream.next = Some(Held { count: held_depth, ..Held::default() });
+            if held_depth > 0 {
+                if let Some(held) = self.backend.tree(s)? {
+                    stream.next = Some(held);
+                }
             }
         }
         if stream.logprobs.is_some() {
@@ -904,19 +916,10 @@ impl<'a> Engine<'a> {
             }
         }
         crate::trail::resolve(self)?;
-        let mut kept: usize = 0;
-        for i in 0..self.live.len() {
-            let s = self.live[i];
-            // Safety: the stream pointer.
-            if unsafe { (*s).finished } {
-                crate::trail::finish(self, s)?;
-                self.release(s);
-                continue;
-            }
-            self.live[kept] = s;
-            kept += 1;
-        }
-        self.live.truncate(kept);
+        // Sweep finished streams until none remain: a release may end a peer
+        // (engine.zig:163 e.sweep), so one pass over the live list is not
+        // enough (engine_sweep_test.zig:22).
+        crate::handover::sweep(self)?;
         crate::trail::state(self)?;
         Ok(())
     }
@@ -1051,6 +1054,7 @@ impl<'a> Engine<'a> {
             plan.forced,
             plan.branch_from,
             plan.tried,
+            plan.graft_recalled,
             plan.lanes,
             sampled,
             rows_lp,
@@ -1058,7 +1062,7 @@ impl<'a> Engine<'a> {
             parents,
             positions,
         )?;
-        if o.path.len() < rows || plan_parents {
+        if o.path.len() < rows || plan_parents || self.backend.keep_full_lone() {
             self.backend.keep(&[window], &[o.path])?;
         }
         // Safety: the stream pointer.
@@ -1188,6 +1192,7 @@ impl<'a> Engine<'a> {
         forced: &'static [u32],
         branch_from: u32,
         tried: bool,
+        graft_recalled: &'static [bool],
         lanes: Option<*const shape::Shape>,
         sampled: &'static [u32],
         rows_lp: &'static [LogprobRow],
@@ -1265,28 +1270,63 @@ impl<'a> Engine<'a> {
                         chain_kept as i64,
                     )?;
                 }
-                let mut kept_branch: u64 = 0;
-                if branch_from > 0 {
+                let mut kept_branch: u64 = 0; // the context's graft rows kept, then Recall's
+                let mut kept_recall: u64 = 0;
+                let mut recall_rows: u64 = 0;
+                if branch_from > 0 && (branch_from as usize) < rows {
+                    let recall_row = |r: usize| -> bool {
+                        if branch_from == 0 || r < branch_from as usize {
+                            return false;
+                        }
+                        let i = r - branch_from as usize;
+                        i < graft_recalled.len() && graft_recalled[i]
+                    };
                     // Safety: the branch counters.
                     unsafe {
-                        let x = &mut *s;
-                        x.branch_rows += rows as u64 - branch_from as u64;
-                        for &r in &path[1..] {
-                            kept_branch += u64::from(r >= branch_from);
-                        }
-                        x.branch_accepted += kept_branch;
+                        (*s).branch_rows += rows as u64 - branch_from as u64;
                     }
-                    if tried {
-                        let tried_f: f64 = if branch_from > 0 {
-                            (rows - branch_from as usize) as f64
-                        } else {
-                            1.0
-                        };
+                    for r in branch_from as usize..rows {
+                        if recall_row(r) {
+                            recall_rows += 1;
+                        }
+                    }
+                    for &r in &path[1..] {
+                        if r >= branch_from {
+                            if recall_row(r as usize) {
+                                kept_recall += 1;
+                            } else {
+                                kept_branch += 1;
+                            }
+                        }
+                    }
+                    // Safety: the stream's own branch counters.
+                    unsafe {
+                        (*s).branch_accepted += kept_branch + kept_recall;
+                    }
+                }
+                if tried {
+                    // grafting nothing is the context's miss; rows Recall
+                    // grafted count for Recall alone (engine.zig:327)
+                    let grafted: u64 = if branch_from > 0 {
+                        rows as u64 - branch_from as u64
+                    } else {
+                        0
+                    };
+                    if grafted == 0 || grafted > recall_rows {
+                        let tried_f: f64 = (grafted - recall_rows).max(1) as f64;
                         // Safety: the graft hit EMA.
                         unsafe {
                             let x = &mut *s;
                             x.graft_hit = 0.75 * x.graft_hit
                                 + 0.25 * kept_branch as f64 / tried_f;
+                        }
+                    }
+                    if recall_rows > 0 {
+                        let share = kept_recall as f64 / recall_rows as f64;
+                        // Safety: the Recall hit EMA.
+                        unsafe {
+                            let x = &mut *s;
+                            x.recall_hit = 0.75 * x.recall_hit + 0.25 * share;
                         }
                     }
                 }
@@ -1582,16 +1622,27 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        self.backend.draft(&requests[..asked_len])?;
+        let proposals = self.backend.proposals();
+        self.backend.draft_in(&requests[..asked_len])?;
         let asked: &[DraftRequest<'_, 'a>] = &requests[..asked_len];
         for r in asked {
-            // Safety: the stream's held-draft state.
+            // Safety: the stream's held-draft state and routed depth.
+            let held_depth = if proposals {
+                unsafe { (*r.stream).proposal_depth.unwrap_or(r.depth) }
+            } else {
+                r.depth
+            };
             unsafe {
                 let stream = &mut *r.stream;
                 stream.drop_held();
-                stream.next = Some(Held { count: r.depth, ..Held::default() });
+                stream.next = Some(Held {
+                    count: held_depth,
+                    ..Held::default()
+                });
             }
-            if let Some(l) = lone.take() {
+            if held_depth == 0 && proposals {
+                lone = None;
+            } else if let Some(l) = lone.take() {
                 // Safety: the stream's lanes.
                 unsafe {
                     let stream = &mut *r.stream;
@@ -1604,10 +1655,12 @@ impl<'a> Engine<'a> {
                     }
                     stream.lanes = Some(l);
                 }
-            } else if let Some(held) = self.backend.tree(r.stream)? {
-                // Safety: the tree head's held drafts.
-                unsafe {
-                    (*r.stream).next = Some(held);
+            } else if held_depth > 0 {
+                if let Some(held) = self.backend.tree(r.stream)? {
+                    // Safety: the tree head's held drafts.
+                    unsafe {
+                        (*r.stream).next = Some(held);
+                    }
                 }
             }
         }
@@ -1622,30 +1675,43 @@ impl<'a> Engine<'a> {
             return Ok(None);
         }
         // Safety: the stream's graft state.
-        let (rounds, graft_hit) = unsafe { ((*s).rounds, (*s).graft_hit) };
+        let (rounds, graft_hit, recall_hit) = unsafe {
+            let st = &*s;
+            (st.rounds, st.graft_hit, st.recall_hit)
+        };
         let probe_round = rounds % 8 == 0;
-        if graft_hit < self.cfg.fill_floor && !probe_round {
-            return Ok(None);
-        }
         let room = self.cfg.fill_lanes.saturating_sub(1) as usize;
-        // Safety: the stream's context.
-        let found = unsafe { fill::suffix_candidates(&(*s).context, 16, self.cfg.fill_match as usize, room, 8) };
+        let found = windows::candidates(self, s, room, probe_round);
         if found.is_empty() {
             return Ok(None);
         }
-        let b = fill::graft(
-            fill::Trunk::default(),
-            &found,
-            room,
-        );
-        // The stream's recent share of grafted rows kept; every eighth round at
-        // least the floor, so grafts get retried.
-        let hit = if probe_round {
+        let b = fill::graft(fill::Trunk::default(), &found, room);
+        // Each source's recent share of grafted rows kept; every eighth round
+        // at least the floor, so grafts get retried.
+        let own_hit = if probe_round {
             graft_hit.max(self.cfg.fill_floor)
         } else {
             graft_hit
         };
-        Ok(Some(Grafts { rows: b.tokens.len() as u32, hit }))
+        let recall_hit = if probe_round {
+            recall_hit.max(self.cfg.fill_floor)
+        } else {
+            recall_hit
+        };
+        let mut recalled: f64 = 0.0;
+        for &x in &b.recalled {
+            recalled += f64::from(u8::from(x));
+        }
+        let rows = b.tokens.len() as f64;
+        let hit = if recalled == 0.0 {
+            own_hit
+        } else {
+            (own_hit * (rows - recalled) + recall_hit * recalled) / rows
+        };
+        Ok(Some(Grafts {
+            rows: b.tokens.len() as u32,
+            hit,
+        }))
     }
 
     /// One token, the next forward queued first; a copied continuation ahead

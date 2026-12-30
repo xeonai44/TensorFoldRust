@@ -138,6 +138,25 @@ impl FakeDrafter {
     pub fn set_chances_entry(&mut self, on: bool) {
         self.chances_entry = on;
     }
+
+    /// The drafter's absorbed history for `s` (upstream tests read
+    /// `fd.lanes.getPtr(s).?.history` directly).
+    pub fn lane_history(&self, s: *const Stream<'_>) -> Option<Vec<u32>> {
+        self.lanes.get(&(s as usize)).map(|l| l.history.clone())
+    }
+
+    /// The drafts `s`'s lane holds (upstream tests read `.held.items`).
+    pub fn lane_held(&self, s: *const Stream<'_>) -> Option<Vec<u32>> {
+        self.lanes.get(&(s as usize)).map(|l| l.held.clone())
+    }
+
+    /// Clear the drafts `s`'s lane holds, keeping the lane (upstream
+    /// `clearProposalHold` clears `l.held`).
+    pub fn clear_lane_held(&mut self, s: *const Stream<'_>) {
+        if let Some(l) = self.lanes.get_mut(&(s as usize)) {
+            l.held.clear();
+        }
+    }
 }
 
 fn injected(name: &str) -> Error {

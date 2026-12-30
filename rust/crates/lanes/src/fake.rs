@@ -401,6 +401,19 @@ impl Fake {
         self.rounds
     }
 
+    /// A test seam appending one token to a stream's fake lane history
+    /// (upstream tests write `target.lanes.getPtr(s).?.history.append(...)`).
+    #[doc(hidden)]
+    pub fn lane_push_for_test(&mut self, s: *const Stream<'_>, token: u32) -> bool {
+        match self.lanes.get_mut(&(s as usize)) {
+            Some(l) => {
+                l.history.push(token);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// A test seam reading a stream's fake lane (upstream tests reach
     /// `f.lanes.get(stream)` for its history, base, rows and held drafts).
     #[doc(hidden)]
@@ -809,18 +822,30 @@ impl Backend for Fake {
     }
 
     fn has_held(&self) -> bool {
-        self.held_drafts_hook.is_some()
+        true
     }
 
+    /// Upstream: `fake.zig:422  fn heldDrafts` — the stream's held drafts
+    /// (the grammar window's read); a test hook overrides it when set.
     fn held_drafts(
         &mut self,
         s: *mut Stream<'_>,
         out: &mut [&mut [u32]],
     ) -> Result<bool, Error> {
-        match &mut self.held_drafts_hook {
-            Some(hook) => hook(s, out),
-            None => Ok(false),
+        if let Some(hook) = &mut self.held_drafts_hook {
+            return hook(s, out);
         }
+        let Some(want) = out.first_mut() else {
+            return Ok(true);
+        };
+        let Some(lane) = self.lanes.get(&(s as usize)) else {
+            return Ok(false);
+        };
+        if want.len() > lane.held.len() {
+            return Err(Error::Backend("NotHeld".into()));
+        }
+        want.copy_from_slice(&lane.held[..want.len()]);
+        Ok(true)
     }
 
     fn has_first_row(&self) -> bool {
