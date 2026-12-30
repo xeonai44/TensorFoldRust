@@ -11,6 +11,7 @@ tensorfold-core = { path = "../core" }
 tensorfold-engine = { path = "../engine" }
 tensorfold-fabric = { path = "../fabric" }
 tensorfold-lanes = { path = "../lanes" }
+tensorfold-cuda = { path = "../cuda" }
 sha2.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 

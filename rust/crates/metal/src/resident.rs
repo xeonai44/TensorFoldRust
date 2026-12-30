@@ -427,6 +427,13 @@ impl<M: ResidencyRuntime> ResidentFor<M> {
         let _ = self.try_add_now(buffers);
     }
 
+    /// Bytes the set counts (held and waiting to join); upstream's test
+    /// reads the public `Held.bytes` field directly.
+    pub fn bytes(&self) -> u64 {
+        let inner = self.lock_inner();
+        inner.held.as_ref().map_or(0, |held| held.bytes)
+    }
+
     /// A bounded join committed before returning; false leaves every new
     /// buffer outside the owner.
     ///

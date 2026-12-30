@@ -1909,6 +1909,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+ "tensorfold-cuda",
  "tensorfold-engine",
  "tensorfold-fabric",
  "tensorfold-lanes",
@@ -2200,6 +2201,7 @@ dependencies = [
  "sha2",
  "tensorfold-core",
  "tensorfold-lanes",
+ "tensorfold-metal",
  "tensorfold-safetensors",
 ]
 

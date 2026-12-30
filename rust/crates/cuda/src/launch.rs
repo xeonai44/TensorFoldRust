@@ -63,6 +63,21 @@ impl Args {
         self.used = at + std::mem::size_of::<T>();
     }
 
+    /// How many arguments have been packed (upstream `args.count`, public in
+    /// Zig's ``launch.zig``).
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Argument `i`'s stored bytes (upstream `args.storage[..sizes[i]]`).
+    pub fn bytes(&self, i: usize) -> Option<&[u8]> {
+        if i >= self.count {
+            return None;
+        }
+        let at = self.offsets[i] as usize;
+        Some(&self.storage[at..at + self.sizes[i] as usize])
+    }
+
     /// Argument `i` read back as an unsigned integer (4- and 8-byte
     /// values only). Upstream: `integer` (launch.zig:35).
     pub fn integer(&self, i: usize) -> Option<u64> {
