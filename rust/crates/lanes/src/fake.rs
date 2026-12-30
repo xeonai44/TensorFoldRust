@@ -809,7 +809,9 @@ impl Backend for Fake {
     }
 
     fn has_held(&self) -> bool {
-        self.held_drafts_hook.is_some()
+        // Upstream's fake vtable always carries `held` (`fake.zig:116`); a
+        // test hook overrides the readback, it does not stand for its presence.
+        true
     }
 
     fn held_drafts(
@@ -817,10 +819,21 @@ impl Backend for Fake {
         s: *mut Stream<'_>,
         out: &mut [&mut [u32]],
     ) -> Result<bool, Error> {
-        match &mut self.held_drafts_hook {
-            Some(hook) => hook(s, out),
-            None => Ok(false),
+        if let Some(hook) = &mut self.held_drafts_hook {
+            return hook(s, out);
         }
+        let held = self.lanes.entry(s as usize).or_default().held.clone();
+        let want: usize = out.iter().map(|x| x.len()).sum();
+        if want > held.len() {
+            return Err(Error::Backend("NotHeld".into()));
+        }
+        let mut at = 0usize;
+        for slice in out.iter_mut() {
+            let n = slice.len();
+            slice.copy_from_slice(&held[at..at + n]);
+            at += n;
+        }
+        Ok(true)
     }
 
     fn has_first_row(&self) -> bool {
@@ -1072,7 +1085,10 @@ impl Backend for Fake {
             lane.rows.extend_from_slice(&lane.held[..w.held as usize]);
             lane.rows.extend_from_slice(w.tokens);
             o.drafts.copy_from_slice(&lane.rows[1..]);
-            let parents = accept::row_parents(lane.rows.len(), w.parents);
+            let parents: Vec<i32> = match w.parents {
+                Some(ps) => ps.to_vec(),
+                None => accept::row_parents(lane.rows.len(), None),
+            };
             let mut sampled: Vec<u32> = Vec::with_capacity(lane.rows.len());
             let mut rows: Vec<LogprobRow> = Vec::new();
             for r in 0..lane.rows.len() {
