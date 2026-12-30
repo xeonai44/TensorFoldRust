@@ -395,4 +395,222 @@ mod tests {
         s.remove(newer_i);
         assert!(s.entries.iter().all(|e| !e.ext.contains(&gone)));
     }
+
+    // ------------------------------------------------------------------
+    // Extension-links-vs-scans walks: prompt_cache_scan_test.zig (2 walks)
+
+    use tensorfold_core::contract::zig_random::Random;
+
+    fn scan_rewound(s: &Store<Fake>, e: &Entry, prompt: &[u32]) -> bool {
+        !e.expired
+            && e.at == s.active_rewind_at
+            && e.tokens.len() <= prompt.len()
+            && e.tokens[..] == prompt[..e.tokens.len()]
+    }
+
+    fn scan_before(s: &Store<Fake>, e: &Entry, o: &Entry, prompt: &[u32]) -> bool {
+        let e_rewind = scan_rewound(s, e, prompt);
+        let o_rewind = scan_rewound(s, o, prompt);
+        if e_rewind != o_rewind {
+            o_rewind
+        } else {
+            e.used < o.used
+        }
+    }
+
+    /// The victim as the scans chose it: every entry's prefix compared again
+    /// in each pass, and in each pairwise order.
+    /// Upstream: `prompt_cache_scan_test.zig:9  fn victimScan`.
+    fn victim_scan(
+        s: &Store<Fake>,
+        skip: Option<u64>,
+        prompt: &[u32],
+        born: u32,
+    ) -> Option<usize> {
+        let mut best: Option<usize> = None;
+        for (i, e) in s.entries.iter().enumerate() {
+            if e.borrowers > 0
+                || e.shared
+                || e.branched
+                || Some(e.id) == skip
+                || scan_rewound(s, e, prompt)
+            {
+                continue;
+            }
+            let now = (born > e.born || (born == e.born && !e.rewind))
+                && prompt.len() > e.tokens.len()
+                && prompt[..e.tokens.len()] == e.tokens[..];
+            if (now || extended_scan(s, e))
+                && (best.is_none() || e.used < s.entries[best.unwrap()].used)
+            {
+                best = Some(i);
+            }
+        }
+        if best.is_some() {
+            return best;
+        }
+        let mut oldest: Option<usize> = None;
+        for (i, e) in s.entries.iter().enumerate() {
+            if e.borrowers == 0
+                && Some(e.id) != skip
+                && (oldest.is_none()
+                    || scan_before(s, e, &s.entries[oldest.unwrap()], prompt))
+            {
+                oldest = Some(i);
+            }
+        }
+        oldest
+    }
+
+    /// A conversation tree: each prompt a stored one's prefix plus new
+    /// tokens, so entries share long prefixes.
+    /// Upstream: `prompt_cache_scan_test.zig:35  const Prompts`.
+    struct Prompts {
+        all: Vec<Vec<u32>>,
+    }
+
+    impl Prompts {
+        fn next(&mut self, r: &mut Random) -> Vec<u32> {
+            let from: Vec<u32> = if self.all.is_empty() || r.uint_less_than_u8(8) == 0 {
+                Vec::new()
+            } else {
+                let x = &self.all[r.uint_less_than_usize(self.all.len())];
+                let cut = r.uint_less_than_usize(x.len().min(40));
+                x[..x.len() - cut].to_vec()
+            };
+            let mut out = from;
+            let base = out.len();
+            let add = 8 + r.uint_less_than_usize(120);
+            out.resize(base + add, 0);
+            for token in &mut out[base..] {
+                *token = r.uint_less_than_u32(3); // a small vocabulary: prompts often agree by chance
+            }
+            self.all.push(out.clone());
+            out
+        }
+    }
+
+    fn scan_agree(s: &mut Store<Fake>, r: &mut Random, prompts: &Prompts) {
+        for _ in 0..s.entries.len().min(8) {
+            let idx = r.uint_less_than_usize(s.entries.len());
+            let e = &s.entries[idx];
+            assert_eq!(extended_scan(s, e), extended(s, e));
+        }
+        for _ in 0..4 {
+            let pidx = r.uint_less_than_usize(prompts.all.len());
+            let prompt = prompts.all[pidx].clone();
+            let skip = if !s.entries.is_empty() && r.boolean() {
+                let idx = r.uint_less_than_usize(s.entries.len());
+                Some(s.entries[idx].id)
+            } else {
+                None
+            };
+            let born = r.uint_less_than_u32((prompt.len() + 2) as u32);
+            let saved = s.active_rewind_at;
+            if !s.entries.is_empty() && r.boolean() {
+                let idx = r.uint_less_than_usize(s.entries.len());
+                s.active_rewind_at = s.entries[idx].at;
+            }
+            assert_eq!(
+                victim_scan(s, skip, &prompt, born),
+                s.victim_but(skip, &prompt, born)
+            );
+            s.active_rewind_at = saved;
+        }
+    }
+
+    fn scan_run(seed: u64, most: usize) -> u64 {
+        let mut r = Random::new(seed);
+        let f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { lookahead: 1, min_prompt: 0, min_gap: 4, ..Rules::default() },
+            1 << 40,
+        );
+        s.most = most;
+        let mut prompts = Prompts { all: Vec::new() };
+        for _ in 0..400 {
+            let prompt = prompts.next(&mut r);
+            match r.uint_less_than_u8(6) {
+                0..=2 => {
+                    // a pass keeps a few states, some born as a shorter request (a reply's end)
+                    for _ in 0..1 + r.uint_less_than_usize(3) {
+                        let at = 1 + r.uint_less_than_u32((prompt.len() - 1) as u32);
+                        f.0.borrow_mut().at = at;
+                        let born = if r.boolean() { prompt.len() as u32 } else { at + 1 };
+                        let _ = s.keep_born(&prompt, born, at, std::ptr::null_mut(), &[], &[]);
+                    }
+                }
+                3 | 4 => {
+                    // a lookup, resumed or failed
+                    let history = r.uint_less_than_u32(prompt.len() as u32);
+                    let rewind = r.uint_less_than_u32(prompt.len() as u32);
+                    let l = s.lookup_rewind(
+                        &prompt,
+                        history,
+                        rewind,
+                        &[],
+                        &[],
+                        &[],
+                    );
+                    if let Some(id) = l.entry {
+                        s.resumed(id, &prompt, r.uint_less_than_u8(5) != 0);
+                    }
+                }
+                _ => {
+                    // a state the family drops
+                    if !s.entries.is_empty() {
+                        let idx = r.uint_less_than_usize(s.entries.len());
+                        let target = <Fake as crate::prompt_cache::Snapshots>::saved_ptr(
+                            &s.entries[idx].saved,
+                        ) as usize;
+                        s.expired_ptr(target);
+                        if r.boolean() {
+                            s.collect_expired();
+                        }
+                    }
+                }
+            }
+            scan_agree(&mut s, &mut r, &prompts);
+        }
+        s.counts.evicted
+    }
+
+    /// Upstream: "eviction with extension links picks every victim the
+    /// whole-store scans picked" (`prompt_cache_scan_test.zig:106`).
+    #[test]
+    fn scan_eviction_with_extension_links_picks_every_victim_whole_store_scans_picked() {
+        let mut evicted: u64 = 0;
+        for seed in 0..24u64 {
+            evicted += scan_run(seed, if seed % 4 == 3 { 200 } else { 24 });
+        }
+        assert!(evicted > 1000); // the stores were full: the choices were exercised
+    }
+
+    /// Upstream: "a state's tokens are its kept prompt's prefix, held once"
+    /// (`prompt_cache_scan_test.zig:112`).
+    #[test]
+    fn scan_states_tokens_are_its_kept_prompts_prefix_held_once() {
+        let f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { lookahead: 1, min_prompt: 0, ..Rules::default() },
+            1 << 20,
+        );
+        let prompt = [1u32, 2, 3, 4, 5, 6];
+        f.0.borrow_mut().at = 3;
+        assert!(s.keep(&prompt, 3, std::ptr::null_mut(), &[], &[]));
+        let (id, tokens, last) = {
+            let e = &s.entries[0];
+            (e.id, e.tokens.clone(), e.last.clone())
+        };
+        assert_eq!(tokens, prompt[..4]);
+        assert_eq!(last, prompt);
+        // Labelled adaptation: Zig shares one allocation (`tokens.ptr == last.ptr`);
+        // safe Rust keeps two owned Vecs with equal prefix contents.
+        s.resumed(id, &[1, 2, 3, 4, 9], true);
+        let e = &s.entries[0];
+        assert_eq!(e.tokens, prompt[..4]);
+        assert_eq!(e.last, [1, 2, 3, 4, 9]);
+    }
 }

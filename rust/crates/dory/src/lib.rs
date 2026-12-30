@@ -1,6 +1,7 @@
 //! Dory: the host side (port of `zig/src/families/dory`).
 
 pub mod config;
+pub mod cuda_pages;
 pub mod memory;
 pub mod names;
 /// The float64 forward the kernels and the CUDA model are checked against.
@@ -19,7 +20,7 @@ pub use schedule::{build, Schedule, Step, MAX_STEPS};
 
 /// The family root (upstream dory.zig:1, 36 lines): the host module index and
 /// its test aggregate. The CUDA modules (`cuda_weights`, `cuda_model`,
-/// `cuda_backend`, `cuda_snap`, `cuda_pages`, `cuda_run`, `cuda_native`,
+/// `cuda_backend`, `cuda_snap`, its host paging plan (`cuda_pages.rs`) and `cuda_run`, `cuda_native`,
 /// `cuda_disk`, `cuda_kernels`, `cuda_upload_test`) remain device/runtime
 /// gaps; `rope_test` is ported host-side in `rope_test.rs`.
 #[cfg(test)]

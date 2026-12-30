@@ -149,6 +149,8 @@ struct Lane {
     /// Prompt chunks a stepped prefill has run.
     filled: usize,
     filling: bool,
+    /// Prompt rows a kept state stood in for (fake.zig:43 `restored`).
+    restored: u32,
 }
 
 /// Upstream: `fake.zig:40  pub const Fake`.
@@ -265,6 +267,9 @@ pub struct Fake {
     pub warm_images: bool,
     /// The last verify's rows, for test clocks (fake.zig:86 last_rows).
     pub last_rows: usize,
+    /// The head gives its held chain back as alternatives (upstream
+    /// `fake.zig:78  ranked`), so suffix-match grafts can read it.
+    pub ranked: bool,
     /// Upstream target flags copied by wrappers (`backend.zig:84-94`).
     pub first_before_draft: bool,
     pub defer_lone_draft: bool,
@@ -359,6 +364,7 @@ impl Default for Fake {
             memory_lanes: None,
             warm_images: true,
             last_rows: 0,
+            ranked: false,
             first_before_draft: false,
             defer_lone_draft: false,
             keep_full_lone: false,
@@ -387,6 +393,12 @@ impl Fake {
     /// The live lanes' count (upstream's `target.lanes.count()` reads).
     pub fn lanes_count(&self) -> usize {
         self.lanes.len()
+    }
+
+    /// Verify rounds the fake ran (upstream tests read `target.rounds`
+    /// directly; the Rust field is private, so this is the test accessor).
+    pub fn rounds(&self) -> u64 {
+        self.rounds
     }
 
     /// A test seam reading a stream's fake lane (upstream tests reach
@@ -458,38 +470,61 @@ impl Fake {
         self.ring.iter().filter(|slot| slot.blocking).count()
     }
 
-    /// The pass's end: the cache holds the prompt, from a kept state where one
-    /// was restored (fake.zig's `fillPrompt`).
-    fn fill_history(&mut self, s: *mut Stream<'_>, stream: &mut Stream<'_>) -> Result<(), Error> {
+    /// The kept state's tokens, which stand in for the prompt's first `at`,
+    /// into an empty history (fake.zig:352 `seed`).
+    fn seed_history(&mut self, s: *mut Stream<'_>, stream: &mut Stream<'_>) -> Result<(), Error> {
+        if stream.reuse.saved.is_null() {
+            return Ok(());
+        }
+        if stream.memory_active {
+            // A folded-memory snapshot belongs to the controller; this fake
+            // cannot restore it and refuses the fallback before a placeholder
+            // row is fed as text (memory_restore.zig:5).
+            stream.reuse_failed = true;
+            stream.reuse_error = Some(crate::prompt_cache::StoreError::RestoreRejected);
+            return crate::memory_restore::refuse_fallback(stream)
+                .map_err(|_| Error::MemoryRestoreFailed);
+        }
+        let refuse = self.refuse_restores || self.refuse_restore_at == Some(stream.reuse.at);
+        let Lane { history, restored, .. } = self.lanes.entry(s as usize).or_default();
+        if !history.is_empty() {
+            return Ok(());
+        }
+        if refuse {
+            stream.reuse_failed = true;
+            stream.reuse_error = Some(crate::prompt_cache::StoreError::RestoreRejected);
+        } else {
+            // The kept state's tokens stand in for the prompt's first `at`.
+            // Safety: the saved pointer is this fake's own save_for_test product.
+            let kept: &mut Vec<u32> = unsafe { &mut *(stream.reuse.saved as *mut Vec<u32>) };
+            history.extend_from_slice(kept);
+            *restored = stream.reuse.at;
+        }
+        Ok(())
+    }
+
+    /// The prompt's tokens into the lane's history up to `to`, a mark's hook at
+    /// each one passed (fake.zig:365 `grow`).
+    fn grow_history(
+        &mut self,
+        s: *mut Stream<'_>,
+        stream: &mut Stream<'_>,
+        to: usize,
+    ) -> Result<(), Error> {
         let Lane { history, .. } = self.lanes.entry(s as usize).or_default();
-        history.clear();
-        stream.cached = 0;
-        if !stream.reuse.saved.is_null() {
-            if stream.memory_active {
-                // A folded-memory snapshot belongs to the controller; this
-                // fake cannot restore it and refuses the fallback before a
-                // placeholder row is fed as text (memory_restore.zig:5).
-                stream.reuse_failed = true;
-                stream.reuse_error = Some(crate::prompt_cache::StoreError::RestoreRejected);
-                return crate::memory_restore::refuse_fallback(stream)
-                    .map_err(|_| Error::MemoryRestoreFailed);
-            }
-            if self.refuse_restores || self.refuse_restore_at == Some(stream.reuse.at) {
-                stream.reuse_failed = true;
-                stream.reuse_error = Some(crate::prompt_cache::StoreError::RestoreRejected);
-            } else {
-                // The kept state's tokens stand in for the prompt's first `at`.
-                // Safety: the saved pointer is this fake's own save_for_test product.
-                let kept: &mut Vec<u32> = unsafe { &mut *(stream.reuse.saved as *mut Vec<u32>) };
-                history.extend_from_slice(kept);
-                stream.cached = stream.reuse.at;
-            }
+        if to <= history.len() {
+            return Ok(());
         }
         let marks = stream.reuse.marks;
         let has_hook = stream.reuse.hook.is_some();
+        let prompt_len = stream.prompt().len();
+        let end = to.min(prompt_len);
+        if history.len() >= end {
+            return Ok(());
+        }
         // The prompt's unread tail, collected so the mark hook can borrow the
         // stream while the history holds its own borrow of the fake's lanes.
-        let tail: Vec<u32> = stream.prompt()[history.len()..].to_vec();
+        let tail: Vec<u32> = stream.prompt()[history.len()..end].to_vec();
         let mut at = history.len();
         for t in tail {
             at += 1;
@@ -502,6 +537,16 @@ impl Fake {
             }
         }
         Ok(())
+    }
+
+    /// The pass's end: the cache holds the prompt, from a kept state where one
+    /// was restored (fake.zig's `fillPrompt`).
+    fn fill_history(&mut self, s: *mut Stream<'_>, stream: &mut Stream<'_>) -> Result<(), Error> {
+        stream.cached = 0;
+        self.seed_history(s, stream)?;
+        stream.cached = self.lanes.get(&(s as usize)).map_or(0, |l| l.restored);
+        let len = stream.prompt().len();
+        self.grow_history(s, stream, len)
     }
 
     /// Draw a token at `position`, taking a ring slot when the backend has one.
@@ -891,14 +936,18 @@ impl Backend for Fake {
         if stream.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let done = {
+        let (done, at) = {
             let lane = self.lanes.entry(s as usize).or_default();
             lane.filled += 1;
             let at = (stream.prompt_len as u64 * lane.filled as u64 / chunks as u64)
                 .min(stream.prompt_len as u64);
             stream.fill_at.store(at as u32, Ordering::Relaxed);
-            lane.filled >= chunks
+            (lane.filled >= chunks, at)
         };
+        // The kept rows stand from the first step, and each chunk's rows grow
+        // the history (fake.zig:319-320) as the wrapper asks features.
+        self.seed_history(s, stream)?;
+        self.grow_history(s, stream, at as usize)?;
         if !done {
             return Ok(Some(true));
         }
@@ -1183,6 +1232,36 @@ impl Backend for Fake {
             ready: None,
             normalized: None,
         })
+    }
+
+    fn has_alternatives(&self) -> bool {
+        true
+    }
+
+    /// Upstream: `fake.zig:413  fn alternatives`.
+    fn alternatives(
+        &mut self,
+        s: *mut Stream<'_>,
+        out: &mut [crate::backend::Alternative],
+    ) -> Result<usize, Error> {
+        if !self.ranked {
+            return Ok(0);
+        }
+        let held = self
+            .lanes
+            .get(&(s as usize))
+            .map_or(&[][..], |lane| lane.held.as_slice());
+        let n = out.len().min(held.len());
+        for (o, &t) in out[..n].iter_mut().zip(held[..n].iter()) {
+            o.tokens = [
+                t,
+                (t + 1) % VOCAB,
+                (t + 2) % VOCAB,
+                (t + 3) % VOCAB,
+            ];
+            o.probs = [0.5, 0.2, 0.1, 0.1];
+        }
+        Ok(n)
     }
 
     fn release(&mut self, s: *mut Stream<'_>) {

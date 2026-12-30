@@ -4574,4 +4574,498 @@ mod tests {
             }
         }
     }
+
+    // ------------------------------------------------------------------
+    // Branch tests (prompt_cache_branch_test.zig, 6 walks)
+
+    /// A chat prompt: `base`, `n` new tokens of `seed`, then a 7-token
+    /// generation prompt (its history is the rest).
+    /// Upstream: `prompt_cache_branch_test.zig:8  fn chat`.
+    fn branch_chat(base: &[u32], seed: u32, n: usize) -> Vec<u32> {
+        let mut out = Vec::with_capacity(base.len() + n + 7);
+        out.extend_from_slice(base);
+        for i in 0..n {
+            out.push(seed << 20 | i as u32);
+        }
+        for i in 0..7 {
+            out.push(1000 + i as u32);
+        }
+        out
+    }
+
+    /// `n` tokens counting up from `from`.
+    /// Upstream: `prompt_cache_branch_test.zig:20  fn seq`.
+    fn branch_seq(n: usize, from: u32) -> Vec<u32> {
+        (0..n as u32).map(|i| from + i).collect()
+    }
+
+    /// One request as a host runs it: begin (lookup, restore, room), then
+    /// the pass keeping at every mark.
+    /// Upstream: `prompt_cache_branch_test.zig:27  fn request`.
+    fn branch_request(f: &mut Fake, s: &mut Store<Fake>, prompt: &[u32]) -> u32 {
+        let p = s.begin(
+            prompt,
+            prompt.len() as u32 - 7,
+            &[],
+            &[],
+            std::ptr::null_mut(),
+            &[],
+        );
+        assert_eq!(fresh(prompt), f.pass(s, prompt, &p));
+        p.from
+    }
+
+    /// Upstream: "a history every turn resumes stays kept when a 6k prompt
+    /// needs room: its turns branch from it, not past it"
+    /// (`prompt_cache_branch_test.zig:31`).
+    #[test]
+    fn branch_a_history_every_turn_resumes_stays_kept_when_a_6k_prompt_needs_room() {
+        let mut f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules::default(),
+            310_000, // fake bytes 100 + at: three ~100k states and no 6k one
+        );
+        let history: Vec<u32> = (1..=100_117u32).collect();
+        assert_eq!(0, branch_request(&mut f, &mut s, &branch_chat(&history, 0, 0)));
+        for k in 1..3u32 {
+            assert_eq!(
+                100_117,
+                branch_request(&mut f, &mut s, &branch_chat(&history, k, 2000))
+            );
+        }
+        assert_eq!(3, s.entries.len());
+        assert_eq!(0, s.counts.evicted);
+        assert_eq!(
+            0,
+            branch_request(&mut f, &mut s, &branch_chat(&[], 9, 6000))
+        );
+        assert_eq!(1, s.counts.evicted); // the first turn's state went
+        assert_eq!(
+            100_117,
+            branch_request(&mut f, &mut s, &branch_chat(&history, 3, 2000))
+        );
+        assert!(s.held() <= s.budget());
+        assert_eq!(s.entries.len(), f.0.borrow().live);
+    }
+
+    /// Upstream: "a state resumed once and then extended is still superseded:
+    /// a conversation that moved on frees it first"
+    /// (`prompt_cache_branch_test.zig:54`).
+    #[test]
+    fn branch_a_state_resumed_once_and_then_extended_is_still_superseded() {
+        let mut f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { min_prompt: 0, min_gap: 3, ..Default::default() },
+            400,
+        );
+        let other = branch_seq(20, 50); // history 13: 113
+        assert_eq!(0, branch_request(&mut f, &mut s, &other));
+        let base = branch_seq(20, 1); // 113 more
+        assert_eq!(0, branch_request(&mut f, &mut s, &base));
+        let grown = branch_chat(&base[..13], 2, 6); // resumes 13, keeps 19: 345 held
+        assert_eq!(13, branch_request(&mut f, &mut s, &grown));
+        let third = branch_seq(20, 70);
+        assert_eq!(0, branch_request(&mut f, &mut s, &third));
+        assert_eq!(1, s.counts.evicted);
+        assert!(s.find(&base, &[], &[]).is_none());
+        assert_eq!(19, s.entry(s.find(&grown, &[], &[]).unwrap()).at);
+        assert_eq!(13, s.entry(s.find(&other, &[], &[]).unwrap()).at);
+        assert_eq!(s.entries.len(), f.0.borrow().live);
+    }
+
+    /// Upstream: "a reply end supersedes its equal-born history under
+    /// pressure: regeneration still equals a fresh pass"
+    /// (`prompt_cache_branch_test.zig:77`).
+    #[test]
+    fn branch_a_reply_end_supersedes_its_equal_born_history_under_pressure() {
+        let mut f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { warm: Warm::On, min_prompt: 0, min_gap: 3, ..Default::default() },
+            400,
+        );
+        let x = branch_seq(20, 100);
+        let z = branch_seq(20, 200);
+        assert_eq!(0, branch_request(&mut f, &mut s, &x));
+        assert_eq!(0, branch_request(&mut f, &mut s, &z));
+        let t1 = branch_seq(20, 1);
+        assert_eq!(0, branch_request(&mut f, &mut s, &t1));
+        let mut reply = t1.clone();
+        reply.extend(branch_seq(6, 500));
+        f.pass(&mut s, &reply, &Plan { from: 20, ..Plan::default() });
+        assert!(s.keep_born(&reply, 20, 26, std::ptr::null_mut(), &[], &[]));
+        assert!(s.find(&x, &[], &[]).is_some());
+        let y = branch_seq(20, 300);
+        assert_eq!(0, branch_request(&mut f, &mut s, &y));
+        assert!(s.find(&z, &[], &[]).is_some());
+        assert_eq!(0, branch_request(&mut f, &mut s, &t1));
+        let mut edited = t1.clone();
+        edited.extend(branch_seq(6, 600));
+        edited.extend(branch_seq(5, 700));
+        edited.extend(branch_seq(7, 1000));
+        assert_eq!(13, branch_request(&mut f, &mut s, &edited));
+        assert!(s.held() <= s.budget());
+        assert_eq!(s.entries.len(), f.0.borrow().live);
+    }
+
+    /// Upstream: "a later turn still supersedes the history and the reply's
+    /// end: both go before an older unrelated state"
+    /// (`prompt_cache_branch_test.zig:106`).
+    #[test]
+    fn branch_a_later_turn_supersedes_history_and_reply_end_before_older_state() {
+        let mut f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { warm: Warm::On, min_prompt: 0, min_gap: 3, ..Default::default() },
+            400,
+        );
+        let x = branch_seq(20, 100);
+        assert_eq!(0, branch_request(&mut f, &mut s, &x));
+        let t1 = branch_seq(20, 1);
+        assert_eq!(0, branch_request(&mut f, &mut s, &t1));
+        let mut reply = t1.clone();
+        reply.extend(branch_seq(6, 500));
+        f.pass(&mut s, &reply, &Plan { from: 20, ..Plan::default() });
+        assert!(s.keep_born(&reply, 20, 26, std::ptr::null_mut(), &[], &[]));
+        let mut t2 = reply.clone();
+        t2.extend(branch_seq(5, 700));
+        t2.extend(branch_seq(7, 1000));
+        assert_eq!(26, branch_request(&mut f, &mut s, &t2));
+        assert!(s.find(&t1, &[], &[]).is_none());
+        let w = branch_seq(20, 300);
+        assert_eq!(0, branch_request(&mut f, &mut s, &w));
+        assert!(s.entries.iter().all(|e| e.at != 26));
+        assert!(s.find(&x, &[], &[]).is_some());
+        assert!(s.held() <= s.budget());
+        assert_eq!(s.entries.len(), f.0.borrow().live);
+    }
+
+    /// Upstream: "a warm pass frees its equal-born redundant history before
+    /// another conversation's newest" (`prompt_cache_branch_test.zig:132`).
+    #[test]
+    fn branch_warm_pass_frees_equal_born_redundant_history_before_another_newest() {
+        let mut f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules {
+                lookahead: 1,
+                warm: Warm::Waits,
+                min_prompt: 0,
+                min_gap: 3,
+                ..Default::default()
+            },
+            470,
+        );
+        let x = branch_seq(20, 100);
+        assert_eq!(0, branch_request(&mut f, &mut s, &x));
+        let t1 = branch_seq(20, 1);
+        assert_eq!(0, branch_request(&mut f, &mut s, &t1));
+        let mut reply = t1.clone();
+        reply.extend(branch_seq(6, 500));
+        f.pass(&mut s, &reply[..25], &Plan { from: 20, ..Plan::default() });
+        assert!(s.keep_born(&reply, 20, 25, std::ptr::null_mut(), &[], &[]));
+        let mut warm = reply.clone();
+        warm.extend(branch_seq(3, 900));
+        let l = s.lookup_user(&warm, 20, warm.len() as u32, 0, 0, &[], &[], &[]);
+        let id = l.entry.expect("the reply's end");
+        assert_eq!(25, s.entry(id).at);
+        assert_eq!(l.marks, [28]);
+        assert!(s.find(&x, &[], &[]).is_some());
+        assert!(s.find(&t1, &[], &[]).is_none());
+        assert_eq!(s.entries.len(), f.0.borrow().live);
+    }
+
+    /// Upstream: "a turn's rewind state is not superseded by the history
+    /// state its own prompt kept: an edit still resumes it"
+    /// (`prompt_cache_branch_test.zig:157`).
+    #[test]
+    fn branch_turns_rewind_state_is_not_superseded_by_its_own_history_state() {
+        let mut f = Fake::default();
+        let mut s = Store::new(
+            f.clone(),
+            Rules { min_prompt: 0, min_gap: 3, ..Default::default() },
+            400,
+        );
+        let other = branch_seq(20, 50);
+        assert_eq!(0, branch_request(&mut f, &mut s, &other));
+        let first = branch_seq(10, 1);
+        let p = s.begin_rewind(&first, 8, 4, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(p.marks, [4, 8]);
+        assert_eq!(fresh(&first), f.pass(&mut s, &first, &p));
+        let third = branch_seq(20, 70);
+        assert_eq!(0, branch_request(&mut f, &mut s, &third));
+        assert_eq!(1, s.counts.evicted);
+        assert!(s.find(&other, &[], &[]).is_none());
+        let edited = [1u32, 2, 3, 4, 50, 6, 7, 8, 9, 10];
+        let p = s.begin_rewind(&edited, 8, 4, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(4, p.from);
+        assert_eq!(fresh(&edited), f.pass(&mut s, &edited, &p));
+        assert_eq!(s.entries.len(), f.0.borrow().live);
+    }
+
+    // ------------------------------------------------------------------
+    // Tail and repeat store walks (prompt_cache_tail_test.zig,
+    // prompt_cache_repeat_test.zig)
+
+    /// Upstream: "tail cache: a raw prompt keeps its last chunk start, and
+    /// its repeat and a longer prompt resume there"
+    /// (`prompt_cache_tail_test.zig:5`).
+    #[test]
+    fn tail_cache_raw_prompt_keeps_its_last_chunk_start_and_resumes_there() {
+        let mut f = Fake::default();
+        let mut store = Store::new(
+            f.clone(),
+            Rules {
+                planned: true,
+                grid: 4,
+                tail: true,
+                min_prompt: 0,
+                min_gap: 2,
+                lookahead: 1,
+                ..Default::default()
+            },
+            1024,
+        );
+        let prompt: Vec<u32> = (1..=14u32).collect();
+        let raw = &prompt[..10];
+        let first = store.begin(raw, 0, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(first.marks, [8]);
+        let want = f.pass(&mut store, raw, &first);
+        let again = store.begin(raw, 0, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(8, again.from);
+        assert_eq!(0, again.marks.len());
+        assert_eq!(want, f.pass(&mut store, raw, &again));
+        let longer = store.begin(&prompt, 0, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(8, longer.from);
+        assert_eq!(longer.marks, [12]);
+        // A chat names its history: that mark alone, where a tail would also keep the chunk start past it
+        assert_eq!(store.marks(&prompt, 0, 9, &[], &[], &[]), [8]);
+        assert_eq!(store.marks(&prompt[..3], 0, 0, &[], &[], &[]).len(), 0);
+        store.rules_mut().tail = false;
+        assert_eq!(store.marks(raw, 0, 0, &[], &[], &[]).len(), 0);
+    }
+
+    /// Upstream: "repeat cache: first computes, second keeps, third resumes
+    /// with identical state" (`prompt_cache_repeat_test.zig:5`).
+    #[test]
+    fn repeat_cache_first_computes_second_keeps_third_resumes_with_identical_state() {
+        let mut f = Fake::default();
+        let mut store = Store::new(
+            f.clone(),
+            Rules { repeat_min: 16, min_prompt: 0, lookahead: 1, ..Default::default() },
+            1024,
+        );
+        let prompt: Vec<u32> = (1..=20u32).collect();
+        let first = store.begin(&prompt, 0, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(0, first.marks.len());
+        let want = f.pass(&mut store, &prompt, &first);
+        store.note_repeat(&prompt);
+        let second = store.begin(&prompt, 0, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(second.marks, [19]);
+        assert_eq!(want, f.pass(&mut store, &prompt, &second));
+        let third = store.begin(&prompt, 0, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(19, third.from);
+        assert_eq!(want, f.pass(&mut store, &prompt, &third));
+        let mut changed = prompt.clone();
+        changed[19] += 1;
+        let miss = store.begin(&changed, 0, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(0, miss.from);
+        store.rules_mut().repeat_min = 0;
+        assert_eq!(store.marks(&prompt, 0, 0, &[], &[], &[]).len(), 0);
+        store.rules_mut().repeat_min = 16;
+        store.budget = 1;
+        assert_eq!(store.lookup(&prompt, 0, &[], &[], &[]).marks.len(), 0);
+        assert_eq!(store.marks(&prompt, 0, 12, &[], &[], &[]), [12]);
+    }
+
+    // ------------------------------------------------------------------
+    // Learned single-rank walks from prompt_cache_learn_test.zig (the first
+    // two walks are already mirrored above as prompt_cache_test.zig:290/320;
+    // the paired peer walks await the unported fabric peer hooks)
+
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static LEARN_FLOOR_SPACE: AtomicU64 = AtomicU64::new(0);
+    static LEARN_FLOOR_TICK: AtomicU64 = AtomicU64::new(100);
+    static LEARN_INDEX_SPACE: AtomicU64 = AtomicU64::new(485);
+
+    fn learn_floor_free(_: &str) -> Option<u64> {
+        Some(LEARN_FLOOR_SPACE.load(Ordering::Relaxed))
+    }
+    fn learn_floor_clock() -> Option<u64> {
+        Some(LEARN_FLOOR_TICK.load(Ordering::Relaxed))
+    }
+    fn learn_index_free(_: &str) -> Option<u64> {
+        Some(LEARN_INDEX_SPACE.load(Ordering::Relaxed))
+    }
+    fn learn_index_clock() -> Option<u64> {
+        Some(100)
+    }
+
+    fn learn_scratch(tag: &str) -> String {
+        let path = std::env::temp_dir().join(format!("tf-learn-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        path.to_str().unwrap().to_string()
+    }
+
+    /// Upstream: "learned states are prompt arithmetic: a request that
+    /// decodes rows below one prefills instead, and a decoded state is never
+    /// learned" (`prompt_cache_learn_test.zig:88`).
+    #[test]
+    fn learn_learned_states_are_prompt_arithmetic_and_decoded_states_are_never_learned() {
+        use crate::prompt_imprint::{key_of, Imprint};
+        let root = learn_scratch("spans");
+        let rules = Rules { lookahead: 1, min_prompt: 0, min_gap: 1, ..Default::default() };
+        let harness = [7u32; 6];
+        let mut im = Imprint::open(&root, 3, 1 << 30).unwrap();
+        im.admission.floor = 1 << 20;
+        {
+            let mut f = Fake::default().learned();
+            let mut s = Store::new(f.clone(), rules, 1 << 20).with_imprint(im);
+            let mut first = harness.to_vec();
+            first.extend_from_slice(&[1, 2, 9]);
+            let p = s.begin(&first, 8, &[5], &[], std::ptr::null_mut(), &[]);
+            f.pass(&mut s, &first, &p);
+            assert!(s.imprint().unwrap().has(key_of(&harness)));
+            let im = s.imprint().unwrap();
+            assert!(im.has(key_of(&harness)));
+        }
+        let mut second = harness.to_vec();
+        second.extend_from_slice(&[3, 4, 9]);
+        for (spans, from) in [
+            (vec![[2u32, 4]], 0u32),
+            (vec![[6u32, 8]], 5u32),
+        ] {
+            let mut f = Fake::default().learned();
+            let im = Imprint::open(&root, 3, 1 << 30).unwrap();
+            let mut s = Store::new(f.clone(), rules, 1 << 20).with_imprint(im);
+            let p = s.begin(&second, 8, &[5], &[], std::ptr::null_mut(), &spans);
+            assert_eq!(from, p.from);
+            let _ = &mut f;
+        }
+        let other = [8u32, 8, 8, 8, 8, 8, 1, 9];
+        let f = Fake::default().learned();
+        let im = Imprint::open(&root, 3, 1 << 30).unwrap();
+        let mut s = Store::new(f.clone(), rules, 1 << 20).with_imprint(im);
+        let span = [1u32, 3];
+        let p = s.begin(&other, 7, &[5], &[], std::ptr::null_mut(), &[span]);
+        assert_eq!(0, p.from);
+        f.0.borrow_mut().at = 5;
+        assert!(s.keep(&other, 5, std::ptr::null_mut(), &[], &[span]));
+        assert!(!s.imprint().unwrap().has(key_of(&other[..6])));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Upstream: "Store learning preserves the disk floor, backs off writes
+    /// across keys, and recovers without retained failures"
+    /// (`prompt_cache_learn_test.zig:131`).
+    #[test]
+    fn learn_store_preserves_disk_floor_backs_off_across_keys_and_recovers() {
+        use crate::learned_disk::Admission;
+        use crate::prompt_imprint::Imprint;
+        LEARN_FLOOR_SPACE.store(0, Ordering::Relaxed);
+        LEARN_FLOOR_TICK.store(100, Ordering::Relaxed);
+        let root = learn_scratch("backoff");
+        let mut im = Imprint::open(&root, 11, 1 << 20).unwrap();
+        im.admission = Admission::with_readers(learn_floor_free, learn_floor_clock);
+        im.admission.floor = 100;
+        let mut fake = Fake::default().learned();
+        let mut store = Store::new(
+            fake.clone(),
+            Rules { lookahead: 1, min_prompt: 0, min_gap: 1, ..Default::default() },
+            1 << 20,
+        )
+        .with_imprint(im);
+        for i in 0..6u32 {
+            let token = i + 1;
+            let prompt = [token, token, token, token, token, token, 9, 10];
+            if i == 2 {
+                LEARN_FLOOR_SPACE.store(10000, Ordering::Relaxed);
+                fake.0.borrow_mut().fail_write = true;
+            }
+            if i == 5 {
+                LEARN_FLOOR_TICK.fetch_add(100, Ordering::Relaxed);
+                fake.0.borrow_mut().fail_write = false;
+            }
+            let plan = store.begin(&prompt, 7, &[5], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(fresh(&prompt), fake.pass(&mut store, &prompt, &plan));
+            let want = if i < 2 { 0 } else if i < 5 { 1 } else { 2 };
+            assert_eq!(want, fake.0.borrow().writes);
+        }
+        assert_eq!(1, store.imprint().unwrap().metas.len());
+        assert_eq!(0, store.imprint().unwrap().admission.reserved);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Upstream: "learning reserves the existing index rewrite above the
+    /// disk floor and resumes an unchanged kept key"
+    /// (`prompt_cache_learn_test.zig:174`).
+    #[test]
+    fn learn_learning_reserves_index_rewrite_above_disk_floor() {
+        use crate::learned_disk::Admission;
+        use crate::prompt_imprint::{key_of, Imprint};
+        LEARN_INDEX_SPACE.store(485, Ordering::Relaxed);
+        let root = learn_scratch("index-floor");
+        let mut im = Imprint::open(&root, 12, 1 << 20).unwrap();
+        im.add(key_of(&[1, 2]), 1, &[1, 2], &[], 1).unwrap();
+        im.admission = Admission::with_readers(learn_index_free, learn_index_clock);
+        im.admission.floor = 100;
+        let scratch = im.index_scratch_bytes().unwrap();
+        let mut fake = Fake::default().learned();
+        let mut store = Store::new(
+            fake.clone(),
+            Rules { lookahead: 1, min_prompt: 0, min_gap: 1, ..Default::default() },
+            1 << 20,
+        )
+        .with_imprint(im);
+        let prompt = [7u32, 7, 7, 7, 7, 7, 9, 10];
+        let plan = store.begin(&prompt, 7, &[5], &[], std::ptr::null_mut(), &[]);
+        fake.pass(&mut store, &prompt, &plan);
+        assert_eq!(0, fake.0.borrow().writes);
+        LEARN_INDEX_SPACE.fetch_add(scratch, Ordering::Relaxed);
+        fake.0.borrow_mut().at = 5;
+        assert!(store.keep(&prompt, 5, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(1, fake.0.borrow().writes);
+        assert_eq!(0, store.imprint().unwrap().admission.reserved);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Upstream: "a refused learned state ends the retry: the pass from the
+    /// start, one failure, no recall loop"
+    /// (`prompt_cache_learn_test.zig:299`).
+    #[test]
+    fn learn_refused_learned_state_ends_the_retry() {
+        use crate::prompt_imprint::{key_of, Imprint};
+        let root = learn_scratch("refuse");
+        let rules = Rules { lookahead: 1, min_prompt: 0, min_gap: 1, ..Default::default() };
+        let harness = [7u32; 6];
+        let key = key_of(&harness);
+        {
+            let mut im = Imprint::open(&root, 3, 1 << 30).unwrap();
+            im.admission.floor = 1 << 20;
+            let mut f = Fake::default().learned();
+            let mut s = Store::new(f.clone(), rules, 1 << 20).with_imprint(im);
+            let mut first = harness.to_vec();
+            first.extend_from_slice(&[1, 2, 9]);
+            let p = s.begin(&first, 8, &[5], &[], std::ptr::null_mut(), &[]);
+            assert_eq!(fresh(&first), f.pass(&mut s, &first, &p));
+            assert!(s.imprint().unwrap().has(key));
+        }
+        let mut again = Imprint::open(&root, 3, 1 << 30).unwrap();
+        again.admission.floor = 1 << 20;
+        let mut f = Fake::default().learned();
+        f.0.borrow_mut().at = 5;
+        f.0.borrow_mut().refuse_at = Some(5);
+        let mut s = Store::new(f.clone(), rules, 1 << 20).with_imprint(again);
+        let mut second = harness.to_vec();
+        second.extend_from_slice(&[3, 4, 9]);
+        let p = s.begin(&second, 8, &[5], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(0, p.from);
+        assert_eq!(1, s.counts.failed);
+        assert_eq!(0, s.entries.len());
+        assert_eq!(fresh(&second), f.pass(&mut s, &second, &p));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -67,6 +67,7 @@ pub mod cuda_scratch_sizes;
 pub mod cuda_seq_bytes;
 pub mod cuda_host;
 pub mod cuda_carve;
+pub mod cuda_chunk;
 pub mod cuda_prompt;
 pub mod cuda_seq_parts;
 pub mod cuda_gradient_gate;

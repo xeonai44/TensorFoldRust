@@ -622,9 +622,44 @@ pub fn any_sampled(plans: &[Plan<'_>]) -> bool {
     })
 }
 
+/// `cfg.plain_streams`: a shared round this wide drafts none, its copies
+/// included (each window its pending row). Upstream: `windows.zig:250
+/// fn plainCopies`.
+fn plain_copies(e: &Engine<'_>, plans: &mut [Plan<'_>]) {
+    if e.cfg.plain_streams == 0 || plans.len() < e.cfg.plain_streams as usize {
+        return;
+    }
+    for p in plans.iter_mut() {
+        if p.kind == Kind::Copy {
+            *p = Plan {
+                stream: p.stream,
+                position: p.position,
+                kind: Kind::None,
+                held: 0,
+                cost_probe_rows: None,
+                probe_rows: None,
+                tokens: &[],
+                forced: &[],
+                parents: None,
+                branch_from: 0,
+                tried: false,
+                recalled: false,
+                lanes: None,
+                masks: &[],
+                context_copy: false,
+                copy_trusted: false,
+                deferred_copy: &[],
+                grammar_from: 0,
+                graft_recalled: &[],
+            };
+        }
+    }
+}
+
 /// Trim draft prefixes by landing probability to the shared width with the most
 /// expected tokens a ms. Upstream: `windows.zig:159  pub fn allocate`.
 pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error> {
+    plain_copies(e, plans);
     if let Some(mut t) = e.trim.take() {
         let result = trimmed(e, plans, t.as_mut());
         e.trim = Some(t);
@@ -633,8 +668,14 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
     let arena = e.arena();
     let mut fixed: Vec<u32> = Vec::with_capacity(plans.len());
     let mut owned: Vec<Vec<f64>> = Vec::with_capacity(plans.len());
+    let mut cuts: Vec<Option<usize>> = Vec::with_capacity(plans.len());
     for p in plans.iter() {
+        let prior = unsafe { (*p.stream).draft_chances_cut };
+        unsafe {
+            (*p.stream).draft_chances_cut = None;
+        }
         let n = p.count();
+        let mut mark = None;
         if p.kind == Kind::Forced || n == 0 {
             fixed.push(1 + if p.kind == Kind::Forced { n as u32 } else { 0 });
             owned.push(Vec::new());
@@ -649,18 +690,34 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
             owned.push(allocate::chain_probabilities(&[rate], n));
         } else {
             fixed.push(1);
-            owned.push(Vec::new());
+            let chances = match plan_chances(e, p, n) {
+                Ok(v) => v,
+                Err(err) => {
+                    unsafe {
+                        (*p.stream).draft_chances_cut = prior;
+                    }
+                    return Err(err);
+                }
+            };
+            mark = unsafe { (*p.stream).draft_chances_cut };
+            let controls = crate::mtp_policy::Controls {
+                cap: Some(e.cfg.most_drafts),
+                floor: e.cfg.draft_confidence,
+            };
+            let mut chances = chances;
+            if p.kind == Kind::Head && e.cfg.draft_confidence.is_some() {
+                let keep = controls.prefix(&chances);
+                chances.truncate(keep);
+            }
+            owned.push(chances);
         }
-    }
-    // Head plans' node chances need the engine mutably, so they come after the
-    // fixed pass (the copy chances are already in `owned`).
-    for (i, p) in plans.iter().enumerate() {
-        if p.kind != Kind::Forced && p.kind != Kind::Copy && p.count() > 0 {
-            owned[i] = plan_chances(e, p, p.count())?;
+        cuts.push(mark);
+        unsafe {
+            (*p.stream).draft_chances_cut = prior;
         }
     }
     if e.cfg.allocate_shared_drafts {
-        for (p, chances) in plans.iter().zip(owned.iter()) {
+        for (i, (p, chances)) in plans.iter().zip(owned.iter()).enumerate() {
             // Safety: the plan's stream is live under the crate invariants.
             let s = unsafe { &mut *p.stream };
             if p.kind == Kind::Copy || p.context_copy {
@@ -673,9 +730,7 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
             }
             s.draft_chances.clear();
             s.draft_chances.extend_from_slice(chances);
-            if let Some(c) = s.draft_chances_cut {
-                s.draft_chances_cut = Some(c.min(chances.len()));
-            }
+            s.draft_chances_cut = cuts[i].map(|first| first.min(chances.len()));
         }
     }
     let probs: Vec<&[f64]> = owned.iter().map(|v| v.as_slice()).collect();
@@ -683,8 +738,8 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
     let sampled = plans
         .iter()
         .any(|p| unsafe { (*p.stream).sampling.is_some() });
-    // The explicit floor path needs `draft_confidence`, not ported yet, so
-    // `explicit` is false as upstream's default (windows.zig:268).
+    let untimed = Table::new();
+    let explicit = e.cfg.draft_confidence.is_some();
     let most = plans.len().max(e.cfg.batch_rows as usize) as u64;
     let live = plans.len() == 1 && crate::lone_costs::enabled(e, &plans[0]);
     let mut _own = Table::new();
@@ -705,6 +760,19 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
             plans[0].cost_probe_rows = Some(rows);
         }
         pick.counts
+    } else if explicit {
+        allocate::allocate_drafts(
+            &fixed,
+            &probs,
+            &untimed,
+            0.0,
+            most,
+            allocate::HeadCost {
+                row_ms: 0.0,
+                least_rows: 0,
+                ..allocate::HeadCost::default()
+            },
+        )
     } else {
         match e.rule.verify_price(plans.len(), sampled) {
         // the verify price pairs the draft curve with the measured head
@@ -833,11 +901,14 @@ fn plan_chances(e: &mut Engine<'_>, p: &Plan<'_>, n: usize) -> Result<Vec<f64>, 
 /// The head's chance for each held draft, else chain chances from the stream's
 /// per-depth acceptance. Upstream: `windows.zig:204  pub fn nodeChances`.
 fn node_chances(e: &mut Engine<'_>, s: *mut Stream<'_>, n: usize) -> Result<Vec<f64>, Error> {
-    if e.cfg.node_probabilities {
+    if e.cfg.node_probabilities && e.backend.has_probabilities() {
         let mut out = vec![0.0f64; n];
         if e.backend.probabilities(s, &mut out)? {
             return Ok(out);
         }
+    }
+    if e.cfg.draft_confidence.is_some() {
+        return Err(Error::Backend("NoDraftProbabilities".into()));
     }
     // Safety: the stream pointer.
     let who = unsafe { who(s) };
