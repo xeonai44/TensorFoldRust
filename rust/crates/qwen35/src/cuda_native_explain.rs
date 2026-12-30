@@ -19,81 +19,10 @@ use crate::cuda_sm110::{self, Sm110Error};
 /// explains_open`).
 pub const EXPLAINS_OPEN: bool = true;
 
-/// `cuda_decide.zig:59  pub fn explain` (its 28 named refusals).
+/// `cuda_decide.zig:59  pub fn explain` (its 28 named refusals); the
+/// assembled `cuda_decide` module owns them now.
 fn decide_explain(err: &str) -> Option<&'static str> {
-    Some(match err {
-        "SenseNovaVision" => {
-            "SenseNova Loop supports text only; image input and --vision are not supported"
-        }
-        "LoopTapInsideMhc" => {
-            "this drafter taps inside an mHC block before its streams merge into a hidden row; select a single-execution layer at the block exit or outside it"
-        }
-        "SenseNovaDrafter" => {
-            "--drafter: SenseNova Loop drafts with its MTP head only; pass --drafter mtp"
-        }
-        "NoLoopMtpFile" => {
-            "--drafter: no MTP file found; expected <dir>/mtp.safetensors or <dir>/mtp/*.safetensors"
-        }
-        "SenseNovaLearning" => "SenseNova Loop does not support learning or training",
-        "SenseNovaRanks" => {
-            "SenseNova Loop does not support pipeline stages or tensor-parallel ranks"
-        }
-        "UnsupportedSenseNovaMhc" => {
-            "SenseNova mHC requires 2 streams, fixed_identity false, at most 1000 iterations and a pre_scale that fits FP32"
-        }
-        "SenseNovaPocket" => "SenseNova Loop CUDA does not support learned pocket shards",
-        "SenseNovaMoe" => "SenseNova Loop CUDA does not support MoE checkpoints",
-        "SenseNovaMtp" => {
-            "SenseNova Loop CUDA does not support MTP layers in the target configuration"
-        }
-        "SenseNovaPrecision" => "SenseNova Loop requires BF16 prompts and KV caches",
-        "BadLoops" => "--loops: SenseNova Loop accepts a count from 1 to 4",
-        "BadLoopConfig" => "invalid SenseNova Loop or mHC configuration",
-        "ScheduleTooLarge" => "SenseNova Loop execution schedule is too large",
-        "QwenBf16DecisionOnly" => {
-            "BF16 Qwen3.5 serves as a decision backbone only: this checkpoint has no joint_head_config.json"
-        }
-        "QwenHeadNeedsBf16" => {
-            "the joint schema head needs the BF16 checkpoint: this one is quantized"
-        }
-        "QwenJointTied" => {
-            "the joint schema head is qualified on untied BF16 checkpoints: this one ties its head to the embedding (tie_word_embeddings)"
-        }
-        "QwenBf16Drafter" => {
-            "--drafter: a BF16 Qwen3.5 decision backbone drafts nothing; serve without --drafter"
-        }
-        "QwenBf16Slide" => {
-            "--slide: a BF16 Qwen3.5 decision backbone does not learn; serve without --slide"
-        }
-        "QwenBf16Vision" => {
-            "--vision: a BF16 Qwen3.5 decision backbone reads text records only; serve without --vision"
-        }
-        "QwenBf16Kv8" => {
-            "--kv-cache fp8: the joint schema head is qualified on bf16 caches only; serve without it"
-        }
-        "QwenBf16PromptInt8" => {
-            "--prompt-precision int8: the joint schema head is qualified on bf16 prompts only; serve without it"
-        }
-        "QwenBf16ChatTower" => {
-            "a BF16 Qwen3.5 checkpoint without a joint head serves image chat, and the CUDA tower cannot read its image tower"
-        }
-        "QwenBf16ChatDrafter" => {
-            "--drafter: a BF16 Qwen3.5 image checkpoint drafts from its own replies; serve without --drafter"
-        }
-        "QwenBf16ChatSlide" => {
-            "--slide: a BF16 Qwen3.5 image checkpoint does not learn; serve without --slide"
-        }
-        "QwenBf16ChatKv8" => {
-            "--kv-cache fp8: a BF16 Qwen3.5 image checkpoint is qualified on bf16 caches only; serve without it"
-        }
-        "QwenBf16ChatPromptInt8" => {
-            "--prompt-precision int8: a BF16 Qwen3.5 image checkpoint is qualified on bf16 prompts only; serve without it"
-        }
-        "QwenJointPages" => {
-            "TF_QWEN_KV_PAGES: the joint schema head plans a window a stream; unset it"
-        }
-        _ => return None,
-    })
+    crate::cuda_decide::explain(err)
 }
 
 /// `cuda_sm110_modes.zig:79  pub fn explain` over the ported enum.

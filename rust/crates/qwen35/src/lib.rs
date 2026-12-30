@@ -113,6 +113,7 @@ pub mod cuda_kv_host;
 pub mod cuda_scratch;
 pub mod cuda_modelopt_experts;
 pub mod cuda_native_explain;
+pub mod cuda_decide;
 pub mod cuda_round_timing;
 pub mod weights;
 

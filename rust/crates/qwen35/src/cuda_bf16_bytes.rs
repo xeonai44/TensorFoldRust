@@ -186,7 +186,7 @@ fn read_optional(dir: &Path, name: &str) -> Result<Option<String>, std::io::Erro
 /// `vision_config`, an error for a tower the CUDA tower refuses.
 ///
 /// Upstream: `zig/src/vision/qwen_cuda.zig:99  Settings.read`.
-fn vision_tower(dir: &Path) -> Result<Option<qwen_cuda_vision::Config>, ()> {
+pub(crate) fn vision_tower(dir: &Path) -> Result<Option<qwen_cuda_vision::Config>, ()> {
     let Ok(Some(config)) = read_optional(dir, "config.json") else {
         return Ok(None);
     };
