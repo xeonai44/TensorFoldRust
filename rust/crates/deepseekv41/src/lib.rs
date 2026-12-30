@@ -152,6 +152,10 @@ pub mod draft_tree;
 pub mod index_scratch;
 pub mod metal_ctx;
 pub mod metal_segs;
+pub mod forward_prefill;
+pub mod metal_tree;
+pub mod metal_dspark_host;
+pub mod metal_prompt_scratch;
 
 #[cfg(test)]
 mod logprob_lanes_test;
