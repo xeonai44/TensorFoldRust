@@ -35,6 +35,7 @@ pub mod tool_stream;
 pub mod tools;
 pub mod tool_types;
 pub mod sampling;
+pub mod logprob_pipe;
 pub mod template;
 pub mod session_budget;
 pub mod config;

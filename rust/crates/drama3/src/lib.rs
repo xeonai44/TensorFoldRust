@@ -11,6 +11,7 @@ pub mod kv_state;
 pub mod load_limit;
 pub mod quant_format;
 pub mod quant_reference;
+pub mod reference_rows;
 pub mod speech_decode;
 pub mod weight_names;
 pub mod reference_cache;
