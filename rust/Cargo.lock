@@ -2439,6 +2439,7 @@ dependencies = [
  "tensorfold-cuda",
  "tensorfold-engine",
  "tensorfold-flashnext",
+ "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
  "tensorfold-vulkan",
