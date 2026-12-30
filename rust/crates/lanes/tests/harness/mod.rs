@@ -12,12 +12,13 @@ use std::collections::HashMap;
 use tensorfold_engine::Sampling;
 use tensorfold_lanes::Error;
 use tensorfold_lanes::backend::{
-    Backend as DrafterBackend, DraftRequest, Dtype, Features, Feed, Space, Verified, Window,
+    Alternative, Backend as DrafterBackend, Begun, DecideError, DraftRequest, Dtype, Features,
+    Feed, Piece, PoolStats, Space, SwapHandle, Verified, Window,
 };
 use tensorfold_lanes::drafted::Drafted;
 use tensorfold_lanes::drafter::{Absorb, Drafter, Facts, Hold};
 use tensorfold_lanes::fake::{self, Fake, next};
-use tensorfold_lanes::stream::{Reuse, Spec, Stream};
+use tensorfold_lanes::stream::{Held as StreamHeld, Reuse, Spec, Stream};
 use tensorfold_lanes::backend::FixedClock;
 use tensorfold_lanes::grammar::Constraint;
 use tensorfold_lanes::proposer::{Params, SuffixLookup};
@@ -282,6 +283,9 @@ impl Drafter for FakeDrafter {
     }
 }
 
+/// A verify-window hook type for the strict target's optional seam.
+pub type StrictVerifyHook = Box<dyn for<'a> FnMut(&[Window<'a>])>;
+
 /// The fake target holding features as `Features` promises (a keep overwrites
 /// what it drops), refusing anything else (drafted_test.zig:144 Strict).
 pub struct Strict {
@@ -291,6 +295,9 @@ pub struct Strict {
     pub refused: u32,
     taps: [u32; 8],
     tap_count: usize,
+    /// A test seam seeing each verify's windows before the inner target (the
+    /// port's analogue of upstream's vtable-copy `Seen.verify` wrapper).
+    pub verify_windows_hook: Option<StrictVerifyHook>,
 }
 
 /// One stream's held rows: where they start, the rows, and how many are valid.
@@ -312,6 +319,7 @@ impl Default for Strict {
             refused: 0,
             taps: [0; 8],
             tap_count: 0,
+            verify_windows_hook: None,
         }
     }
 }
@@ -339,6 +347,18 @@ impl Strict {
 }
 
 impl DrafterBackend for Strict {
+    fn has_prepare_features(&self) -> bool {
+        true
+    }
+
+    fn has_features(&self) -> bool {
+        true
+    }
+
+    fn has_first_masked(&self) -> bool {
+        true
+    }
+
     fn prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
         self.inner.prefill(s)?;
         // SAFETY: the caller passes a live stream.
@@ -375,6 +395,9 @@ impl DrafterBackend for Strict {
     }
 
     fn verify(&mut self, windows: &[Window<'_>], out: &mut [Verified<'_>]) -> Result<(), Error> {
+        if let Some(hook) = &mut self.verify_windows_hook {
+            hook(windows);
+        }
         self.inner.verify(windows, out)?;
         for w in windows {
             // Drafted hands host tokens, never held drafts.
@@ -447,6 +470,272 @@ impl DrafterBackend for Strict {
     fn release(&mut self, s: *mut Stream<'_>) {
         self.inner.release(s);
         self.snaps.remove(&(s as usize));
+    }
+}
+
+/// A `Backend` over shared `Rc<RefCell<T>>` state: lets a test keep a handle
+/// to the target (or wrapper) the engine borrows, like upstream's raw
+/// `target.backend()` pointer. Every `Backend` method borrows transiently.
+pub struct SharedBackend<T: ?Sized>(pub std::rc::Rc<std::cell::RefCell<T>>);
+
+impl<T: DrafterBackend + ?Sized> DrafterBackend for SharedBackend<T> {
+    fn prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        self.0.borrow_mut().prefill(s)
+    }
+    fn first(&mut self, s: *mut Stream<'_>, position: u64) -> Result<u64, Error> {
+        self.0.borrow_mut().first(s, position)
+    }
+    fn first_masked(
+        &mut self,
+        s: *mut Stream<'_>,
+        position: u64,
+        mask: &[u32],
+    ) -> Result<u64, Error> {
+        self.0.borrow_mut().first_masked(s, position, mask)
+    }
+    fn first_row(&mut self, s: *mut Stream<'_>) -> Result<tensorfold_engine::LogprobRow, Error> {
+        self.0.borrow_mut().first_row(s)
+    }
+    fn queue(
+        &mut self,
+        s: *mut Stream<'_>,
+        feed: Feed,
+        position: u64,
+    ) -> Result<u64, Error> {
+        self.0.borrow_mut().queue(s, feed, position)
+    }
+    fn read(&mut self, handle: u64) -> Result<u32, Error> {
+        self.0.borrow_mut().read(handle)
+    }
+    fn verify(&mut self, windows: &[Window<'_>], out: &mut [Verified<'_>]) -> Result<(), Error> {
+        self.0.borrow_mut().verify(windows, out)
+    }
+    fn keep(&mut self, windows: &[Window<'_>], paths: &[&[u32]]) -> Result<(), Error> {
+        self.0.borrow_mut().keep(windows, paths)
+    }
+    fn draft(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+        self.0.borrow_mut().draft(requests)
+    }
+    fn proposal_draft(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+        self.0.borrow_mut().proposal_draft(requests)
+    }
+    fn clear_proposals(&mut self, s: *mut Stream<'_>) {
+        self.0.borrow_mut().clear_proposals(s);
+    }
+    fn unspeculate(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        self.0.borrow_mut().unspeculate(s)
+    }
+    fn probabilities(&mut self, s: *mut Stream<'_>, out: &mut [f64]) -> Result<bool, Error> {
+        self.0.borrow_mut().probabilities(s, out)
+    }
+    fn tree(&mut self, s: *mut Stream<'_>) -> Result<Option<StreamHeld>, Error> {
+        self.0.borrow_mut().tree(s)
+    }
+    fn alternatives(
+        &mut self,
+        s: *mut Stream<'_>,
+        out: &mut [Alternative],
+    ) -> Result<usize, Error> {
+        self.0.borrow_mut().alternatives(s, out)
+    }
+    fn prepare_features(&mut self, taps: &[u32]) -> Result<(), Error> {
+        self.0.borrow_mut().prepare_features(taps)
+    }
+    fn features(
+        &mut self,
+        s: *mut Stream<'_>,
+        taps: &[u32],
+        start: u64,
+        count: u32,
+    ) -> Result<Features, Error> {
+        self.0.borrow_mut().features(s, taps, start, count)
+    }
+    fn release(&mut self, s: *mut Stream<'_>) {
+        self.0.borrow_mut().release(s);
+    }
+    fn prefill_step(&mut self, s: *mut Stream<'_>, max_rows: u32) -> Result<Option<bool>, Error> {
+        self.0.borrow_mut().prefill_step(s, max_rows)
+    }
+    fn cancel_prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        self.0.borrow_mut().cancel_prefill(s)
+    }
+    fn prefill_many(&mut self, ss: &[*mut Stream<'_>]) -> Result<bool, Error> {
+        self.0.borrow_mut().prefill_many(ss)
+    }
+    fn many_rows(&self) -> u32 {
+        self.0.borrow().many_rows()
+    }
+    fn grow(&mut self, w: Window<'_>) -> bool {
+        self.0.borrow_mut().grow(w)
+    }
+    fn draft_capacity(&mut self, s: *mut Stream<'_>) -> u32 {
+        self.0.borrow_mut().draft_capacity(s)
+    }
+    fn held(&mut self, s: *mut Stream<'_>) -> Result<bool, Error> {
+        self.0.borrow_mut().held(s)
+    }
+    fn held_drafts(&mut self, s: *mut Stream<'_>, out: &mut [&mut [u32]]) -> Result<bool, Error> {
+        self.0.borrow_mut().held_drafts(s, out)
+    }
+    fn prompt_held(&mut self, s: *mut Stream<'_>) -> Option<u64> {
+        self.0.borrow_mut().prompt_held(s)
+    }
+    fn embedding(&mut self, s: *mut Stream<'_>, out: &mut [f32]) -> Result<(), Error> {
+        self.0.borrow_mut().embedding(s, out)
+    }
+    fn readout_finish(&mut self, s: *mut Stream<'_>, out: &mut [u16]) -> Result<(), Error> {
+        self.0.borrow_mut().readout_finish(s, out)
+    }
+    fn score(
+        &mut self,
+        prompt: &[u32],
+        labels: &[u32],
+        logits: &mut [f64],
+        mass: bool,
+    ) -> Result<f64, Error> {
+        self.0.borrow_mut().score(prompt, labels, logits, mass)
+    }
+    fn decide(
+        &mut self,
+        trunk: &[u32],
+        branches: &[&[u32]],
+        counts: &[usize],
+        labels: &[u32],
+        logits: &mut [f64],
+    ) -> Result<(), DecideError> {
+        self.0.borrow_mut().decide(trunk, branches, counts, labels, logits)
+    }
+    fn begin(&mut self, s: *mut Stream<'_>) -> Result<Begun, Error> {
+        self.0.borrow_mut().begin(s)
+    }
+    fn piece(
+        &mut self,
+        s: *mut Stream<'_>,
+        start: u64,
+        end: u64,
+        save: bool,
+    ) -> Result<(), Error> {
+        self.0.borrow_mut().piece(s, start, end, save)
+    }
+    fn finish(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        self.0.borrow_mut().finish(s)
+    }
+    fn join(&mut self, s: *mut Stream<'_>) -> Result<bool, Error> {
+        self.0.borrow_mut().join(s)
+    }
+    fn pieces(&mut self, list: &[Piece<'_>]) -> Result<(), Error> {
+        self.0.borrow_mut().pieces(list)
+    }
+    fn finals(&mut self, streams: &[*mut Stream<'_>]) -> Result<(), Error> {
+        self.0.borrow_mut().finals(streams)
+    }
+    fn pool_stats(&mut self) -> PoolStats {
+        self.0.borrow_mut().pool_stats()
+    }
+    fn stream_pages(&mut self, s: *mut Stream<'_>) -> u32 {
+        self.0.borrow_mut().stream_pages(s)
+    }
+    fn evict_lane(&mut self, s: *mut Stream<'_>) -> Result<SwapHandle, Error> {
+        self.0.borrow_mut().evict_lane(s)
+    }
+    fn restore_lane(&mut self, s: *mut Stream<'_>, swap: SwapHandle) -> Result<(), Error> {
+        self.0.borrow_mut().restore_lane(s, swap)
+    }
+    fn drop_swap(&mut self, swap: SwapHandle) {
+        self.0.borrow_mut().drop_swap(swap);
+    }
+    fn first_before_draft(&self) -> bool {
+        self.0.borrow().first_before_draft()
+    }
+    fn defer_lone_draft(&self) -> bool {
+        self.0.borrow().defer_lone_draft()
+    }
+    fn keep_full_lone(&self) -> bool {
+        self.0.borrow().keep_full_lone()
+    }
+    fn penalties(&self) -> bool {
+        self.0.borrow().penalties()
+    }
+    fn warm_images(&self) -> bool {
+        self.0.borrow().warm_images()
+    }
+    fn has_prepare_features(&self) -> bool {
+        self.0.borrow().has_prepare_features()
+    }
+    fn has_features(&self) -> bool {
+        self.0.borrow().has_features()
+    }
+    fn has_cancel_prefill(&self) -> bool {
+        self.0.borrow().has_cancel_prefill()
+    }
+    fn has_prefill_many(&self) -> bool {
+        self.0.borrow().has_prefill_many()
+    }
+    fn has_draft_capacity(&self) -> bool {
+        self.0.borrow().has_draft_capacity()
+    }
+    fn has_proposal_draft(&self) -> bool {
+        self.0.borrow().has_proposal_draft()
+    }
+    fn has_unspeculate(&self) -> bool {
+        self.0.borrow().has_unspeculate()
+    }
+    fn has_probabilities(&self) -> bool {
+        self.0.borrow().has_probabilities()
+    }
+    fn has_tree(&self) -> bool {
+        self.0.borrow().has_tree()
+    }
+    fn has_alternatives(&self) -> bool {
+        self.0.borrow().has_alternatives()
+    }
+    fn has_first_row(&self) -> bool {
+        self.0.borrow().has_first_row()
+    }
+    fn has_first_masked(&self) -> bool {
+        self.0.borrow().has_first_masked()
+    }
+    fn has_held(&self) -> bool {
+        self.0.borrow().has_held()
+    }
+    fn has_fill_step(&self) -> bool {
+        self.0.borrow().has_fill_step()
+    }
+    fn chunk_invariant(&self) -> bool {
+        self.0.borrow().chunk_invariant()
+    }
+    fn reports_fill(&self) -> bool {
+        self.0.borrow().reports_fill()
+    }
+    fn has_grow(&self) -> bool {
+        self.0.borrow().has_grow()
+    }
+    fn has_pieces_run(&self) -> bool {
+        self.0.borrow().has_pieces_run()
+    }
+    fn has_finals(&self) -> bool {
+        self.0.borrow().has_finals()
+    }
+    fn has_pieces(&self) -> bool {
+        self.0.borrow().has_pieces()
+    }
+    fn has_join(&self) -> bool {
+        self.0.borrow().has_join()
+    }
+    fn has_preemption(&self) -> bool {
+        self.0.borrow().has_preemption()
+    }
+    fn has_embedding(&self) -> bool {
+        self.0.borrow().has_embedding()
+    }
+    fn has_readout_finish(&self) -> bool {
+        self.0.borrow().has_readout_finish()
+    }
+    fn has_score(&self) -> bool {
+        self.0.borrow().has_score()
+    }
+    fn has_decide(&self) -> bool {
+        self.0.borrow().has_decide()
     }
 }
 

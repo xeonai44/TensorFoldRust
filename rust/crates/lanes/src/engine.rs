@@ -947,10 +947,11 @@ impl<'a> Engine<'a> {
                     1
                 }
             };
-            if chosen.len() == self.cfg.batch_streams as usize
-                || (!chosen.is_empty() && rows + need > self.cfg.batch_rows as u64)
-            {
+            if chosen.len() == self.cfg.batch_streams as usize {
                 break;
+            }
+            if !chosen.is_empty() && rows + need > self.cfg.batch_rows as u64 {
+                continue;
             }
             chosen.push(i);
             rows += need;

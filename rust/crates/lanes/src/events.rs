@@ -150,23 +150,25 @@ impl Log {
         Err(NoSuchField)
     }
 
+    /// Events recorded so far (the port's accessor for upstream's
+    /// `log.events.items.len`).
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Whether the log has no events.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
     /// One event as the recorder's JSON line (no newline). Upstream:
     /// `events.zig:62  pub fn line`.
     pub fn line(&self, event: usize) -> String {
         let mut out = String::new();
         write_obj(self.events[event].iter(), &mut out);
         out
-    }
-
-    /// Events recorded so far. Upstream tests read `log.events.items.len`
-    /// directly; the Rust field is private, so this is the host test accessor.
-    pub fn len(&self) -> usize {
-        self.events.len()
-    }
-
-    /// Whether no event was recorded yet. Companion to [`Log::len`].
-    pub fn is_empty(&self) -> bool {
-        self.events.is_empty()
     }
 }
 
