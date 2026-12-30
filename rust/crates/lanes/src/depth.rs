@@ -104,7 +104,7 @@ pub struct Overhead {
 
 /// Upstream: `depth.zig:48  pub const Rule`.
 pub struct Rule {
-    pub k: Constants<'static>,
+    pub k: Constants,
     pub prior: Vec<f64>,
     pub most_drafts: u32,
     pub family_costs: *const Table,
@@ -151,7 +151,7 @@ impl Rule {
     /// (engine.zig:50-61).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        k: Constants<'static>,
+        k: Constants,
         prior: &[f64],
         most_drafts: u32,
         family_costs: *const Table,
@@ -179,8 +179,10 @@ impl Rule {
             shared_rounds: 0,
             node_probabilities,
             batch_rows,
-            round_ms: Table::new(),
-            greedy_ms: Table::new(),
+            // Room for the first depths' slots: a greedy round feeds both
+            // tables without growing either inside the measured round.
+            round_ms: Table::with_capacity(32),
+            greedy_ms: Table::with_capacity(32),
             overhead: Vec::new(),
             greedy_overhead: Vec::new(),
             row_cost: RowCost::default(),
@@ -239,7 +241,14 @@ impl Rule {
             return Ok(&self.round_ms as *const Table as *mut Table);
         };
         if !self.plain_guard && !w.lone {
-            return Ok(&self.round_ms as *const Table as *mut Table);
+            // keyed draws add host work a greedy round does not have: sampled
+            // rounds price from round_ms, greedy rounds from greedy_ms alone
+            // (depth.zig:120)
+            return Ok(if w.sampled {
+                &self.round_ms as *const Table as *mut Table
+            } else {
+                &self.greedy_ms as *const Table as *mut Table
+            });
         }
         self.rates(w)?;
         unsafe {
@@ -270,6 +279,12 @@ impl Rule {
             let table = self.costs(who)?;
             let before = (*table).get(drafts);
             (*table).put(drafts, before.map_or(ms, |b| b + self.k.cost_rate * (ms - b)));
+            // a greedy round counts for every stream too (depth.zig:139)
+            if std::ptr::eq(table as *const Table, &self.greedy_ms as *const Table) {
+                let before = self.round_ms.get(drafts);
+                self.round_ms
+                    .put(drafts, before.map_or(ms, |b| b + self.k.cost_rate * (ms - b)));
+            }
         }
         Ok(())
     }
@@ -1058,7 +1073,7 @@ impl Rule {
             return Ok(());
         };
         let probe_ms = if probes > 0 {
-            hold_price::hold_ms(self.k.hold_costs, probes, deepest) + self.k.absorb_ms
+            hold_price::hold_ms(&self.k.hold_costs, probes, deepest) + self.k.absorb_ms
         } else {
             0.0
         };
@@ -1082,7 +1097,7 @@ impl Rule {
                         extra
                     })
                     + fixed
-                    + hold_price::hold_ms(self.k.hold_costs, k + 1 + probes, deepest)
+                    + hold_price::hold_ms(&self.k.hold_costs, k + 1 + probes, deepest)
                     + self.k.absorb_ms);
             if now > best {
                 best = now;

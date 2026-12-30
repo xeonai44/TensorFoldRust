@@ -376,9 +376,9 @@ impl<'a> Service<'a> {
 ///
 /// # Errors
 /// The backend's proposal refusal; every stream's depth is cleared first.
-pub fn draft<'a, 's>(
+pub fn draft<'a, 's, B: Backend + ?Sized>(
     service: &Service<'a>,
-    b: &mut dyn Backend,
+    b: &mut B,
     requests: &mut [DraftRequest<'a, 's>],
 ) -> Result<(), Error> {
     for r in requests.iter_mut() {

@@ -7,8 +7,8 @@ use crate::hold_price::HoldCost;
 
 /// The depth policy's tunables (upstream depth_constants.zig:2
 /// Constants).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Constants<'a> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Constants {
     /// draft work is fixed across positive depths
     pub fixed_draft_block: bool,
     /// a shared round's head step, when it differs from the lone price
@@ -38,14 +38,16 @@ pub struct Constants<'a> {
     pub copy_first: bool,
     /// under a confidence floor a greedy stream keeps its rates' depth too
     pub floor_rates: bool,
-    /// a drafter's own hold pass by blocks and depth
-    pub hold_costs: &'a [HoldCost],
+    /// a drafter's own hold pass by blocks and depth. Owned so `Config::new`
+    /// keeps `Model.hold_costs` (config.zig:214) without a borrow into the
+    /// caller's model; upstream stores the caller's slice.
+    pub hold_costs: Vec<HoldCost>,
     /// a lazy drafter's absorb pass
     pub absorb_ms: f64,
 }
 
-impl Default for Constants<'_> {
-    fn default() -> Constants<'static> {
+impl Default for Constants {
+    fn default() -> Constants {
         Constants {
             fixed_draft_block: false,
             shared_step_ms: None,
@@ -61,7 +63,7 @@ impl Default for Constants<'_> {
             short_slack: 0,
             copy_first: false,
             floor_rates: false,
-            hold_costs: &[],
+            hold_costs: Vec::new(),
             absorb_ms: 0.0,
         }
     }

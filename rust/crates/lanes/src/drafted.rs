@@ -71,6 +71,19 @@ impl Default for Lane {
     }
 }
 
+/// One absorb queued for the round's single absorb call (upstream appends
+/// `dr.Absorb` entries to `x.absorbs` and calls `absorb` once).
+struct QueuedAbsorb<'s> {
+    stream: *mut Stream<'s>,
+    features: Features,
+    start: u64,
+    follow: Vec<u32>,
+    rows: Option<Vec<u32>>,
+    prompt: bool,
+    propose: bool,
+    offered: u32,
+}
+
 /// The drafting wrapper.
 ///
 /// Upstream: `drafted.zig:24  pub const Drafted`. The lanes are keyed by the
@@ -188,13 +201,28 @@ impl<'a> Drafted<'a> {
             .ok_or(Error::StreamSizeOverflow)
     }
 
-    /// The proposal mode the drafter is in.
-    #[expect(dead_code, reason = "the proposal routing is deferred")]
+    /// The proposal mode the drafter is in: a non-legacy service whose
+    /// planned hold and clear entries both stand (drafted.zig:60 `planned`).
     fn planned(&self) -> bool {
         match self.drafter.proposal_head() {
-            Some(service) => service.mode != crate::proposal_head::Mode::Legacy,
+            Some(service) => {
+                service.mode != crate::proposal_head::Mode::Legacy
+                    && self.drafter.has_hold_planned()
+                    && self.drafter.has_clear_proposals()
+            }
             None => false,
         }
+    }
+
+    /// Clear a stream's proposals before a routed request: the wrapper's
+    /// filler/tree state and the drafter's own (drafted.zig:147
+    /// `clearProposals`).
+    fn clear_proposals_inner(&mut self, s: *mut Stream<'_>) {
+        if let Some(lane) = self.lanes.get_mut(&(s as usize)) {
+            lane.filler = 0;
+            lane.tree_first = None;
+        }
+        self.drafter.clear_proposals(s);
     }
 
     /// A reply of one token is the first token alone: no draft reads its
@@ -417,7 +445,7 @@ impl<'a> Drafted<'a> {
     /// [`Error::NotDrafting`] for a stream the drafter has not opened, and
     /// the target's and drafter's own refusals.
     fn draft_requests<'s>(&mut self, requests: &[DraftRequest<'_, 's>]) -> Result<(), Error> {
-        let mut absorbs: Vec<Absorb<'_, '_>> = Vec::new();
+        let mut absorbs: Vec<QueuedAbsorb<'s>> = Vec::new();
         let mut holds: Vec<Hold<'_, '_>> = Vec::new();
         let mut firsts = vec![0u32; requests.len()];
         self.pending_follow.clear();
@@ -467,7 +495,7 @@ impl<'a> Drafted<'a> {
                         && lane.owed_n + rows.len() as u32 <= lazy
                         && (lane.owed_n == 0 || next);
                     if lane.owed_n > 0 && !defer {
-                        self.pay_debt(stream, next)?;
+                        self.pay_debt(stream, next, &mut absorbs)?;
                     }
                     if defer {
                         let lane = self.lanes.get_mut(&(stream as usize)).unwrap();
@@ -490,12 +518,12 @@ impl<'a> Drafted<'a> {
                     let f = self.target.features(stream, taps, r.start, n)?;
                     let offered = self.lanes.get_mut(&(stream as usize)).unwrap().offered;
                     self.lanes.get_mut(&(stream as usize)).unwrap().offered = 0;
-                    absorbs.push(Absorb {
+                    absorbs.push(QueuedAbsorb {
                         stream,
                         features: f,
                         start: r.start,
-                        follow: &r.follow[..rows.len()],
-                        rows: if prefix { None } else { Some(rows) },
+                        follow: r.follow[..rows.len()].to_vec(),
+                        rows: if prefix { None } else { Some(rows.to_vec()) },
                         prompt: false,
                         propose: r.depth > 0,
                         offered,
@@ -506,7 +534,7 @@ impl<'a> Drafted<'a> {
                 None => {
                     let lane = *self.lanes.get(&(stream as usize)).unwrap();
                     if lane.owed_n > 0 {
-                        self.pay_debt(stream, true)?;
+                        self.pay_debt(stream, true, &mut absorbs)?;
                     }
                     let tok = self.first_token(r)?;
                     firsts[i] = tok;
@@ -572,11 +600,11 @@ impl<'a> Drafted<'a> {
             return self.drafter.hold(&holds);
         }
         for (i, stream, features, start, propose) in deferred {
-            absorbs.push(Absorb {
+            absorbs.push(QueuedAbsorb {
                 stream,
                 features,
                 start,
-                follow: &self.pending_follow[i..][..1],
+                follow: self.pending_follow[i..][..1].to_vec(),
                 rows: None,
                 // upstream's deferred last-prompt-row literal keeps Absorb's
                 // default `prompt = true` (drafted.zig:398)
@@ -586,7 +614,20 @@ impl<'a> Drafted<'a> {
             });
         }
         if !absorbs.is_empty() {
-            self.drafter.absorb(&absorbs)?;
+            let ready: Vec<Absorb<'_, '_>> = absorbs
+                .iter()
+                .map(|a| Absorb {
+                    stream: a.stream,
+                    features: a.features,
+                    start: a.start,
+                    follow: &a.follow,
+                    rows: a.rows.as_deref(),
+                    prompt: a.prompt,
+                    propose: a.propose,
+                    offered: a.offered,
+                })
+                .collect();
+            self.drafter.absorb(&ready)?;
         }
         if !holds.is_empty() {
             self.drafter.hold(&holds)?;
@@ -612,23 +653,28 @@ impl<'a> Drafted<'a> {
     /// target's features (at most `OWED_MAX` rows).
     ///
     /// Upstream: `drafted.zig:432  fn payDebt`.
-    fn pay_debt(&mut self, s: *mut Stream<'_>, contiguous: bool) -> Result<(), Error> {
+    fn pay_debt<'s>(
+        &mut self,
+        s: *mut Stream<'s>,
+        contiguous: bool,
+        absorbs: &mut Vec<QueuedAbsorb<'s>>,
+    ) -> Result<(), Error> {
         if !contiguous {
             return Err(Error::OwedRowsNotContiguous);
         }
         let lane = *self.lanes.get(&(s as usize)).unwrap();
         let taps = self.drafter.taps();
         let f = self.target.features(s, taps, lane.owed_from, lane.owed_n)?;
-        self.drafter.absorb(&[Absorb {
+        absorbs.push(QueuedAbsorb {
             stream: s,
             features: f,
             start: lane.owed_from,
-            follow: &lane.owed_follow[..lane.owed_n as usize],
+            follow: lane.owed_follow[..lane.owed_n as usize].to_vec(),
             rows: None,
             prompt: false,
             propose: true,
             offered: 0,
-        }])?;
+        });
         self.lanes.get_mut(&(s as usize)).unwrap().owed_n = 0;
         Ok(())
     }
@@ -979,6 +1025,25 @@ impl<'a> Backend for Drafted<'a> {
 
     fn release(&mut self, s: *mut Stream<'_>) {
         self.drop_stream(s);
+    }
+
+    /// The drafter's proposal routing service, when it has one
+    /// (drafted.zig:58 `proposal_head`).
+    fn proposal_head(&self) -> Option<crate::proposal_head::Service<'static>> {
+        self.drafter.proposal_head().copied()
+    }
+
+    fn has_proposal_draft(&self) -> bool {
+        self.planned()
+    }
+
+    /// The routed proposal head's draft entry (drafted.zig:67 `proposal_draft`).
+    fn proposal_draft(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+        self.draft_requests(requests)
+    }
+
+    fn clear_proposals(&mut self, s: *mut Stream<'_>) {
+        self.clear_proposals_inner(s);
     }
 
     fn unspeculate(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
