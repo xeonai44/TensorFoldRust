@@ -17,4 +17,5 @@ pub mod prefill_control;
 pub mod prefill_steps;
 pub mod state_host;
 pub mod vision_layout;
+pub mod vision_residency;
 pub mod weights;
