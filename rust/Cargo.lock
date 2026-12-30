@@ -1998,6 +1998,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+ "tensorfold-cuda",
  "tensorfold-hip",
  "tensorfold-lanes",
  "tensorfold-living",

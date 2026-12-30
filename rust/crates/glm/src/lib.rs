@@ -79,6 +79,12 @@ pub mod dflash_passes;
 pub mod dflash_config;
 pub mod dflash_head_depth;
 pub mod cuda_mxfp8;
+pub mod cuda_fp8pb;
+pub mod cuda_copy_policy;
+pub mod metal_dflash_weights;
+pub mod dflash_accept;
+pub mod dflash_topk;
+pub mod dflash_ahead;
 pub mod generated;
 pub mod mirror;
 #[cfg(test)]

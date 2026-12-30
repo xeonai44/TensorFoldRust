@@ -22,6 +22,10 @@ pub const MAX_CHAIN: usize = 15;
 /// Upstream: `cuda_mtp.zig:137  pub const round_rows`.
 pub const ROUND_ROWS: usize = 64;
 
+/// A verify window's rows at most (`cuda_mtp.zig:86  pub const max_rows =
+/// batch.late_rows`; `cuda_batch_state.zig:161  late_rows = 48`).
+pub const MAX_ROWS: usize = 48;
+
 /// One draft and its temperature-1 probability under the head.
 ///
 /// Upstream: `cuda_mtp_draft.zig:42  pub const Pick`.
