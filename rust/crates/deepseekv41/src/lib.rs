@@ -149,6 +149,9 @@ pub mod draft_policy;
 pub mod draft_spec;
 pub mod draft_twin;
 pub mod draft_tree;
+pub mod index_scratch;
+pub mod metal_ctx;
+pub mod metal_segs;
 
 #[cfg(test)]
 mod logprob_lanes_test;

@@ -19,6 +19,8 @@ pub mod drama_reference;
 pub mod guidance;
 pub mod model;
 pub mod prompt;
+pub mod shards;
+pub mod replay;
 
 #[cfg(test)]
 mod tests {
