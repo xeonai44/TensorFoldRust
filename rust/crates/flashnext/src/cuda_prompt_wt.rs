@@ -14,6 +14,8 @@ pub const LOW: usize = 320;
 pub const EXPERTS_N: usize = 512;
 pub const SLOTS: usize = 11;
 pub const MOE_W: usize = 640;
+/// Upstream: `cuda_prompt_wt.zig:32  pub const proj_n` (`geometry.today.projN()`).
+pub const PROJ_N: usize = 13_952;
 pub const Q_HEADS: usize = 24;
 pub const KV_HEADS: usize = 2;
 pub const HEAD_DIM: usize = 256;

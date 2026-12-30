@@ -2001,6 +2001,7 @@ dependencies = [
  "tensorfold-lanes",
  "tensorfold-living",
  "tensorfold-metal",
+ "tensorfold-qwen27",
  "tensorfold-safetensors",
 ]
 

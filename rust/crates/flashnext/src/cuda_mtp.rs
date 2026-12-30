@@ -16,6 +16,12 @@ pub type MtpSampling = Sampling;
 /// Upstream: `cuda_mtp.zig:33  pub const max_chain`.
 pub const MAX_CHAIN: usize = 15;
 
+/// A drafting round's rows at most: a shared verify's (`TF_FLASHNEXT_WINDOW_ROWS`
+/// lowers it; 0: each alone).
+///
+/// Upstream: `cuda_mtp.zig:137  pub const round_rows`.
+pub const ROUND_ROWS: usize = 64;
+
 /// One draft and its temperature-1 probability under the head.
 ///
 /// Upstream: `cuda_mtp_draft.zig:42  pub const Pick`.

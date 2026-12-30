@@ -77,6 +77,13 @@ pub mod cuda_mtp_draw;
 pub mod cuda_mtp_plan;
 pub mod cuda_norms;
 pub mod cuda_ple_fp8;
+pub mod cuda_ple_gather;
+pub mod cuda_ple_gather_lanes;
+pub mod cuda_ple_ahead;
+pub mod cuda_qmm;
+pub mod cuda_mtp_bytes;
+pub mod cuda_score;
+pub mod cuda_rank_media;
 #[cfg(target_os = "macos")]
 pub mod dense;
 pub mod drafts;
