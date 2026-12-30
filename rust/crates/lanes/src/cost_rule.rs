@@ -39,9 +39,17 @@ pub fn fastest(ctx: &mut impl Timer, i: usize) -> Result<f64, Error> {
     Ok(best)
 }
 
-/// Retime both entries around a dip up to twice, retaining their
-/// faster values (upstream cost_rule.zig:20 smooth).
+/// Retime high local outliers and dip sides once, descending; real steps
+/// keep their measured values (upstream cost_rule.zig:110 smooth over
+/// smoothSynced/smoothGrid). The old two-sided dip loop lives in
+/// [`smooth_serial`].
 pub fn smooth(ctx: &mut impl Timer, ms: &mut [f64]) -> Result<(), Error> {
+    smooth_grid_local(ctx, ms, None)
+}
+
+/// Retime both entries around a dip up to twice, retaining their faster
+/// values (upstream cost_rule.zig:27 smoothSerial).
+pub fn smooth_serial(ctx: &mut impl Timer, ms: &mut [f64]) -> Result<(), Error> {
     for _ in 0..2 {
         let mut dipped = false;
         for i in 1..ms.len() {
@@ -57,6 +65,147 @@ pub fn smooth(ctx: &mut impl Timer, ms: &mut [f64]) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// Retime high local outliers or both sides of a dip in width coordinates,
+/// never changing a real step to an interpolated value (upstream
+/// cost_rule.zig:119 smoothWidths).
+pub fn smooth_widths(ctx: &mut impl Timer, ms: &mut [f64], widths: &[u32]) -> Result<(), Error> {
+    assert_eq!(ms.len(), widths.len());
+    smooth_grid_local(ctx, ms, Some(widths))
+}
+
+fn smooth_grid_local(
+    ctx: &mut impl Timer,
+    ms: &mut [f64],
+    widths: Option<&[u32]>,
+) -> Result<(), Error> {
+    let mut remaining = ms.len();
+    while remaining > 0 {
+        remaining -= 1;
+        let i = remaining;
+        if !repair_grid(ms, widths, i) {
+            continue;
+        }
+        let measured = ctx.time(i)?;
+        if measured > 0.0 && measured.is_finite() {
+            ms[i] = if ms[i] > 0.0 && ms[i].is_finite() {
+                ms[i].min(measured)
+            } else {
+                measured
+            };
+        }
+    }
+    Ok(())
+}
+
+/// The empty widths observer (upstream cost_rule.zig:61 NoObserver).
+pub struct NoObserver;
+
+impl AfterWidth for NoObserver {
+    fn after_width(&mut self, _: usize) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Sample the widths with no observer (upstream cost_rule.zig:65
+/// measureWindows).
+///
+/// # Errors
+/// The timer's error, or [`Error::InvalidWindowCost`].
+pub fn measure_windows(
+    windows: &mut impl Timer,
+    ms: &mut [f64],
+    keep: bool,
+) -> Result<(), Error> {
+    let mut observer = NoObserver;
+    interleave_widths(windows, &mut observer, ms, keep)
+}
+
+/// Time each width to completion, then repair dips serially; a stateful
+/// scratch timer keeps its original order (upstream cost_rule.zig:71
+/// serialWindows).
+pub fn serial_windows(ctx: &mut impl Timer, ms: &mut [f64]) -> Result<(), Error> {
+    for (i, m) in ms.iter_mut().enumerate() {
+        *m = fastest(ctx, i)?;
+    }
+    smooth_serial(ctx, ms)
+}
+
+/// Retime a high local outlier or both sides of a dip (upstream
+/// cost_rule.zig:82 repairAt).
+#[must_use]
+pub fn repair_at(ms: &[f64], i: usize) -> bool {
+    repair_grid(ms, None, i)
+}
+
+fn coordinate(widths: Option<&[u32]>, i: usize) -> f64 {
+    match widths {
+        Some(w) => f64::from(w[i]),
+        None => (i + 1) as f64,
+    }
+}
+
+/// Whether entry `i` is non-positive/non-finite, a dip, or a high outlier
+/// above the grid's neighbours (upstream cost_rule.zig:90 repairGrid).
+#[must_use]
+pub fn repair_grid(ms: &[f64], widths: Option<&[u32]>, i: usize) -> bool {
+    let value = ms[i];
+    if !value.is_finite() || value <= 0.0 {
+        return true;
+    }
+    if i > 0 && value < ms[i - 1] * (1.0 - DIP) {
+        return true;
+    }
+    if i + 1 < ms.len() && ms[i + 1] < value * (1.0 - DIP) {
+        return true;
+    }
+    if ms.len() < 3 {
+        return false;
+    }
+    let left = if i == 0 {
+        1
+    } else if i + 1 == ms.len() {
+        i - 2
+    } else {
+        i - 1
+    };
+    let right = if i == 0 {
+        2
+    } else if i + 1 == ms.len() {
+        i - 1
+    } else {
+        i + 1
+    };
+    let ratio = (coordinate(widths, i) - coordinate(widths, left))
+        / (coordinate(widths, right) - coordinate(widths, left));
+    let predicted = ms[left] + (ms[right] - ms[left]) * ratio;
+    predicted > 0.0 && value > predicted * (1.0 + DIP)
+}
+
+/// The scratch context's prompt rows (upstream cost_rule.zig:135
+/// `pub const context`).
+pub use crate::cost_context as context;
+
+/// The warm-probe planner (upstream cost_rule.zig:137
+/// `pub const warm_prices`).
+pub use crate::metal_cost_heal as warm_prices;
+
+/// Warm-probe the table on one rank (upstream cost_rule.zig:139
+/// healWindows).
+///
+/// # Errors
+/// The timer's first failure.
+pub fn heal_windows<T: crate::metal_cost_heal::Timer>(
+    timer: &mut T,
+    ms: &mut [f64],
+    widths: &[u32],
+    cursor: &mut u64,
+) -> Result<
+    crate::metal_cost_heal::Stats,
+    crate::metal_cost_heal::HealError<std::convert::Infallible, T::Error>,
+> {
+    crate::metal_cost_heal::local(timer, ms, widths, cursor)
 }
 
 /// True when any entry is more than `drift` from the reference's, or
@@ -234,6 +383,15 @@ impl<T: Timer> ChainLevel<T> {
     }
 }
 
+impl<T: Timer> AfterWidth for ChainLevel<T> {
+    fn after_width(&mut self, _: usize) -> Result<(), Error> {
+        for (&levels, best) in [1usize, 8].iter().zip(self.best.iter_mut()) {
+            *best = best.min(self.timer.time(levels)?);
+        }
+        Ok(())
+    }
+}
+
 /// Scripted runs per entry, consumed in order, for the tests (upstream
 /// cost_rule.zig:92 Script).
 #[cfg(test)]
@@ -253,7 +411,7 @@ impl Timer for Script<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{drifted, fastest, smooth, Script};
+    use super::{Script, drifted, fastest};
 
     /// An entry keeps its fastest timed run, never the untimed one
     /// (upstream cost_rule.zig:102 — mirrored).
@@ -272,9 +430,11 @@ mod tests {
     }
 
     /// A dip times both entries again and keeps the faster values; a
-    /// real dip stays (upstream cost_rule.zig:109 — mirrored).
+    /// real dip stays (upstream cost_rule.zig:249 — mirrored; the rule is
+    /// now named `smooth_serial`, and `smooth_widths`/`smooth` use the grid).
     #[test]
     fn a_dip_retimes_both_entries() {
+        use super::smooth_serial;
         let first = [4.0f64; 8];
         let second = [6.0f64; 8];
         let mut next = vec![0usize; 2];
@@ -285,7 +445,7 @@ mod tests {
                 next: &mut next,
             };
             let mut ms = [6.5, 6.0];
-            smooth(&mut s, &mut ms).unwrap();
+            smooth_serial(&mut s, &mut ms).unwrap();
             assert_eq!(&ms, &[4.0, 6.0]);
         }
         let slow = [6.5f64; 16];
@@ -298,7 +458,7 @@ mod tests {
                 next: &mut real_next,
             };
             let mut kept = [6.5, 6.0];
-            smooth(&mut real, &mut kept).unwrap();
+            smooth_serial(&mut real, &mut kept).unwrap();
             assert_eq!(&kept, &[6.5, 6.0]);
         }
         assert_eq!(real_next[0], 16);

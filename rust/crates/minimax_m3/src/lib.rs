@@ -3,6 +3,7 @@
 pub mod budget;
 pub mod config;
 pub mod cuda_shard;
+pub mod dspark;
 pub mod expert_choice;
 pub mod grouped_slots;
 pub mod hold_batch;

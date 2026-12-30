@@ -39,6 +39,7 @@ pub mod metal_attention_source;
 pub mod mapped_admission;
 pub mod metal_control;
 pub mod metal_draw;
+pub mod metal_plan;
 #[cfg(target_os = "macos")]
 pub mod metal_storage;
 pub mod metal_tfq6;
