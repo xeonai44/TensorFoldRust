@@ -1050,6 +1050,8 @@ impl<'a> Engine<'a> {
             plan_position,
             plan.forced,
             plan.branch_from,
+            plan.context_copy,
+            plan.copy_trusted,
             plan.tried,
             plan.lanes,
             sampled,
@@ -1187,6 +1189,8 @@ impl<'a> Engine<'a> {
         _position: u64,
         forced: &'static [u32],
         branch_from: u32,
+        context_copy: bool,
+        copy_trusted: bool,
         tried: bool,
         lanes: Option<*const shape::Shape>,
         sampled: &'static [u32],
@@ -1266,15 +1270,40 @@ impl<'a> Engine<'a> {
                     )?;
                 }
                 let mut kept_branch: u64 = 0;
-                if branch_from > 0 {
-                    // Safety: the branch counters.
+                if branch_from > 0 && (branch_from as usize) < rows {
+                    // Safety: the branch counters, the proposer's observation
+                    // (engine.zig:321) and the context copy's anchor (engine.zig:323).
                     unsafe {
-                        let x = &mut *s;
-                        x.branch_rows += rows as u64 - branch_from as u64;
-                        for &r in &path[1..] {
-                            kept_branch += u64::from(r >= branch_from);
+                        {
+                            let x = &mut *s;
+                            x.branch_rows += rows as u64 - branch_from as u64;
+                            for &r in &path[1..] {
+                                kept_branch += u64::from(r >= branch_from);
+                            }
+                            x.branch_accepted += kept_branch;
+                            if context_copy {
+                                if let Some(pr) = x.proposer.as_deref_mut() {
+                                    pr.observe(
+                                        (rows - branch_from as usize) as i64,
+                                        kept_branch as i64,
+                                    );
+                                }
+                            }
                         }
-                        x.branch_accepted += kept_branch;
+                        if context_copy {
+                            // a copy whose anchor row landed: its kept run, and
+                            // whether it broke before its end
+                            let anchor = parents[branch_from as usize];
+                            if anchor <= 0 || path.contains(&(anchor as u32)) {
+                                windows::observe_copy(
+                                    self,
+                                    s,
+                                    copy_trusted,
+                                    kept_branch,
+                                    rows as u64 - branch_from as u64,
+                                );
+                            }
+                        }
                     }
                     if tried {
                         let tried_f: f64 = if branch_from > 0 {
