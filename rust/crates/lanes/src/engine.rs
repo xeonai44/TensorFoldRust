@@ -99,7 +99,7 @@ impl<'a> Engine<'a> {
         clock: &'a mut dyn Clock,
     ) -> Engine<'a> {
         let mut rule = Rule::new(
-            cfg.k,
+            cfg.k.clone(),
             &cfg.depth_prior,
             cfg.most_drafts,
             &cfg.family_costs,
