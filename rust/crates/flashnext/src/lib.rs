@@ -164,6 +164,7 @@ pub mod rotary_accuracy;
 pub mod rotary_domain;
 #[cfg(target_os = "macos")]
 pub mod rotary_interval;
+pub mod rows_hc;
 pub mod rows_w;
 #[cfg(target_os = "macos")]
 pub mod rotary_fixture;
