@@ -15,12 +15,12 @@ pub mod reference_rows;
 pub mod speech_decode;
 pub mod weight_names;
 pub mod reference_cache;
+pub mod replay;
 pub mod drama_reference;
 pub mod guidance;
 pub mod model;
 pub mod prompt;
 pub mod shards;
-pub mod replay;
 
 #[cfg(test)]
 mod tests {
