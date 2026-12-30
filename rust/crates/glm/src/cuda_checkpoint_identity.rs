@@ -154,6 +154,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tensorfold_core::tfq3_format::{FORMAT_VERSION, MAGIC_LAYER, MAGIC_NONMOE};
 
+    use crate::cuda_tfq3;
+
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 
     struct TempDir(PathBuf);
@@ -217,72 +219,10 @@ mod tests {
         fs::write(dir.join(name), bytes).unwrap();
     }
 
-    // Test-local mirror of `cuda_tfq3.zig:78-82` / `cuda_tfq5.zig:10-19`
-    // and `cuda/tfq3_format.zig:231-281` (the TFQ detection the identity
-    // tests pass as `is_tfq`; the CUDA loader module itself is unported).
-    fn has_file(dir: &Path, rel: &str) -> bool {
-        dir.join(rel).exists()
-    }
-
-    fn has_records(dir: &Path, file: &str, magic: u32) -> bool {
-        let Ok(bytes) = fs::read(dir.join(file)) else {
-            return false;
-        };
-        if bytes.len() < 16 {
-            return false;
-        }
-        let word = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
-        let count_at = if magic == MAGIC_LAYER { 3 } else { 2 };
-        word(0) == magic && word(1) == FORMAT_VERSION && word(count_at) != 0
-    }
-
-    fn is_tfq5(dir: &Path) -> bool {
-        if !dir.join("pw_v5_tables.bin").is_file() {
-            return false;
-        }
-        let Ok(entries) = fs::read_dir(dir) else {
-            return false;
-        };
-        entries.flatten().any(|entry| {
-            let Ok(kind) = entry.file_type() else {
-                return false;
-            };
-            (kind.is_file() || kind.is_symlink())
-                && entry.file_name().to_string_lossy().ends_with(".tffp5")
-        })
-    }
-
-    fn is_tfq3(dir: &Path) -> bool {
-        if is_tfq5(dir) {
-            return true;
-        }
-        let has_tbl = has_file(dir, "pw_v3_tables.bin") || has_file(dir, "pw_v4_e8p_tables.bin");
-        if !has_tbl {
-            return false;
-        }
-        if has_records(dir, "nonmoe.tffpw", MAGIC_NONMOE) {
-            return true;
-        }
-        let Ok(entries) = fs::read_dir(dir) else {
-            return false;
-        };
-        let mut names: Vec<String> = entries
-            .flatten()
-            .filter_map(|entry| {
-                let kind = entry.file_type().ok()?;
-                if !kind.is_file() && !kind.is_symlink() {
-                    return None;
-                }
-                let name = entry.file_name().to_string_lossy().into_owned();
-                (name.ends_with(".tffpw") && name.starts_with("layer_")).then_some(name)
-            })
-            .collect();
-        names.sort();
-        names.iter().any(|name| has_records(dir, name, MAGIC_LAYER))
-    }
-
+    // `cuda_checkpoint_identity_test.zig:29` calls the loader's detection;
+    // the ported shared host module is `crate::cuda_tfq3::is_tfq3`.
     fn digest(dir: &Path, world: usize) -> Result<[u8; 32], Error> {
-        of(dir, world, is_tfq3(dir))
+        of(dir, world, crate::cuda_tfq3::is_tfq3(dir))
     }
 
     /// Upstream: `cuda_checkpoint_identity_test.zig:32`'s walk.
@@ -309,7 +249,7 @@ mod tests {
         for name in &files[5..] {
             fs::write(dir.join(name), b"synthetic shard").unwrap();
         }
-        assert!(is_tfq3(dir));
+        assert!(cuda_tfq3::is_tfq3(dir));
         for name in files {
             let before = digest(dir, 2).unwrap();
             let old = fs::read(dir.join(name)).unwrap();
@@ -340,7 +280,7 @@ mod tests {
                 "layer_03.tffpw"
             };
             record(dir, shard, MAGIC_LAYER);
-            assert!(is_tfq3(dir));
+            assert!(cuda_tfq3::is_tfq3(dir));
             let before = digest(dir, 2).unwrap();
             fs::write(dir.join(table), b"SYNTHETIC table").unwrap();
             let table_changed = digest(dir, 2).unwrap();
@@ -349,7 +289,7 @@ mod tests {
             assert_eq!(changed.len(), 16);
             *changed.last_mut().unwrap() ^= 1;
             fs::write(dir.join(shard), &changed).unwrap();
-            assert!(is_tfq3(dir));
+            assert!(cuda_tfq3::is_tfq3(dir));
             let shard_changed = digest(dir, 2).unwrap();
             assert_ne!(table_changed, shard_changed);
         }
@@ -368,7 +308,7 @@ mod tests {
             "pw_v5_tables.bin",
         ] {
             fs::write(dir.join(name), b"orphan tables").unwrap();
-            assert!(!is_tfq3(dir));
+            assert!(!cuda_tfq3::is_tfq3(dir));
             for world in [1usize, 2, 4] {
                 assert_eq!(main, digest(dir, world).unwrap());
             }
