@@ -1325,13 +1325,15 @@ impl<'a> Engine<'a> {
                         let anchor = parents[branch_from as usize];
                         if anchor <= 0 || path.contains(&(anchor as u32)) {
                             // Safety: the stream's context-copy observation.
-                            windows::observe_copy(
-                                self,
-                                s,
-                                copy_trusted,
-                                kept_branch,
-                                rows as u64 - branch_from as u64,
-                            );
+                            unsafe {
+                                windows::observe_copy(
+                                    self,
+                                    s,
+                                    copy_trusted,
+                                    kept_branch,
+                                    rows as u64 - branch_from as u64,
+                                );
+                            }
                         }
                     }
                 }
