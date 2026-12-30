@@ -1,12 +1,15 @@
 //! ricursiveAI's DFlash2 drafter for Ripple (Ripple-65B-Preview-DFlash2): its
 //! config as published.
 //!
-//! Port of `zig/src/families/ricursive/dflash2_config.zig` host config half
-//! (`Config`, `parse`, `streams`, `qualified`, `span`, `ring`, `dyn`). The
-//! drafter's Metal weights and server wrapper need a device/lanes and are not
-//! part of this slice.
+//! Port of `zig/src/families/ricursive/dflash2_config.zig` host config and
+//! wrapper-admission half (`Config`, `parse`, `streams`, `qualified`, `span`,
+//! `ring`, `dyn`, `wrap`). The drafter's Metal weights and the server's live
+//! device loops need a device and are not part of this slice.
 
 use serde_json::{Map, Value};
+use tensorfold_lanes::backend::Backend;
+use tensorfold_lanes::drafter::Drafter;
+use tensorfold_lanes::drafted::Drafted;
 
 use crate::config as target;
 
@@ -35,6 +38,25 @@ pub fn streams(lanes: u32, named: bool) -> Option<u32> {
     } else {
         Some(lanes.max(1))
     }
+}
+
+/// The --drafter server's backend: it advertises logprobs, so the wrapper must
+/// offer Ripple's first-token row.
+///
+/// Upstream: `dflash2_config.zig:14  pub fn wrap`. Labelled adaptation: the
+/// separate allocator parameter is dropped (the wrapper owns its Rust state);
+/// target and drafter are boxed trait objects instead of upstream's
+/// pointer-plus-vtable handles.
+///
+/// # Errors
+/// The wrapper's feature-preparation refusal from the target.
+pub fn wrap<'a>(
+    target: Box<dyn Backend + 'a>,
+    drafter: Box<dyn Drafter + 'a>,
+) -> Result<Drafted<'a>, tensorfold_lanes::Error> {
+    let mut w = Drafted::init(target, drafter)?;
+    w.first_rows = true;
+    Ok(w)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -80,8 +80,23 @@ fn hex(k: &[u8; 32]) -> String {
     k.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The value kept for `k` in explicit directory `root`, or None when none
+/// is kept or the file is not one of ours (upstream cost_cache.zig:81
+/// loadAt with a root).
+pub fn load_at<T: Pod>(k: &[u8; 32], root: &std::path::Path) -> Option<T> {
+    let p = root.join(format!("{}.bin", hex(k)));
+    let bytes = std::fs::read(p).ok()?;
+    parse::<T>(&bytes)
+}
+
+/// Keep `value` for `k` in explicit directory `root`, whole and renamed
+/// into place (upstream cost_cache.zig:145 saveAt with a root).
+pub fn save_at<T: Pod>(k: &[u8; 32], value: &T, root: &std::path::Path) {
+    save_in(k, value, Some(root));
+}
+
 /// The value kept for `k`, or None when none is kept or the file is
-/// not one of ours (upstream cost_cache.zig:61 load).
+/// not one of ours (upstream cost_cache.zig:76 load).
 pub fn load<T: Pod>(k: &[u8; 32]) -> Option<T> {
     let p = path(k, ".bin")?;
     let bytes = std::fs::read(p).ok()?;
@@ -103,10 +118,18 @@ fn parse<T: Pod>(bytes: &[u8]) -> Option<T> {
 
 /// Keep `value` for `k`, written whole and renamed into place; a
 /// failure only costs the next load a measurement (upstream
-/// cost_cache.zig:77 save).
+/// cost_cache.zig:140 save).
 pub fn save<T: Pod>(k: &[u8; 32], value: &T) {
-    let Some(p) = path(k, ".bin") else {
-        return;
+    save_in(k, value, None);
+}
+
+fn save_in<T: Pod>(k: &[u8; 32], value: &T, root: Option<&std::path::Path>) {
+    let p = match root {
+        Some(dir) => dir.join(format!("{}.bin", hex(k))),
+        None => match path(k, ".bin") {
+            Some(p) => p,
+            None => return,
+        },
     };
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);

@@ -24,6 +24,10 @@ pub mod metal_forward_host;
 pub mod metal_glue_host;
 pub mod metal_pool;
 pub mod metal_round_prof;
+pub mod metal_fsr;
+pub mod metal_pick;
+pub mod metal_picks;
+pub mod cuda_format;
 pub mod graphs;
 pub mod knob_types;
 pub mod longpf;
@@ -145,6 +149,9 @@ pub mod draft_policy;
 pub mod draft_spec;
 pub mod draft_twin;
 pub mod draft_tree;
+pub mod index_scratch;
+pub mod metal_ctx;
+pub mod metal_segs;
 
 #[cfg(test)]
 mod logprob_lanes_test;
