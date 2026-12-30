@@ -18,6 +18,103 @@ pub const DEFAULT_PROFILE: &str = "bit235";
 /// With no `--variant`, a release without bit235 serves its K4 manifest.
 pub const DEFAULT_VARIANT: &str = "k4";
 
+/// Some `exlr8_reader.zig:29  pub fn selected`: reads one manifest entry's
+/// `format`/`name` tags. JSON manifests are parsed whole (4 MiB cap);
+/// safetensors manifests expose the same tags through `View.meta`.
+fn manifest_tags(path: &std::path::Path, json: bool) -> std::io::Result<serde_json::Map<String, serde_json::Value>> {
+    use serde_json::Value;
+    if json {
+        use std::io::Read;
+        let file = std::fs::File::open(path)?;
+        let mut bytes = Vec::new();
+        file.take((4 << 20) + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > 4 << 20 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "manifest exceeds 4 MiB",
+            ));
+        }
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        return match value {
+            Value::Object(map) => Ok(map),
+            _ => Ok(serde_json::Map::new()),
+        };
+    }
+    let bytes = std::fs::read(path)?;
+    let view = tensorfold_core::exlr8_metadata::View::parse(&bytes)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let mut tags = serde_json::Map::new();
+    for key in ["format", "name"] {
+        if let Some(value) = view.meta.get(key) {
+            if let Some(text) = value.as_str() {
+                tags.insert(key.to_owned(), serde_json::Value::String(text.to_owned()));
+            }
+        }
+    }
+    Ok(tags)
+}
+
+/// The manifest name `open` reads: `wanted` when present, else bit235, else
+/// k4, else the first found (`exlr8_reader.zig:38  pub fn selected`).
+///
+/// # Errors
+/// The manifests directory's read errors (a missing directory is `None`),
+/// a manifest read failure, or malformed JSON/metadata.
+pub fn selected(
+    root: &std::path::Path,
+    wanted: Option<&str>,
+) -> std::io::Result<Option<String>> {
+    let path = root.join("manifests");
+    let dir = match std::fs::read_dir(&path) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut fallback: Option<String> = None;
+    for item in dir {
+        let item = item?;
+        let file_name = item.file_name();
+        let Some(file_name) = file_name.to_str() else {
+            continue;
+        };
+        let json = file_name.ends_with(".json");
+        let tensors = file_name.ends_with(".safetensors");
+        if !file_name.starts_with("exlr8-manifest-") || (!json && !tensors) {
+            continue;
+        }
+        let tags = manifest_tags(&item.path(), json)?;
+        let Some(format) = tags.get("format").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if !manifest_format(format) {
+            continue;
+        }
+        let name = tags
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(file_name)
+            .to_owned();
+        if name == wanted.unwrap_or(DEFAULT_PROFILE) {
+            return Ok(Some(name));
+        }
+        let preferred = wanted.is_none() && name == DEFAULT_VARIANT;
+        if fallback.is_none() || preferred {
+            fallback = Some(name);
+        }
+    }
+    Ok(fallback)
+}
+
+/// Whether `root` carries a Qwen EXLR8 manifest release
+/// (`exlr8_reader.zig:29  Reader.probe`).
+///
+/// # Errors
+/// The selected manifest walk's errors.
+pub fn probe(root: &std::path::Path) -> std::io::Result<bool> {
+    Ok(selected(root, None)?.is_some())
+}
+
 /// Upstream: `exlr8_reader.zig:6  pub fn manifestFormat`.
 #[must_use]
 pub fn manifest_format(text: &str) -> bool {
@@ -266,5 +363,47 @@ mod tests {
         };
         let want = (matrix_bytes(128, 128, 2) + packed_head_bytes(128, 128)).div_ceil(256) * 256;
         assert_eq!(arena_bound(&plan), want);
+    }
+
+    fn temp_root(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-qwen-shared-selected-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("manifests")).unwrap();
+        dir
+    }
+
+    fn write_manifest(root: &std::path::Path, file: &str, format: &str, name: &str) {
+        std::fs::write(
+            root.join("manifests").join(file),
+            format!("{{\"format\":\"{format}\",\"name\":\"{name}\"}}"),
+        )
+        .unwrap();
+    }
+
+    /// Port-added: `selected` prefers bit235, honours an explicit variant,
+    /// falls back to k4 and ignores non-manifest files
+    /// (`exlr8_reader.zig:38`).
+    #[test]
+    fn port_added_selected_prefers_bit235_honours_variant_and_falls_back_to_k4() {
+        let root = temp_root("preference");
+        assert_eq!(None, selected(&root, None).unwrap());
+        assert!(!probe(&root).unwrap());
+        write_manifest(&root, "exlr8-manifest-k4.json", "exlr8-v2-manifest", "k4");
+        std::fs::write(root.join("manifests/other.json"), "{\"format\":\"exlr8-v2-manifest\"}")
+            .unwrap();
+        write_manifest(&root, "exlr8-manifest-bad.json", "other-format", "bit235");
+        assert_eq!(Some("k4".to_owned()), selected(&root, None).unwrap());
+        assert_eq!(Some("k4".to_owned()), selected(&root, Some("k4")).unwrap());
+        // selected still returns the fallback; `open` is what refuses a
+        // requested variant the release lacks.
+        assert_eq!(Some("k4".to_owned()), selected(&root, Some("bit235")).unwrap());
+        write_manifest(&root, "exlr8-manifest-bit235.json", "exlr8-v4-manifest", "bit235");
+        assert_eq!(Some("bit235".to_owned()), selected(&root, None).unwrap());
+        assert_eq!(Some("bit235".to_owned()), selected(&root, Some("bit235")).unwrap());
+        assert!(probe(&root).unwrap());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
