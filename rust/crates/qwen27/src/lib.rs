@@ -86,6 +86,7 @@ pub mod snapshot;
 pub mod session;
 pub mod simd_attention;
 pub mod taps;
+pub mod tap_ring;
 pub mod state;
 pub mod qwen_cuda_dequant;
 pub mod qwen_cuda_weights;
