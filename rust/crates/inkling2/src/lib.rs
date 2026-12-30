@@ -13,6 +13,7 @@ pub mod attn_order;
 pub mod bf16_round;
 pub mod loop_model;
 pub mod dflash2_plan;
+pub mod dflash2_probs;
 pub mod cuda_dflash2_config;
 pub mod dense_plan;
 pub mod dflash2_fuse_plan;
