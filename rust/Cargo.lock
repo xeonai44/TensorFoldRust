@@ -2388,6 +2388,7 @@ dependencies = [
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
+ "tensorfold-sensenova",
 ]
 
 [[package]]
