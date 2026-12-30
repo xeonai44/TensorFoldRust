@@ -37,6 +37,7 @@ pub mod cuda_sampler;
 pub mod cuda_costs;
 pub mod cuda_decode;
 pub mod cuda_drafts;
+pub mod cuda_profile_window;
 pub mod cuda_engine;
 pub mod cuda_lanes;
 pub mod cuda_lanes_fill;
