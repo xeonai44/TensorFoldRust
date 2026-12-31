@@ -13590,3 +13590,8 @@ T2169–T2170 (`port-batch-225`, isolated worktree `tf-int225` on `port-batch-22
 | Already mirrored: `regex.rs`, `unicode.rs`, `unicode_data.rs` (category runs), `fast_bpe.rs`, `fast_bpe_parallel.rs`, `fast_split.rs`, `memo.rs`, `identity.rs`, `trie.rs`, `eos.rs`, `tiktoken.rs`, `qwen2_slow.zig` (`tokenizer_qwen2_slow.rs`), `json_depth.zig` | — | existing modules | Audited and unchanged; no duplication. Remaining gaps: `unicode_nfkc_test.zig` (2 walks) and normalization data; full hand-rolled `Tokenizer` engine (`tokenizer.zig` 554, `tokenizer_test.zig` 22 walks, `masked_test.zig` 11 walks, `fast_bpe_test.zig` overrideSplit/allocator-failure walks) left to `tokenizers` crate per ADR-003. |
 
 Local verification (not the full workspace gate): `cargo test -p tensorfold-core --lib tokenizer` = 61 passed / 0 failed / 0 ignored (baseline 46; +15); `cargo test -p tensorfold-core --lib` = 1,889 passed / 0 failed / 1 ignored (baseline 1,874 passed / 1 ignored); strict `cargo clippy -p tensorfold-core --all-targets -- -D warnings` clean; `rustfmt --edition 2024` on the two new modules. Gaps/risks: Unicode normalization apply refused and engine crate-backed (the two host modules are additive, not wired into `Tokenizer`); no full workspace gate/merge/push. ADR-529.
+
+
+## Gate follow-up to the three-thousand-four-hundred-and-eighty-third tranche
+
+T2169–T2170 were gated on `port-batch-225` together with the merged lanes/CLI work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 274 `test result:` lines, zero `FAILED`, summed 12206 passed / 0 failed / 19 ignored.
