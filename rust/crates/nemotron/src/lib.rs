@@ -21,6 +21,7 @@ pub mod config_bolt;
 pub mod limits;
 pub mod config_types;
 pub mod hip_admit;
+pub mod hip_embedding;
 pub mod hip_forward;
 pub mod hip_model;
 pub mod hip_pages;
@@ -202,6 +203,8 @@ pub mod xpu_host;
 /// The Intel GPU family root (upstream families/nemotron/xpu.zig).
 pub mod xpu;
 /// The Metal family root index (upstream families/nemotron/nemotron.zig).
+#[cfg(all(test, target_os = "macos"))]
+pub mod zero_budget_test;
 pub mod nemotron;
 /// Prompt chunks' routed-expert gather selection (upstream prefill_w.zig).
 pub mod prefill_w;

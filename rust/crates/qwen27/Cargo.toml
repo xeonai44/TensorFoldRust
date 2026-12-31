@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 tensorfold-core = { path = "../core" }
+tensorfold-sensenova = { path = "../sensenova" }
 tensorfold-metal = { path = "../metal" }
 tensorfold-safetensors = { path = "../safetensors" }
 tensorfold-engine = { path = "../engine" }
