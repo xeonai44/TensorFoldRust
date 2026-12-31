@@ -48,7 +48,7 @@ fn affine_n_layout(n: usize, k: usize, bits: u8) -> (usize, usize) {
 }
 
 /// `Affine4Experts.bytes` (`experts.zig:246`): `[E][n/32][k/64][288]` int32.
-fn affine4_experts_bytes(count: usize, n: usize, k: usize) -> usize {
+pub(crate) fn affine4_experts_bytes(count: usize, n: usize, k: usize) -> usize {
     count * (n / 32) * (k / 64) * 288 * 4
 }
 
@@ -59,7 +59,7 @@ fn affine4_pair_bytes(count: usize, n: usize, k: usize) -> usize {
 
 /// `Affine3Experts.bytes` (`experts3.zig:146`): `[E][n/32][k/64][224]` int32
 /// (`words = 224`, `experts3.zig:35`).
-fn affine3_experts_bytes(count: usize, n: usize, k: usize) -> usize {
+pub(crate) fn affine3_experts_bytes(count: usize, n: usize, k: usize) -> usize {
     count * (n / 32) * (k / 64) * 224 * 4
 }
 
@@ -156,7 +156,7 @@ pub fn routed_bytes(experts: usize, intermediate: usize, hidden: usize, bits: u8
 
 /// Experts a 3-bit pack takes at once: its widened words and their 4-bit
 /// blocks sit in the stage beside the raw parts (`cuda_weights.zig:64`).
-const CHUNK3: usize = 32;
+const CHUNK3: usize = crate::cuda_expert_pack::LIMIT;
 
 /// The checkpoint's bytes of `count` experts' n-by-k 3-bit projection, then
 /// the scratch a chunk of them packs through (`cuda_weights.zig:68 raw3Bytes`).
