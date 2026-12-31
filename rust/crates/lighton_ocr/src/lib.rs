@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod hip_native;
+pub mod hip_snapshot;
 pub mod hip_text;
 pub mod hip_tower;
 pub mod hip_vision;
