@@ -25,6 +25,7 @@ pub mod cuda_slide;
 pub mod cuda_launch_trace;
 pub mod cuda_draft_trace;
 pub mod cuda_mtp_absorb;
+pub mod cuda_draft_absorb;
 pub mod cuda_mtp_dense;
 pub mod cuda_mtp_dense_file;
 pub mod cuda_mtp_weights;
