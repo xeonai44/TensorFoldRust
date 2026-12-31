@@ -531,6 +531,26 @@ fn put_lane(
     })
 }
 
+/// The down projection and the inject rows as one matrix: one width as
+/// stored, two widened exactly to the wider (upstream pack.zig:160 hcDown).
+///
+/// # Errors
+/// [`Error::MixedAffine`] for widths that cannot widen exactly;
+/// [`Error::UnexpectedTensor`] for mismatched shapes or an empty list.
+pub fn hc_down(members: &[Q<'_>]) -> Result<crate::pack_widen::OwnedQ, Error> {
+    crate::pack_widen::fuse_q(members).map_err(map_widen)
+}
+
+fn map_widen(e: crate::pack_widen::Error) -> Error {
+    match e {
+        crate::pack_widen::Error::NarrowsBits
+        | crate::pack_widen::Error::GroupDoesNotDivide
+        | crate::pack_widen::Error::UnsupportedQuantization
+        | crate::pack_widen::Error::InexactRegroup => Error::MixedAffine,
+        crate::pack_widen::Error::UnexpectedTensor => Error::UnexpectedTensor,
+    }
+}
+
 /// The hc boundary's decode tensors: the centered scale and the down/up
 /// linears (upstream pack.zig:150  putHc).
 #[allow(clippy::too_many_arguments)] // upstream putHc's own shape
@@ -567,34 +587,31 @@ fn put_hc(
     if fused_inject && down[0].rows != cfg.hc_lowrank + cfg.hc_count {
         return Err(Error::UnexpectedTensor);
     }
-    let spec = down[0].spec;
-    for m in &down {
-        if m.spec.bits != spec.bits || m.spec.group != spec.group {
-            return Err(Error::MixedAffine);
-        }
-    }
-    let rows: usize = down.iter().map(|m| m.rows).sum();
+    let merged = hc_down(&down)?; // a pair of two widths widens to the wider (QWeights.of)
+    let rows = merged.rows;
     let scale = centered_scale(
         ck,
         &format!("{stem}.hc_norm.weight"),
         around_one,
     )?;
     out.put(&format!("{name}.scale"), "F32", &[wide], scale);
-    let down_w = concat_part(&down, Part::Weight);
-    let down_s = concat_part(&down, Part::Scales);
-    let down_b = concat_part(&down, Part::Biases);
-    out.put(&format!("{name}.down.w"), "U32", &[rows, down[0].kw], down_w);
+    out.put(
+        &format!("{name}.down.w"),
+        "U32",
+        &[rows, merged.kw],
+        merged.w.clone(),
+    );
     out.put(
         &format!("{name}.down.s"),
         "BF16",
-        &[rows, down[0].s.len() / down[0].rows / 2],
-        down_s,
+        &[rows, merged.s.len() / rows / 2],
+        merged.s.clone(),
     );
     out.put(
         &format!("{name}.down.b"),
         "BF16",
-        &[rows, down[0].b.len() / down[0].rows / 2],
-        down_b,
+        &[rows, merged.b.len() / rows / 2],
+        merged.b.clone(),
     );
     let up = qlinear(ck, cfg, &format!("{stem}.input_mix_weight_up"))?;
     out.put(
@@ -615,10 +632,10 @@ fn put_hc(
         &[up.rows, up.b.len() / up.rows / 2],
         up.b.to_vec(),
     );
-    if down[0].spec.bits != 6 || down[0].spec.group != 32 || up.spec.bits != 6 || up.spec.group != 32 {
+    if merged.spec.bits != 6 || merged.spec.group != 32 || up.spec.bits != 6 || up.spec.group != 32 {
         let widths: Vec<u8> = [
-            down[0].spec.bits as u32,
-            down[0].spec.group as u32,
+            merged.spec.bits as u32,
+            merged.spec.group as u32,
             up.spec.bits as u32,
             up.spec.group as u32,
         ]
@@ -840,27 +857,52 @@ fn put_mlx_projection(
     for n in members {
         list.push(qlinear(ck, cfg, &format!("{stem}.{n}"))?);
     }
-    let fused = crate::pack_widen::fuse_q(&list).map_err(|e| match e {
-        crate::pack_widen::Error::NarrowsBits
-        | crate::pack_widen::Error::GroupDoesNotDivide
-        | crate::pack_widen::Error::UnsupportedQuantization
-        | crate::pack_widen::Error::InexactRegroup => Error::MixedAffine,
-        crate::pack_widen::Error::UnexpectedTensor => Error::UnexpectedTensor,
-    })?;
-    let spec = fused.spec;
-    let rows = fused.rows;
-    let kw = fused.kw;
-    let groups = fused.k / spec.group;
-    out.put(&format!("{name}.mw"), "U32", &[rows, kw], fused.w);
-    out.put(&format!("{name}.ms"), "BF16", &[rows, groups], fused.s);
-    out.put(&format!("{name}.mb"), "BF16", &[rows, groups], fused.b);
-    if spec.bits != 6 || spec.group != 32 {
-        let parts: Vec<u8> = (0..list.len())
-            .flat_map(|_| [spec.bits as u32, spec.group as u32])
-            .flat_map(u32::to_le_bytes)
-            .collect();
-        out.put(&format!("{name}.parts"), "U32", &[2 * list.len()], parts);
+    mlx_projection(out, name, &list)
+}
+
+/// The members' MLX bytes in member order; 6/32 alone keeps its 2-D shapes,
+/// other widths go flat with a `.parts` table of each member's rows, bits
+/// and group (upstream pack.zig:511 mlxProjection).
+///
+/// # Errors
+/// [`Error::UnexpectedTensor`] for an empty projection or a member whose
+/// table width disagrees with its rows.
+pub fn mlx_projection(
+    out: &mut crate::pack_io::Out,
+    name: &str,
+    list: &[Q<'_>],
+) -> Result<(), Error> {
+    let Some(first) = list.first() else {
+        return Err(Error::UnexpectedTensor);
+    };
+    let mut rows = 0usize;
+    for m in list {
+        rows = rows.checked_add(m.rows).ok_or(Error::UnexpectedTensor)?;
     }
+    let six = list
+        .iter()
+        .all(|m| m.spec.bits == 6 && m.spec.group == 32);
+    let w = concat_part(list, Part::Weight);
+    let s = concat_part(list, Part::Scales);
+    let b = concat_part(list, Part::Biases);
+    let groups = first.s.len() / first.rows / 2;
+    if six {
+        out.put(&format!("{name}.mw"), "U32", &[rows, first.kw], w);
+        out.put(&format!("{name}.ms"), "BF16", &[rows, groups], s);
+        out.put(&format!("{name}.mb"), "BF16", &[rows, groups], b);
+        return Ok(());
+    }
+    // the uniform packs keep their bytes and shapes; members of other widths go flat, in member order
+    out.put(&format!("{name}.mw"), "U32", &[w.len() / 4], w);
+    out.put(&format!("{name}.ms"), "BF16", &[s.len() / 2], s);
+    out.put(&format!("{name}.mb"), "BF16", &[b.len() / 2], b);
+    let mut parts = Vec::with_capacity(list.len() * 12);
+    for m in list {
+        parts.extend_from_slice(&(m.rows as u32).to_le_bytes());
+        parts.extend_from_slice(&u32::from(m.spec.bits).to_le_bytes());
+        parts.extend_from_slice(&(m.spec.group as u32).to_le_bytes());
+    }
+    out.put(&format!("{name}.parts"), "U32", &[list.len(), 3], parts);
     Ok(())
 }
 
@@ -1136,6 +1178,145 @@ pub fn build_with_cache(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A seeded `Q` over the test-only lane synthetic (upstream
+    /// pack_widen_test.zig:10 synthetic).
+    fn synthetic(seed: u8, rows: usize, k: usize, bits: u8, group: usize) -> Q<'static> {
+        let q = crate::pack_lane::synthetic(seed, rows, k, bits, group);
+        Q {
+            w: q.w.data,
+            s: q.s.data,
+            b: q.b.data,
+            rows: q.rows,
+            k: q.k,
+            kw: q.kw,
+            spec: q.spec,
+        }
+    }
+
+    /// The test's own FP64 dequantizer (upstream `core/quant/mlx.zig`
+    /// reference): code * scale + bias per group, exact bf16 values.
+    fn dequant(q: &Q<'_>) -> Vec<f64> {
+        fn word(bytes: &[u8], at: usize) -> u32 {
+            u32::from_le_bytes(bytes[at * 4..at * 4 + 4].try_into().unwrap())
+        }
+        fn code_at(bytes: &[u8], row_word: usize, bit: usize) -> u64 {
+            let at = row_word + (bit >> 5);
+            let lo = u64::from(word(bytes, at));
+            let hi = if (bit & 31) != 0 && (at + 2) * 4 <= bytes.len() {
+                u64::from(word(bytes, at + 1))
+            } else {
+                0
+            };
+            (lo | (hi << 32)) >> (bit & 31)
+        }
+        fn bf16(bits: u16) -> f64 {
+            f64::from(f32::from_bits(u32::from(bits) << 16))
+        }
+        let group = q.spec.group;
+        let bits = usize::from(q.spec.bits);
+        let mask = (1u64 << bits) - 1;
+        let groups = q.k / group;
+        let mut out = Vec::with_capacity(q.rows * q.k);
+        for r in 0..q.rows {
+            for c in 0..q.k {
+                let code = code_at(q.w, r * q.kw * 4 / 4, c * bits) & mask;
+                let g = (r * groups + c / group) * 2;
+                let scale = bf16(u16::from_le_bytes(q.s[g..g + 2].try_into().unwrap()));
+                let bias = bf16(u16::from_le_bytes(q.b[g..g + 2].try_into().unwrap()));
+                out.push(code as f64 * scale + bias);
+            }
+        }
+        out
+    }
+
+    fn same_bits(want: &[f64], got: &[f64]) {
+        assert_eq!(want.len(), got.len());
+        for (x, y) in want.iter().zip(got) {
+            assert_eq!(x.to_bits(), y.to_bits());
+        }
+    }
+
+    /// Upstream: `pack_hc_test.zig:15  test "oQ4e's 4/64 down with a 5/64 inject packs as one 5/64 matrix holding the same values"`.
+    #[test]
+    fn hc_down_widens_a_mixed_pair_to_the_wider_width_and_keeps_the_same_values() {
+        let down = synthetic(11, 64, 1024, 4, 64);
+        let inject = synthetic(12, 32, 1024, 5, 64);
+        let both = hc_down(&[down, inject]).unwrap();
+        assert_eq!(both.spec.bits, 5);
+        assert_eq!(both.spec.group, 64);
+        assert_eq!(both.rows, 96);
+        let got = dequant(&both.as_q());
+        same_bits(&dequant(&down), &got[..64 * 1024]);
+        same_bits(&dequant(&inject), &got[64 * 1024..]);
+        // one width keeps its bytes: the uniform pair is a plain row concatenation
+        let same = hc_down(&[down, synthetic(13, 32, 1024, 4, 64)]).unwrap();
+        assert_eq!(down.w, &same.w[..down.w.len()]);
+    }
+
+    /// Upstream: `pack_hc_test.zig:33  test "the up projection's 320 inputs can't be stored in groups of 128, so it packs at its stored width"`.
+    #[test]
+    fn affine_matrix_refuses_320_inputs_at_group_128_and_reads_them_at_group_64() {
+        let w_shape = [64usize, 80];
+        let s_shape = [64usize, 3];
+        let t_shape = [64usize, 5];
+        fn header<'a>(
+            shape: &'a [usize],
+            dtype: tensorfold_safetensors::DType,
+            cols: usize,
+        ) -> crate::affine::Header<'a> {
+            crate::affine::Header {
+                dtype,
+                shape,
+                bytes: 64 * cols * dtype.size(),
+            }
+        }
+        // 8-bit codes over 320 inputs are 80 words a row; three groups of 128 would need 96
+        let at128 = crate::affine::matrix(
+            header(&w_shape, tensorfold_safetensors::DType::U32, 80),
+            header(&s_shape, tensorfold_safetensors::DType::BF16, 3),
+            header(&s_shape, tensorfold_safetensors::DType::BF16, 3),
+            Spec::init(8, 128).unwrap(),
+        );
+        assert_eq!(at128, Err(crate::affine::MetadataError::InvalidAffineShape));
+        let at64 = crate::affine::matrix(
+            header(&w_shape, tensorfold_safetensors::DType::U32, 80),
+            header(&t_shape, tensorfold_safetensors::DType::BF16, 5),
+            header(&t_shape, tensorfold_safetensors::DType::BF16, 5),
+            Spec::init(8, 64).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(at64.k, 320);
+    }
+
+    /// Upstream: `pack_hc_test.zig:45  test "a prompt projection of several widths keeps each member's bytes in order and tells their widths"`.
+    #[test]
+    fn mlx_projection_keeps_mixed_member_bytes_in_order_and_writes_parts() {
+        let mut out = crate::pack_io::Out::init();
+        let q = synthetic(21, 64, 256, 3, 64);
+        let v = synthetic(22, 32, 256, 8, 128);
+        mlx_projection(&mut out, "L3.att.proj", &[q, v]).unwrap();
+        let at = |names: &[String], name: &str| names.iter().position(|x| x == name).unwrap();
+        let mw_at = at(&out.names, "L3.att.proj.mw");
+        let mw = &out.blobs[mw_at];
+        assert_eq!(q.w, &mw[..q.w.len()]);
+        assert_eq!(v.w, &mw[q.w.len()..]);
+        assert_eq!(out.shapes[mw_at], vec![mw.len() / 4]);
+        let parts_at = at(&out.names, "L3.att.proj.parts");
+        let mut want_parts = Vec::new();
+        for v in [64u32, 3, 64, 32, 8, 128] {
+            want_parts.extend_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(out.blobs[parts_at], want_parts);
+        // 6/32 members write the pinned 2-D shapes and no table
+        let six = [synthetic(23, 32, 256, 6, 32), synthetic(24, 32, 256, 6, 32)];
+        mlx_projection(&mut out, "L7.att.proj", &six).unwrap();
+        let seven = at(&out.names, "L7.att.proj.mw");
+        assert_eq!(out.shapes[seven], vec![64, 48]);
+        for n in &out.names {
+            assert_ne!(n, "L7.att.proj.parts");
+        }
+    }
 
     /// The port's own pin: tileWeight's permutation and packScales'
     /// group-major pairs.
