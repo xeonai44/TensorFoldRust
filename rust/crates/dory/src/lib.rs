@@ -7,6 +7,7 @@ pub mod cuda_model;
 pub mod cuda_native;
 pub mod cuda_pages;
 pub mod cuda_snap;
+pub mod decode_groups;
 pub mod memory;
 pub mod names;
 /// The float64 forward the kernels and the CUDA model are checked against.
