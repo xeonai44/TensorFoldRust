@@ -66,4 +66,58 @@ mod tests {
         // the two kernels the switch picks between
         assert_ne!(DENSE, SPARSE);
     }
+
+    /// One output of `tf_train_lora_out` (dense) or `tf_train_lora_out_skip`,
+    /// in f32: the kernels' sum, then `y + scale * s`.
+    ///
+    /// Mirrors `lora_zero_skip_test.zig:67  fn mirror`.
+    fn mirror(skip: bool, xa: &[f32], b: &[f32], y: f32, scale: f32) -> f32 {
+        let mut s: f32 = 0.0;
+        for (&x, &w) in xa.iter().zip(b) {
+            if skip && x.to_bits() & 0x7fff_ffff == 0 {
+                continue;
+            }
+            s += x * w;
+        }
+        y + scale * s
+    }
+
+    /// Mirrors `lora_zero_skip_test.zig:76` test "lora zero skip: the scalar
+    /// witness, xa 0 against a NaN or infinite b, is NaN dense and 1 skipped".
+    #[test]
+    fn the_scalar_witness_xa_zero_against_a_nan_or_infinite_b_is_nan_dense_and_one_skipped() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for zero in [0.0f32, -0.0] {
+                assert!(mirror(false, &[zero], &[bad], 1.0, 1.0).is_nan()); // main: 0 * b is added
+                assert_eq!(1.0, mirror(true, &[zero], &[bad], 1.0, 1.0)); // the opt-in drops it
+            }
+        }
+        let xa = [0.0f32, -0.0, 0.5, 0.0];
+        let b = [3.0f32, -7.0, 0.25, -1.5e30];
+        for y in [1.0f32, -0.0, 0.0, 1e-30] {
+            let want = mirror(false, &xa, &b, y, 0.75).to_bits();
+            assert_eq!(want, mirror(true, &xa, &b, y, 0.75).to_bits()); // finite b: the same bits
+        }
+    }
+
+    /// Mirrors `lora_zero_skip_test.zig:91` test "lora zero skip: under a
+    /// fused multiply-add a -0.0 sum survives a skipped rank, so a -0.0 y can
+    /// flip sign".
+    #[test]
+    fn under_a_fused_multiply_add_a_negative_zero_sum_survives_a_skipped_rank() {
+        // 2^-100: its square, 2^-200, rounds to -0.0 in f32.
+        let tiny = f32::from_bits(0x0d80_0000);
+        let xa = [tiny, 0.0];
+        let b = [-tiny, 1.0];
+        let mut dense: f32 = 0.0;
+        for (&x, &w) in xa.iter().zip(&b) {
+            dense = x.mul_add(w, dense);
+        }
+        let skipped: f32 = xa[0].mul_add(b[0], 0.0);
+        assert_eq!(0, dense.to_bits());
+        assert_eq!(0x8000_0000, skipped.to_bits());
+        let y: f32 = -0.0;
+        assert_eq!(0, (y + dense).to_bits());
+        assert_eq!(0x8000_0000, (y + skipped).to_bits());
+    }
 }
