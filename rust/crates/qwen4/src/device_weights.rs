@@ -623,7 +623,7 @@ impl<'a, B: PlaceBackend> Placed<'a, B> {
     /// A failed drain retains every allocation and mapping owner for a
     /// retry or an explicit teardown (upstream device_weights.zig:306
     /// close).
-    pub fn close(mut self) -> Result<(), PlaceError> {
+    pub fn close(&mut self) -> Result<(), PlaceError> {
         self.device()
             .drain()
             .map_err(|e| PlaceError::Backend(e.to_string()))?;
@@ -853,5 +853,481 @@ mod tests {
             data: &[0u8; 8],
         };
         assert_eq!(shard_row(&first, &short, 1, 4), Err(ShardError::Qwen4MoeTableShardShape));
+    }
+
+    use crate::fields::Problem;
+    use crate::input_embedding::{self, EmbeddingBackend, Residency};
+    use crate::reader::{NoRelease, Reader, ReaderError};
+    use crate::weights::{Header, Namespace, Stats};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    /// The recording backend of `device_weights_test.zig:8 Recording`; the
+    /// buffer is a store handle and the counters sit behind a shared `Rc`
+    /// so the test can flip faults and read uploads while `Placed` borrows
+    /// the backend (labelled adaptation).
+    #[derive(Default)]
+    struct Counters {
+        live: usize,
+        calls: usize,
+        fail_at: Option<usize>,
+        drain_fail: bool,
+        buffers: HashMap<usize, Vec<u8>>,
+        next: usize,
+    }
+
+    #[derive(Clone, Default)]
+    struct Recording {
+        shared: Rc<RefCell<Counters>>,
+    }
+
+    impl EmbeddingBackend for Recording {
+        type Buffer = usize;
+        type Mapped = ();
+
+        fn allocation_bytes(n: usize) -> u64 {
+            n.div_ceil(256) as u64 * 256
+        }
+
+        fn upload(&mut self, bytes: &[u8]) -> Result<usize, ReaderError> {
+            let mut c = self.shared.borrow_mut();
+            c.calls += 1;
+            if c.calls == c.fail_at.unwrap_or(usize::MAX) {
+                return Err(ReaderError::Checkpoint("PlantedUpload".into()));
+            }
+            let id = c.next;
+            c.next += 1;
+            c.buffers.insert(id, bytes.to_vec());
+            c.live += 1;
+            Ok(id)
+        }
+
+        fn release(&mut self, buffer: usize) {
+            let mut c = self.shared.borrow_mut();
+            c.buffers.remove(&buffer);
+            c.live = c.live.checked_sub(1).expect("release of a live buffer");
+        }
+    }
+
+    impl PlaceBackend for Recording {
+        fn drain(&mut self) -> Result<(), crate::node_trace::Fail> {
+            if self.shared.borrow().drain_fail {
+                Err(Box::new(std::io::Error::other("PlantedDrain")))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-qwen4-placement-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn tiny() -> Config {
+        crate::config::parse(
+            include_bytes!("../tests/fixtures/tiny-dense.json"),
+            &mut Problem::new(),
+        )
+        .unwrap()
+    }
+
+    /// Mirrors `device_weights_test.zig:32  test "Qwen4 placement: budget
+    /// before upload mapped tables and failed-drain retention"`.
+    #[test]
+    fn placement_budget_before_upload_and_failed_drain_retention() {
+        let c = tiny();
+        let dir = temp_dir("budget");
+        crate::reader_fixture::write(&dir, &c, false).unwrap();
+        let mut problem = Problem::new();
+        let reader = Reader::open::<NoRelease>(&dir, &c, &mut problem).unwrap();
+        let mut backend = Recording::default();
+        let counters = backend.shared.clone();
+        assert!(matches!(
+            Placed::open(&mut backend, &reader, &c, 0, &mut problem),
+            Err(PlaceError::WeightsDoNotFit)
+        ));
+        assert_eq!(counters.borrow().calls, 0);
+        let mut weights =
+            Placed::open(&mut backend, &reader, &c, u64::MAX, &mut problem).unwrap();
+        assert!(weights.bytes > 0);
+        assert!(weights.matrices.contains_key("model.layers.0.mlp.gate_proj"));
+        assert!(!weights
+            .matrices
+            .contains_key("model.layers.0.ple.ple_embedding.ngram_embedding"));
+        assert!(!weights.matrices.contains_key("model.embed_tokens"));
+        let matrix = weights
+            .matrices
+            .get("model.layers.0.mlp.gate_proj")
+            .unwrap();
+        assert_eq!(matrix.params.k, 16);
+        let gate_buffer = matrix.weight;
+        let stored = reader
+            .get("model.layers.0.mlp.gate_proj.weight")
+            .unwrap()
+            .data
+            .to_vec();
+        let mut row = [0u16; 16];
+        weights
+            .lookup("model.embed_tokens", 3, &mut row, &mut problem)
+            .unwrap();
+        assert!(matches!(
+            weights.lookup("model.embed_tokens", 32, &mut row, &mut problem),
+            Err(PlaceError::Named("TokenOutOfRange"))
+        ));
+        assert_eq!(stored, counters.borrow().buffers[&gate_buffer]);
+        counters.borrow_mut().drain_fail = true;
+        let live = counters.borrow().live;
+        assert!(matches!(
+            weights.close(),
+            Err(PlaceError::Backend(message)) if message.contains("PlantedDrain")
+        ));
+        assert_eq!(live, counters.borrow().live);
+        counters.borrow_mut().drain_fail = false;
+        weights.close().unwrap();
+        drop(weights);
+        assert_eq!(counters.borrow().live, 0);
+        for fail in 1..=live {
+            counters.borrow_mut().calls = 0;
+            counters.borrow_mut().fail_at = Some(fail);
+            // Labelled adaptation: the placement's Sink wraps a mid-walk
+            // upload refusal in Weights(Moe(Other)) instead of a bare
+            // PlantedUpload error; the name survives in the message.
+            let result = Placed::open(&mut backend, &reader, &c, u64::MAX, &mut problem);
+            let error = result.err().expect("the planted upload refuses");
+            assert!(
+                error.to_string().contains("PlantedUpload"),
+                "fail {fail}: {error}"
+            );
+            assert_eq!(counters.borrow().live, 0);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mirrors `device_weights_test.zig:75  test "Qwen4 embedding accounting:
+    /// tied heads count once and unsupported explicit placements refuse
+    /// before allocation"`.
+    #[test]
+    fn embedding_accounting_tied_heads_and_explicit_placement_refusals() {
+        for tied in [false, true] {
+            let mut c = tiny();
+            c.tie_embeddings = tied;
+            let dir = temp_dir(if tied { "emb-tied" } else { "emb-untied" });
+            crate::reader_fixture::write(&dir, &c, false).unwrap();
+            let mut p = Problem::new();
+            let reader = Reader::open::<NoRelease>(&dir, &c, &mut p).unwrap();
+            let bytes =
+                input_embedding::measure::<Recording>(&reader, &c, Residency::Auto, &mut p)
+                    .unwrap();
+            let table = input_embedding::weight(&reader).unwrap();
+            assert_eq!(table.data.len() as u64, bytes.stored);
+            assert_eq!(bytes.stored, bytes.host_ram);
+            assert_eq!(tied, bytes.shared_head);
+            assert_eq!(
+                if tied {
+                    Recording::allocation_bytes(table.data.len())
+                } else {
+                    0
+                },
+                bytes.device
+            );
+            let mut backend = Recording::default();
+            let counters = backend.shared.clone();
+            if tied {
+                // Labelled adaptation: the reader's UnsupportedQwen4 rides
+                // PlaceError::Reader (upstream maps the same name).
+                assert!(matches!(
+                    Placed::open_for(
+                        &mut backend,
+                        &reader,
+                        &c,
+                        u64::MAX,
+                        Residency::Host,
+                        &mut p
+                    ),
+                    Err(PlaceError::Reader(message)) if message == "UnsupportedQwen4"
+                ));
+                assert_eq!(p.name(), "--embedding-residency host: tied lm_head");
+                assert_eq!(counters.borrow().calls, 0);
+            }
+            let mut weights =
+                Placed::open(&mut backend, &reader, &c, u64::MAX, &mut p).unwrap();
+            assert_eq!(
+                tied,
+                weights.matrices.contains_key("model.embed_tokens")
+            );
+            weights.close().unwrap();
+            drop(weights);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Mirrors the placement half of `device_weights_test.zig:109  test
+    /// "Qwen4 placement: real MLX4 MLX8 FP8 and NVFP4 storage retains A16 maps
+    /// and row lookup"`; the `model.Model` assertions need the unported
+    /// `model.zig` and stay excluded.
+    #[test]
+    fn real_mlx4_mlx8_fp8_and_nvfp4_storage_retains_a16_maps_and_row_lookup() {
+        for recipe in [
+            r#""quantization":{"bits":4,"group_size":32}"#,
+            r#""quantization":{"bits":8,"group_size":32}"#,
+            r#""quantization_config":{"quant_method":"modelopt","quant_algo":"FP8"}"#,
+            r#""quantization_config":{"quant_method":"modelopt","quant_algo":"NVFP4","group_size":16}"#,
+        ] {
+            let mut doc: serde_json::Value = serde_json::from_slice(
+                include_bytes!("../tests/fixtures/tiny-dense.json"),
+            )
+            .unwrap();
+            let object = doc.as_object_mut().unwrap();
+            for (key, value) in [
+                ("hidden_size", 32),
+                ("hc_lowrank", 32),
+                ("intermediate_size", 64),
+                ("num_attention_heads", 4),
+                ("linear_num_value_heads", 8),
+                ("ple_embed_dim", 128),
+            ] {
+                object.insert(key.into(), serde_json::Value::from(value));
+            }
+            let mut text = serde_json::to_string(&doc).unwrap();
+            text.pop();
+            text.push(',');
+            text.push_str(recipe);
+            text.push('}');
+            let c =
+                crate::config::parse(text.as_bytes(), &mut Problem::new()).unwrap();
+            let dir = temp_dir("recipes");
+            crate::reader_fixture::write(&dir, &c, false).unwrap();
+            let mut p = Problem::new();
+            let reader = Reader::open::<NoRelease>(&dir, &c, &mut p).unwrap();
+            let mut backend = Recording::default();
+            let counters = backend.shared.clone();
+            let mut weights =
+                Placed::open(&mut backend, &reader, &c, u64::MAX, &mut p).unwrap();
+            let mut row = [0u16; 32];
+            weights
+                .lookup("model.embed_tokens", 7, &mut row, &mut p)
+                .unwrap();
+            for element in row {
+                assert_eq!(0x3f00, element);
+            }
+            assert!(matches!(
+                weights.lookup("model.embed_tokens", 7, &mut row[..16], &mut p),
+                Err(PlaceError::Named("Qwen4LookupShape"))
+            ));
+            let projected = weights
+                .matrices
+                .get("model.layers.0.mlp.gate_proj")
+                .unwrap();
+            assert_eq!(32, projected.params.k);
+            let want_format = match c.quant.default.format {
+                crate::quant::Format::Bf16 => tensorfold_core::weight_only::Format::Bf16,
+                crate::quant::Format::Mlx4 => tensorfold_core::weight_only::Format::Mlx4,
+                crate::quant::Format::Mlx8 => tensorfold_core::weight_only::Format::Mlx8,
+                crate::quant::Format::Fp8 => tensorfold_core::weight_only::Format::Fp8,
+                crate::quant::Format::Nvfp4 => tensorfold_core::weight_only::Format::Nvfp4,
+            };
+            assert_eq!(want_format, projected.params.format);
+            let projected_weight = projected.weight;
+            let stored = reader
+                .get("model.layers.0.mlp.gate_proj.weight")
+                .unwrap()
+                .data
+                .to_vec();
+            assert_eq!(stored, counters.borrow().buffers[&projected_weight]);
+            weights.close().unwrap();
+            drop(weights);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Mirrors the vector placement half of `device_weights_test.zig:172
+    /// test "Qwen4 placement: original F32 convolution and norm storage
+    /// survive exact preparation"`; the `model.Model` preparation fields stay
+    /// with the unported model.
+    #[test]
+    fn original_f32_convolution_and_norm_storage_survive_preparation() {
+        let c = tiny();
+        let dir = temp_dir("f32");
+        crate::reader_fixture::write_f32_vectors(&dir, &c).unwrap();
+        let mut p = Problem::new();
+        let reader = Reader::open::<NoRelease>(&dir, &c, &mut p).unwrap();
+        let mut backend = Recording::default();
+        let counters = backend.shared.clone();
+        let mut weights =
+            Placed::open(&mut backend, &reader, &c, u64::MAX, &mut p).unwrap();
+        let names = [
+            "model.layers.0.linear_attn.conv1d.weight",
+            "model.layers.0.linear_attn.norm.weight",
+            "model.layers.0.linear_attn.A_log",
+            "model.layers.0.linear_attn.dt_bias",
+        ];
+        let mut placed = Vec::new();
+        for name in names {
+            let tensor = reader.get(name).unwrap();
+            assert_eq!(tensor.dtype, DType::F32);
+            placed.push((name.to_string(), weights.vectors[name]));
+        }
+        let hc_name = "model.layers.0.attn_hyper_connection.hc_norm.weight";
+        let hc_stored = reader.get(hc_name).unwrap().data.to_vec();
+        let hc_placed = weights.vectors[hc_name];
+        for (name, id) in placed {
+            assert_eq!(reader.get(&name).unwrap().data, counters.borrow().buffers[&id]);
+        }
+        let raw: Vec<f32> = hc_stored
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        let prepared: Vec<f32> = counters.borrow().buffers[&hc_placed]
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        for (v, actual) in raw.iter().zip(prepared) {
+            assert_eq!(1.0f32 + v, actual);
+        }
+        weights.close().unwrap();
+        drop(weights);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mirrors `device_weights_test.zig:240  test "Qwen4 placement: rowBytes
+    /// names the stored bytes lookup reads, and nothing past the table"`.
+    #[test]
+    fn row_bytes_names_stored_bytes_and_nothing_past_the_table() {
+        let c = tiny();
+        let dir = temp_dir("rowbytes");
+        crate::reader_fixture::write_nonzero(&dir, &c).unwrap();
+        let mut p = Problem::new();
+        let reader = Reader::open::<NoRelease>(&dir, &c, &mut p).unwrap();
+        let mut backend = Recording::default();
+        let mut weights =
+            Placed::open(&mut backend, &reader, &c, u64::MAX, &mut p).unwrap();
+        let mut rows = [[0u16; 16]; 2];
+        for (row, id) in rows.iter_mut().zip(3..) {
+            weights
+                .lookup("model.embed_tokens", id, row, &mut p)
+                .unwrap();
+            let bytes: Vec<u8> = row.iter().flat_map(|v| v.to_le_bytes()).collect();
+            assert_eq!(
+                bytes,
+                weights
+                    .row_bytes("model.embed_tokens", id, 16, &mut p)
+                    .unwrap()
+                    .unwrap()
+            );
+        }
+        assert_ne!(rows[0], rows[1]);
+        assert!(weights
+            .row_bytes("model.embed_tokens", 32, 16, &mut p)
+            .unwrap()
+            .is_none());
+        weights.close().unwrap();
+        drop(weights);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Port-added: the routed fixture writer emits the packed PLE shards
+    /// and the MTP head's tensors in one checkpoint (`reader_fixture.zig:107
+    /// writeRouted`).
+    #[test]
+    fn routed_fixture_writer_emits_packed_ple_and_mtp_tensors() {
+        let text =
+            crate::mtp_fixture::config(r#""mtp_num_hidden_layers": 1"#).unwrap();
+        let mut p = Problem::new();
+        let c = crate::config::parse(text.as_bytes(), &mut p).unwrap();
+        let dir = temp_dir("routed");
+        crate::reader_fixture::write_routed(&dir, &c, true).unwrap();
+        let checkpoint = tensorfold_core::checkpoint::Checkpoint::open(&dir).unwrap();
+        let names: std::collections::HashSet<&str> =
+            checkpoint.entries().map(|(name, _)| name).collect();
+        assert!(names.contains("model.layers.0.ple.ple_embedding.ngram_embedding.shard_0.weight"));
+        assert!(names.contains("model.layers.0.ple.ple_embedding.ngram_embedding.weight_scale"));
+        assert!(names.contains("mtp.fc_hidden.weight"));
+        assert!(names.contains("mtp.layers.0.mlp.experts.gate_up_proj"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Mirrors the placement half of `mtp_weights_test.zig:59  test "Qwen4
+    /// MTP weights: placement keeps every expert's gate, up and down bytes
+    /// and the host embedding norm"`; the `model.Model(fake.B).mtp` fields
+    /// (`hidden_norm.centered`, `readout.inject`, `layer.attention.inject`)
+    /// need the unported `model.zig` and stay excluded.
+    #[test]
+    fn mtp_placement_keeps_every_experts_gate_up_down_bytes_and_host_norm() {
+        let text =
+            crate::mtp_fixture::config(r#""mtp_num_hidden_layers": 1"#).unwrap();
+        let mut p = Problem::new();
+        let c = crate::config::parse(text.as_bytes(), &mut p).unwrap();
+        let dir = temp_dir("mtp");
+        crate::reader_fixture::write_mtp(&dir, &c).unwrap();
+        let checkpoint = tensorfold_core::checkpoint::Checkpoint::open(&dir).unwrap();
+        let reader = Reader {
+            checkpoint,
+            header: Header::default(),
+            namespace: Namespace::Causal,
+            stats: Stats::default(),
+        };
+        let bytes = Placed::<Recording>::measure_part(&reader, &c, Part::Mtp, &mut p).unwrap();
+        let mut backend = Recording::default();
+        let counters = backend.shared.clone();
+        assert!(matches!(
+            Placed::open_part(&mut backend, &reader, &c, Part::Mtp, bytes - 1, &mut p),
+            Err(PlaceError::WeightsDoNotFit)
+        ));
+        assert_eq!(0, counters.borrow().live);
+        let mut w =
+            Placed::open_part(&mut backend, &reader, &c, Part::Mtp, bytes, &mut p).unwrap();
+        let per = c.intermediate * c.hidden * 2;
+        let gate_up = reader
+            .get("mtp.layers.0.mlp.experts.gate_up_proj")
+            .unwrap()
+            .data
+            .to_vec();
+        let down = reader
+            .get("mtp.layers.0.mlp.experts.down_proj")
+            .unwrap()
+            .data
+            .to_vec();
+        let mut expected = Vec::new();
+        for e in [0usize, 3, c.experts - 1] {
+            let gate = format!("mtp.layers.0.mlp.experts.gate_up_proj.{e}.gate");
+            let up = format!("mtp.layers.0.mlp.experts.gate_up_proj.{e}.up");
+            let dn = format!("mtp.layers.0.mlp.experts.down_proj.{e}");
+            let g = w.matrices.get(&gate).unwrap();
+            let u = w.matrices.get(&up).unwrap();
+            let d = w.matrices.get(&dn).unwrap();
+            expected.push((g.weight, gate_up[2 * e * per..][..per].to_vec()));
+            expected.push((u.weight, gate_up[(2 * e + 1) * per..][..per].to_vec()));
+            expected.push((d.weight, down[e * per..][..per].to_vec()));
+            assert_eq!(c.intermediate as i32, g.params.n);
+            assert_eq!(c.hidden as i32, d.params.n);
+        }
+        let norm_name = "mtp.pre_fc_norm_embedding.weight";
+        let norm = reader.get(norm_name).unwrap().data.to_vec();
+        let norm_id = w.vectors[norm_name];
+        for (id, want) in expected {
+            assert_eq!(want, counters.borrow().buffers[&id]);
+        }
+        let actual: Vec<f32> = counters.borrow().buffers[&norm_id]
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        for (i, v) in actual.iter().enumerate() {
+            let stored = f32::from_bits(
+                u32::from(u16::from_le_bytes(
+                    norm[2 * i..][..2].try_into().unwrap(),
+                )) << 16,
+            );
+            assert_eq!(1.0 + stored, *v);
+        }
+        w.close().unwrap();
+        drop(w);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

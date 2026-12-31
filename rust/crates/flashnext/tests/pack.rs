@@ -6,6 +6,7 @@
 
 use tensorfold_flashnext::pack;
 use tensorfold_flashnext::pack::f32_to_bf16;
+use sha2::{Digest, Sha256};
 use tensorfold_safetensors::{DType, SafeTensors};
 
 const BF16_ONE: u16 = 0x3F80; // 1.0
@@ -251,7 +252,7 @@ fn write_checkpoint(dir: &std::path::Path) {
         shape: vec![1, 1, 1, 1, 1],
         bytes: vec![0, 0],
     });
-    qspecs(&mut list, "language_model.model.embed_tokens".to_string(), 128, 400_000, 0x3C00, 0x3B00);
+    qspecs(&mut list, "language_model.model.embed_tokens".to_string(), 128, 600_000, 0x3C00, 0x3B00); // read raw by the engine
     qspecs(&mut list, "language_model.lm_head".to_string(), 128, 500_000, 0x3C00, 0x3B00);
     let mtp = "language_model.mtp";
     hc_specs(&mut list, &format!("{mtp}.layers.0.attn_hyper_connection"), 13_000_000, true, 0x3C00, 0x3400);
@@ -609,6 +610,75 @@ fn the_full_build_writes_the_three_packs() {
     );
     expect_tensor(&mtp, "mtp.fce.mw", DType::U32, &[32, 6]);
     expect_tensor(&mtp, "mtp.fch.mw", DType::U32, &[32, 6]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The digest of the synthetic 6/32 checkpoint's three packs' tensors: a
+/// uniform pack keeps every byte.
+///
+/// Upstream: `pack_hash_test.zig:11  const uniform_digest`.
+const UNIFORM_DIGEST: &str =
+    "21fa29e16708022181ed842263cc03478cf76de2e213426f94feb05b58d8112e";
+
+fn backing_int(dtype: DType) -> u8 {
+    match dtype {
+        DType::Bool => 0,
+        DType::U8 => 1,
+        DType::I8 => 2,
+        DType::U16 => 3,
+        DType::I16 => 4,
+        DType::F16 => 5,
+        DType::BF16 => 6,
+        DType::U32 => 7,
+        DType::I32 => 8,
+        DType::F32 => 9,
+        DType::U64 => 10,
+        DType::I64 => 11,
+        DType::F64 => 12,
+        DType::F8E4M3 => 13,
+        DType::F8E5M2 => 14,
+        DType::F8E8M0 => 15,
+    }
+}
+
+/// Absorb one safetensors image's tensors in name order (upstream
+/// `pack_hash_test.zig:15  fn absorb`).
+fn absorb(h: &mut Sha256, path: &std::path::Path) {
+    let bytes = std::fs::read(path).unwrap();
+    let st = SafeTensors::parse(&bytes).unwrap();
+    let mut entries: Vec<(&str, &tensorfold_safetensors::Entry)> =
+        st.entries().iter().map(|(n, e)| (n.as_str(), e)).collect();
+    entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    for (name, e) in entries {
+        h.update(name.as_bytes());
+        h.update([backing_int(e.dtype), e.shape.len() as u8]);
+        for &d in &e.shape {
+            h.update((d as u64).to_le_bytes());
+        }
+        let t = st.get(name).unwrap();
+        h.update(t.data);
+    }
+}
+
+/// The uniform 6-bit group-32 packs hash as they did before mixed widths
+/// (upstream `pack_hash_test.zig:31`).
+#[test]
+fn the_uniform_6_bit_group_32_packs_hash_as_they_did_before_mixed_widths() {
+    let dir = std::env::temp_dir().join(format!("fz-pack-hash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let model = dir.join("model");
+    let out = dir.join("out");
+    write_checkpoint(&model);
+    std::fs::create_dir_all(&out).unwrap();
+    let report = pack::build(&model, &out, None).unwrap();
+    assert_eq!(63, report.decode_tensors);
+    let mut h = Sha256::new();
+    for name in ["pack.safetensors", "pack_mlx.safetensors", "pack_mtp_mlx.safetensors"] {
+        absorb(&mut h, &out.join(name));
+    }
+    let digest: [u8; 32] = h.finalize().into();
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(UNIFORM_DIGEST, hex);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

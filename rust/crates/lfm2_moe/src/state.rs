@@ -56,6 +56,35 @@ pub fn cache_bytes(attention: &[bool; config::LAYERS], capacity: usize) -> usize
     bytes
 }
 
+/// Attention partials a scratch of `rows` holds: a prompt slice's, and a
+/// recorded call's streams kept apart.
+///
+/// Upstream: `state.zig:226  pub fn partialCount`.
+#[must_use]
+pub fn partial_count(rows: usize) -> usize {
+    let slice_rows = rows.min(ATTN_SLICE);
+    // usize: @min with a constant narrows its type, and `most * subs` would overflow it.
+    let most = rows.min(BATCH_ROWS);
+    slice_rows.max(SPLIT_ROWS * SUBS).max(most * SUBS) * config::QUERY_HEADS * CHUNKS
+}
+
+/// The served window: --context, else the checkpoint's, never past
+/// `MAX_CONTEXT`; `None` when --context is outside it.
+///
+/// Upstream: `state.zig:234  pub fn window`.
+#[must_use]
+pub fn window(checkpoint: usize, requested: Option<i64>) -> Option<usize> {
+    let most = checkpoint.min(MAX_CONTEXT);
+    let Some(w) = requested else {
+        return Some(most);
+    };
+    if w >= 1 && w <= most as i64 {
+        usize::try_from(w).ok()
+    } else {
+        None
+    }
+}
+
 /// The prompt-attention chunk slice count for a window of `len` keys: chunks
 /// of `CHUNK_KEYS`, at most `CHUNKS`.
 #[must_use]
@@ -67,6 +96,52 @@ pub fn key_chunks(len: usize) -> usize {
 mod tests {
     use super::*;
 
+    /// Mirrors `state.zig:240` "a shared round's 32 rows keep their attention
+    /// partials apart".
+    #[test]
+    fn a_shared_rounds_32_rows_keep_their_attention_partials_apart() {
+        // 32 rows of 8 sub-spans each, every row's 32 heads over 32 chunks; a
+        // prompt chunk's rows hold more.
+        assert_eq!(32 * SUBS * config::QUERY_HEADS * CHUNKS, partial_count(32));
+        assert_eq!(
+            SPLIT_ROWS * SUBS * config::QUERY_HEADS * CHUNKS,
+            partial_count(1)
+        );
+        assert_eq!(2048 * config::QUERY_HEADS * CHUNKS, partial_count(2048));
+    }
+
+    /// Mirrors `state.zig:247` "the served window stays inside the attention's
+    /// 131,072 positions".
+    #[test]
+    fn the_served_window_stays_inside_the_attentions_131_072_positions() {
+        assert_eq!(MAX_CONTEXT, 131_072);
+        assert_eq!(window(131_072, None), Some(131_072));
+        assert_eq!(window(131_074, None), Some(131_072));
+        assert_eq!(window(131_074, Some(70_000)), Some(70_000));
+        assert_eq!(window(262_144, Some(131_072)), Some(131_072));
+        assert_eq!(window(131_074, Some(131_073)), None);
+        assert_eq!(window(8192, Some(8193)), None);
+        assert_eq!(window(131_072, Some(0)), None);
+    }
+
+    /// Mirrors `state.zig:265` "a stream's cache bytes: logits and conv windows
+    /// at any length, keys and values a row on attention layers".
+    #[test]
+    fn a_streams_cache_bytes_logits_and_conv_windows_at_any_length_keys_and_values_a_row_on_attention_layers()
+     {
+        let mut attention = [false; config::LAYERS];
+        assert_eq!(
+            config::VOCAB * 2 + config::LAYERS * CONV_BYTES,
+            cache_bytes(&attention, 4096)
+        );
+        attention[1] = true;
+        attention[3] = true;
+        assert_eq!(
+            2 * 2 * config::KV_HEADS * config::HEAD_DIM * 2,
+            cache_bytes(&attention, 1) - cache_bytes(&attention, 0)
+        );
+    }
+
     /// Port-added: the constants match the release and the cache size grows with attention capacity.
     #[test]
     fn port_added_constants_and_cache_bytes_match_the_release() {
@@ -77,10 +152,7 @@ mod tests {
         assert_eq!(base, config::VOCAB * 2 + config::LAYERS * CONV_BYTES);
         attention[0] = true;
         let one = cache_bytes(&attention, 64);
-        assert_eq!(
-            one - base,
-            2 * attention_cache_bytes(64) - CONV_BYTES
-        );
+        assert_eq!(one - base, 2 * attention_cache_bytes(64) - CONV_BYTES);
         assert_eq!(key_chunks(1), 1);
         assert_eq!(key_chunks(4096), 1);
         assert_eq!(key_chunks(4097), 2);

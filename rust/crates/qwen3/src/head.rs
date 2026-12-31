@@ -148,6 +148,14 @@ pub fn head_of(
     Ok(Head::Embedding { normalize })
 }
 
+/// Whether a reranker's yes or no token is past the vocabulary's rows: its head row would not exist.
+///
+/// Upstream: `cuda/native.zig:109  labelOutside` (also `native.zig`'s inline admission).
+#[must_use]
+pub fn label_outside(labels: Rerank, vocab: usize) -> bool {
+    labels.yes as usize >= vocab || labels.no as usize >= vocab
+}
+
 /// The window the budget holds: `asked`, halved while its scratch passes `room`, down to `least`.
 ///
 /// Upstream: `head.zig  pub fn fitWindow`.

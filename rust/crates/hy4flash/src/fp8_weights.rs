@@ -12,7 +12,7 @@ use tensorfold_core::bf16_round;
 use tensorfold_core::quant::fp8;
 use tensorfold_cuda::fp8 as cuda_fp8;
 use tensorfold_cuda::qmmf;
-use tensorfold_safetensors::Tensor;
+use tensorfold_safetensors::{DType, Tensor};
 
 use crate::fp8_partition::Share;
 
@@ -103,6 +103,53 @@ fn inputs(p: &Proj<'_>) -> usize {
     }
 }
 
+/// The stored projection's shape and buffer check (upstream
+/// `fp8_pack.zig:39  fn checkProj`).
+fn check_proj(p: &Proj<'_>) -> Result<(), Error> {
+    match p {
+        Proj::Bf16(t) => {
+            if t.rank() != 2 || t.dtype != DType::BF16 {
+                return Err(Error::UnexpectedTensor);
+            }
+            let need = t
+                .dim(0)
+                .checked_mul(t.dim(1))
+                .ok_or(Error::UnexpectedTensor)?;
+            let bytes = need.checked_mul(2).ok_or(Error::UnexpectedTensor)?;
+            if t.data.len() != bytes {
+                return Err(Error::UnexpectedTensor);
+            }
+        }
+        Proj::Fp8 { weight, scale_inv } => {
+            let w = weight;
+            let s = scale_inv;
+            if w.rank() != 2
+                || w.dtype != DType::F8E4M3
+                || s.rank() != 2
+                || s.dtype != DType::BF16
+            {
+                return Err(Error::UnexpectedTensor);
+            }
+            let w_bytes = w
+                .dim(0)
+                .checked_mul(w.dim(1))
+                .ok_or(Error::UnexpectedTensor)?;
+            let nb = fp8::blocks(w.dim(0));
+            let kb = fp8::blocks(w.dim(1));
+            let s_elems = nb.checked_mul(kb).ok_or(Error::UnexpectedTensor)?;
+            let s_bytes = s_elems.checked_mul(2).ok_or(Error::UnexpectedTensor)?;
+            if w.data.len() != w_bytes
+                || s.dim(0) != nb
+                || s.dim(1) != kb
+                || s.data.len() != s_bytes
+            {
+                return Err(Error::UnexpectedTensor);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A stored scale_inv (bf16 or fp32) widened to fp32: exact.
 ///
 /// Upstream: `weights.zig:42  fn widened`.
@@ -171,6 +218,7 @@ pub fn pack(parts: &[Part<'_>], cols: Share) -> Result<Packed, Error> {
     let Some(first) = parts.first() else {
         return Err(Error::UnexpectedTensor);
     };
+    check_proj(&first.p)?;
     let bf16_mode = matches!(first.p, Proj::Bf16(_));
     let mode = if bf16_mode {
         qmmf::Mode::Bf16
@@ -180,6 +228,7 @@ pub fn pack(parts: &[Part<'_>], cols: Share) -> Result<Packed, Error> {
     let width = inputs(&first.p);
     let mut n: usize = 0;
     for q in parts {
+        check_proj(&q.p)?;
         let same = matches!(q.p, Proj::Bf16(_)) == bf16_mode;
         if !same || inputs(&q.p) != width {
             return Err(Error::UnexpectedTensor);
@@ -287,6 +336,85 @@ pub fn pack(parts: &[Part<'_>], cols: Share) -> Result<Packed, Error> {
         mode,
         codes,
         scales,
+        n,
+        k,
+    })
+}
+
+/// Horizontally concatenate two BF16 tensors `a[rows, a_cols]` and
+/// `b[rows, b_cols]` and pack for `qmmf`.
+///
+/// Upstream: `fp8_pack.zig:135  pub fn packHConcat`.
+///
+/// # Errors
+/// [`Error::UnexpectedTensor`] for a non-BF16, non-rank-2 or mismatched
+/// tensor; [`Error::SplitOutOfRange`] for an empty or out-of-range row or
+/// column share; [`Error::SplitNotOnBlocks`] when the joined input width is
+/// not a whole number of 64-value groups.
+pub fn pack_h_concat(
+    a: Tensor<'_>,
+    a_cols: Share,
+    b: Tensor<'_>,
+    b_cols: Share,
+    rows: Share,
+) -> Result<Packed, Error> {
+    check_proj(&Proj::Bf16(a.clone()))?;
+    check_proj(&Proj::Bf16(b.clone()))?;
+    let n = rows.len;
+    let k = a_cols
+        .len
+        .checked_add(b_cols.len)
+        .ok_or(Error::SplitOutOfRange)?;
+    if n == 0 || a_cols.len == 0 || b_cols.len == 0 {
+        return Err(Error::SplitOutOfRange);
+    }
+    let r_end = rows.lo.checked_add(n).ok_or(Error::SplitOutOfRange)?;
+    let a_end = a_cols
+        .lo
+        .checked_add(a_cols.len)
+        .ok_or(Error::SplitOutOfRange)?;
+    let b_end = b_cols
+        .lo
+        .checked_add(b_cols.len)
+        .ok_or(Error::SplitOutOfRange)?;
+    if r_end > a.dim(0)
+        || r_end > b.dim(0)
+        || a_end > a.dim(1)
+        || b_end > b.dim(1)
+    {
+        return Err(Error::SplitOutOfRange);
+    }
+    if k % qmmf::GROUP != 0 {
+        return Err(Error::SplitNotOnBlocks);
+    }
+    let aw = a.dim(1);
+    let bw = b.dim(1);
+    let npad = cuda_fp8::padded(n);
+    let mut raw = vec![0u16; n * k];
+    for i in 0..n {
+        let r = rows.lo + i;
+        let a_src = (r * aw + a_cols.lo) * 2;
+        let b_src = (r * bw + b_cols.lo) * 2;
+        for j in 0..a_cols.len {
+            let at = a_src + j * 2;
+            raw[i * k + j] = u16::from_le_bytes([a.data[at], a.data[at + 1]]);
+        }
+        for j in 0..b_cols.len {
+            let at = b_src + j * 2;
+            raw[i * k + a_cols.len + j] =
+                u16::from_le_bytes([b.data[at], b.data[at + 1]]);
+        }
+    }
+    let mut packed = vec![0u16; npad * k];
+    qmmf::pack_bf16(&mut packed, &raw, n, k);
+    let mut codes = vec![0u8; npad * k * 2];
+    for (i, w) in packed.iter().enumerate() {
+        codes[2 * i..2 * i + 2].copy_from_slice(&w.to_le_bytes());
+    }
+    Ok(Packed {
+        mode: qmmf::Mode::Bf16,
+        codes,
+        scales: Vec::new(),
         n,
         k,
     })
@@ -810,6 +938,174 @@ mod tests {
                 }
             ),
             Err(Error::SplitNotOnBlocks)
+        );
+    }
+
+    /// Mirrors `fp8_pack_test.zig:112` "stacked block-FP8 slices crossing
+    /// 128x128 scale blocks in both dimensions hit every block transition".
+    #[test]
+    fn stacked_block_fp8_slices_crossing_scale_blocks_hit_every_transition() {
+        let n = 256usize;
+        let k = 256usize;
+        let mut codes = [vec![0u8; n * k], vec![0u8; n * k]];
+        fill(&mut codes[0], 11);
+        fill(&mut codes[1], 43);
+        let inv: [[u16; 4]; 2] = [
+            [
+                bf16_round::bits(1.0),
+                bf16_round::bits(2.0),
+                bf16_round::bits(3.0),
+                bf16_round::bits(4.0),
+            ],
+            [
+                bf16_round::bits(5.0),
+                bf16_round::bits(6.0),
+                bf16_round::bits(7.0),
+                bf16_round::bits(8.0),
+            ],
+        ];
+        let inv_b: [Vec<u8>; 2] = [
+            inv[0].iter().flat_map(|v| v.to_le_bytes()).collect(),
+            inv[1].iter().flat_map(|v| v.to_le_bytes()).collect(),
+        ];
+        let shape = [n, k];
+        let inv_shape = [2usize, 2];
+        let make = |p: usize| Proj::Fp8 {
+            weight: tensor(DType::F8E4M3, &shape, &codes[p]),
+            scale_inv: tensor(DType::BF16, &inv_shape, &inv_b[p]),
+        };
+        // Two 64-row slices starting at rows 100 and 127 with columns
+        // [64, 192) cross row=128 and col=128 boundaries.
+        let r0 = Share { lo: 100, len: 64 };
+        let r1 = Share { lo: 127, len: 64 };
+        let cols = Share { lo: 64, len: 128 };
+        let packed = pack(
+            &[
+                Part {
+                    p: make(0),
+                    rows: r0,
+                },
+                Part {
+                    p: make(1),
+                    rows: r1,
+                },
+            ],
+            cols,
+        )
+        .expect("packed");
+        assert_eq!((packed.n, packed.k), (128, 128));
+        assert_eq!(packed.scales.len(), 256);
+        assert_eq!(packed.scales[27], 1.0);
+        assert_eq!(packed.scales[28], 3.0);
+        assert_eq!(packed.scales[64 + 27], 2.0);
+        assert_eq!(packed.scales[64 + 28], 4.0);
+        assert_eq!(packed.scales[128], 5.0);
+        assert_eq!(packed.scales[129], 7.0);
+        assert_eq!(packed.scales[192], 6.0);
+        assert_eq!(packed.scales[193], 8.0);
+        let mut want_scales = vec![0f32; 256];
+        for i in 0..64 {
+            want_scales[i] = if i < 28 { 1.0 } else { 3.0 };
+            want_scales[64 + i] = if i < 28 { 2.0 } else { 4.0 };
+            want_scales[128 + i] = if i < 1 { 5.0 } else { 7.0 };
+            want_scales[192 + i] = if i < 1 { 6.0 } else { 8.0 };
+        }
+        assert_eq!(packed.scales, want_scales);
+        let mut raw = vec![0u8; 128 * 128];
+        for i in 0..64 {
+            raw[i * 128..][..128]
+                .copy_from_slice(&codes[0][(r0.lo + i) * k + cols.lo..][..128]);
+            raw[(64 + i) * 128..][..128]
+                .copy_from_slice(&codes[1][(r1.lo + i) * k + cols.lo..][..128]);
+        }
+        let mut want_codes = vec![0u8; 128 * 128];
+        cuda_fp8::pack_codes(&mut want_codes, &raw, 128, 128);
+        assert_eq!(packed.codes, want_codes);
+    }
+
+    /// Mirrors `fp8_pack_test.zig:170` "packHConcat concatenates two bf16
+    /// column slices and packs for qmmf".
+    #[test]
+    fn pack_h_concat_concatenates_two_bf16_column_slices_and_packs_for_qmmf() {
+        let mut left = vec![0u16; 128 * 96];
+        let mut right = vec![0u16; 128 * 96];
+        for i in 0..left.len() {
+            left[i] = (i.wrapping_mul(7) + 3) as u16;
+            right[i] = (i.wrapping_mul(11) + 5) as u16;
+        }
+        let lb: Vec<u8> = left.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let rb: Vec<u8> = right.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let shape = [128usize, 96];
+        let lt = tensor(DType::BF16, &shape, &lb);
+        let rt = tensor(DType::BF16, &shape, &rb);
+        let rows = Share { lo: 32, len: 64 };
+        let lc = Share { lo: 16, len: 64 };
+        let rc = Share { lo: 32, len: 64 };
+        let p = pack_h_concat(lt.clone(), lc, rt.clone(), rc, rows).expect("packHConcat");
+        assert_eq!(p.mode, qmmf::Mode::Bf16);
+        assert_eq!((p.n, p.k), (64, 128));
+        assert!(p.scales.is_empty());
+        let mut merged = vec![0u16; 64 * 128];
+        for i in 0..64 {
+            let r = rows.lo + i;
+            merged[i * 128..][..64]
+                .copy_from_slice(&left[r * 96 + lc.lo..][..64]);
+            merged[i * 128 + 64..][..64]
+                .copy_from_slice(&right[r * 96 + rc.lo..][..64]);
+        }
+        let mut want = vec![0u16; 128 * 128];
+        qmmf::pack_bf16(&mut want, &merged, 64, 128);
+        let want_bytes: Vec<u8> = want.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(p.codes, want_bytes);
+        assert_eq!(
+            pack_h_concat(
+                lt.clone(),
+                Share { lo: 0, len: 32 },
+                rt.clone(),
+                Share { lo: 0, len: 16 },
+                rows
+            ),
+            Err(Error::SplitNotOnBlocks)
+        );
+        assert_eq!(
+            pack_h_concat(
+                lt,
+                Share { lo: 64, len: 64 },
+                rt,
+                rc,
+                rows
+            ),
+            Err(Error::SplitOutOfRange)
+        );
+    }
+
+    /// Mirrors the remaining assertions of `fp8_pack_test.zig:199`
+    /// "projection packing refuses empty parts, unaligned slices, mixed
+    /// formats, and non-finite scales".
+    #[test]
+    fn projection_packing_refuses_empty_parts_and_non_finite_scales() {
+        let w = vec![0u8; 256 * 128 * 2];
+        let c = vec![0u8; 256 * 128];
+        let all = Share { lo: 0, len: 128 };
+        assert_eq!(pack(&[], all), Err(Error::UnexpectedTensor));
+        for bad in [0x7fc0u16, 0x7f80] {
+            let s = [0x3f80u16, bad];
+            let sb: Vec<u8> = s.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let f = Proj::Fp8 {
+                weight: tensor(DType::F8E4M3, &[256, 128], &c),
+                scale_inv: tensor(DType::BF16, &[2, 1], &sb),
+            };
+            assert_eq!(
+                pack(&[Part { p: f, rows: all }], all),
+                Err(Error::UnsupportedQuantization)
+            );
+        }
+        // A malformed BF16 projection (rank 1 / short buffer) is refused by
+        // the ported `checkProj` rather than indexing out of bounds.
+        let short = Proj::Bf16(tensor(DType::BF16, &[256, 128], &w[..100]));
+        assert_eq!(
+            pack(&[Part { p: short, rows: all }], all),
+            Err(Error::UnexpectedTensor)
         );
     }
 }

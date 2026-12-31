@@ -1997,8 +1997,10 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2",
+ "tensorfold-cluster",
  "tensorfold-core",
  "tensorfold-cuda",
+ "tensorfold-fabric",
  "tensorfold-hip",
  "tensorfold-lanes",
  "tensorfold-living",
@@ -2191,6 +2193,7 @@ name = "tensorfold-lfm2-moe"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-core",
  "tensorfold-lanes",
 ]
 
@@ -2398,6 +2401,7 @@ version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
  "sha2",
+ "tensorfold-core",
  "tensorfold-safetensors",
 ]
 
@@ -2406,6 +2410,7 @@ name = "tensorfold-qwen3-asr"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-qwen3",
 ]
 
 [[package]]
@@ -2459,6 +2464,7 @@ name = "tensorfold-ricursive"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-cuda",
  "tensorfold-lanes",
 ]
 

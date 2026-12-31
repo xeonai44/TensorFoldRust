@@ -1,6 +1,7 @@
 //! Ricursive (Ripple-65B) host side: config admission, DFlash2 drafter config,
 //! state and snapshot layout, load budgets, TP cuts and the pure launch/plan
-//! arithmetic of the CUDA backend.
+//! arithmetic of the CUDA backend (plus the CUDA native registry facts, CUDA
+//! weight gate/byte accounting and the TP2 drafter config).
 //!
 //! Port of `zig/src/families/ricursive/` host modules (config, dflash2_config,
 //! state, snapshot, budget, contracts, weights blend, tp2 share/admission/hello,
@@ -18,14 +19,17 @@ pub mod cuda_backend;
 pub mod cuda_checkpoint;
 pub mod cuda_kernels;
 pub mod cuda_model;
+pub mod cuda_native;
 pub mod cuda_prep;
 pub mod cuda_snap;
+pub mod cuda_weights;
 pub mod dflash2_config;
 pub mod model_host;
 pub mod snapshot;
 pub mod state;
 pub mod tp2;
 pub mod tp2_draft;
+pub mod tp2_draft_load;
 pub mod tp2_kernels;
 pub mod tp2_native;
 pub mod tp2_stop;
