@@ -56,6 +56,8 @@ pub mod qmmf;
 pub mod qmmf_part_bytes;
 pub mod roce_pair_rule;
 pub mod segments;
+pub mod startup_log;
+pub mod startup_watch;
 pub mod stream;
 pub mod tfq5;
 pub mod tfq5_moe;
