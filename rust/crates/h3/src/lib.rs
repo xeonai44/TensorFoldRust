@@ -1,6 +1,7 @@
 //! H3: the host side (port of `zig/src/families/h3`).
 
 pub mod block;
+pub mod case_tables;
 pub mod cuda_lib;
 pub mod cuda_validation;
 pub mod checkpoint;
@@ -11,6 +12,7 @@ pub mod geometry;
 pub mod image_decoder;
 pub mod image_decoder_host;
 pub mod image_decoder_reference;
+pub mod image_encoder_host;
 pub mod load_barrier;
 pub mod modulation;
 pub mod modulation_shape;

@@ -20,6 +20,7 @@ pub mod cuda_native;
 pub mod cuda_pages;
 pub mod cuda_snap;
 pub mod cuda_solo;
+pub mod cuda_shared_admit;
 pub mod dflash_weights;
 #[cfg(target_os = "macos")]
 pub mod fused_lane;
