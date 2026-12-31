@@ -2,7 +2,7 @@
 //! greedy selection and image inputs.
 //!
 //! Port of `zig/src/families/lfm3/` host modules (config, names, vision_layout,
-//! weights, greedy, image, image_pass, image_fill, prefill_steps,
+//! vision, weights, greedy, image, image_pass, image_fill, prefill_steps,
 //! prefill_control). Metal/XPU/CUDA forward, kernels, state buffers and model
 //! loading need a device and are not part of this slice.
 
@@ -17,6 +17,7 @@ pub mod prefill_control;
 pub mod prefill_steps;
 pub mod snapshot;
 pub mod state_host;
+pub mod vision;
 pub mod vision_layout;
 pub mod vision_residency;
 pub mod weights;
