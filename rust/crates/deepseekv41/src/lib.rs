@@ -82,6 +82,7 @@ pub mod draft_lookup;
 pub mod round_prof;
 pub mod rowtab;
 pub mod serve_line;
+pub mod world4;
 pub mod session_codec;
 pub mod session_identity;
 pub mod tool_scan;
