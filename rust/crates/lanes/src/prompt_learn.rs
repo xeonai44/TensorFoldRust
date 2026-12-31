@@ -10,8 +10,8 @@
 //! the reserve, the journal, the write, the index, and the bounded
 //! backoff on every refusal.
 
-use crate::learned_plan::{self, Candidate, Need};
 use crate::learned_dirs;
+use crate::learned_plan::{self, Candidate, Need};
 use crate::prompt_cache::{Snapshots, Store, StoreError};
 use crate::prompt_imprint;
 
@@ -21,7 +21,7 @@ impl<F: Snapshots> Store<F> {
     /// (prompt_learn.zig:10).
     pub fn learn(&mut self, entry: u64, starts: &[u32]) {
         if self.imprint.is_none() {
-                       return;
+            return;
         }
         let Some(index) = self.entries.iter().position(|e| e.id == entry) else {
             return;
@@ -32,7 +32,7 @@ impl<F: Snapshots> Store<F> {
             return;
         }
         if !self.family.writes_learned() {
-                       return;
+            return;
         }
         let (dir, root, cap) = {
             let im = self.imprint.as_ref().unwrap();
@@ -58,10 +58,9 @@ impl<F: Snapshots> Store<F> {
             (im.has(key), im.total())
         };
         if has_key || bytes > cap {
-                       return;
+            return;
         }
-        let payload_bytes =
-            bytes.saturating_add(256 + (tokens.len() + starts.len()) as u64 * 4);
+        let payload_bytes = bytes.saturating_add(256 + (tokens.len() + starts.len()) as u64 * 4);
         let scratch = match self.imprint.as_ref().unwrap().index_scratch_bytes() {
             Ok(n) => n,
             // Upstream: the index unreadable stops the write outright
@@ -109,10 +108,7 @@ impl<F: Snapshots> Store<F> {
         let cap_need = used.saturating_add(payload_bytes).saturating_sub(cap);
         let metas: Vec<(u64, u64, u64)> = {
             let im = self.imprint.as_ref().unwrap();
-            im.metas
-                .iter()
-                .map(|m| (m.key, m.bytes, m.used))
-                .collect()
+            im.metas.iter().map(|m| (m.key, m.bytes, m.used)).collect()
         };
         let mut candidates: Vec<Candidate> = Vec::with_capacity(metas.len() + others.len());
         for (i, (meta_key, meta_bytes, meta_used)) in metas.iter().enumerate() {
@@ -183,7 +179,13 @@ impl<F: Snapshots> Store<F> {
             Ok(n) => self.imprint.as_mut().unwrap().others = n,
             Err(_) => return,
         }
-        match self.imprint.as_mut().unwrap().admission.reserve(&dir, disk_bytes) {
+        match self
+            .imprint
+            .as_mut()
+            .unwrap()
+            .admission
+            .reserve(&dir, disk_bytes)
+        {
             crate::learned_disk::Result_::Quiet => return,
             crate::learned_disk::Result_::Refused => {
                 learning_paused(self.imprint.as_ref().unwrap().admission.floor);
@@ -267,9 +269,7 @@ impl<F: Snapshots> Store<F> {
     /// A planned stop: a learned write left half made is settled now, not at
     /// the next learn. Upstream: `prompt_learn.zig:125  pub fn settle`.
     pub fn settle_imprint(&mut self) {
-        if self.imprint.is_some()
-            && self.finish_pending().is_err()
-        {
+        if self.imprint.is_some() && self.finish_pending().is_err() {
             note("learned cleanup remains pending".into());
         }
     }
@@ -284,7 +284,11 @@ impl<F: Snapshots> Store<F> {
 
     /// Upstream: `unlearnChecked` (prompt_learn.zig:130).
     fn unlearn_checked(&mut self, key: u64) -> Result<(), StoreError> {
-        let dir = self.imprint.as_ref().map(|im| im.dir.clone()).unwrap_or_default();
+        let dir = self
+            .imprint
+            .as_ref()
+            .map(|im| im.dir.clone())
+            .unwrap_or_default();
         match self.family.forget_checked(&dir, key) {
             Some(result) => result?,
             None => self.family.forget(&dir, key),
@@ -400,8 +404,8 @@ mod tests {
     }
 
     fn scratch(suffix: &str) -> String {
-        let path = std::env::temp_dir()
-            .join(format!("tf-learn-fault-{suffix}-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("tf-learn-fault-{suffix}-{}", std::process::id()));
         path.to_str().unwrap().to_string()
     }
 
@@ -447,7 +451,8 @@ mod tests {
         free: fn(&str) -> Option<u64>,
     ) -> Store<Fake> {
         fake.0.borrow_mut().at = 5;
-        let mut im = Imprint::open(root, identity, cap).expect("the imprint opens");
+        let mut im =
+            Imprint::open_reclaiming(root, identity, cap, true).expect("the imprint opens");
         im.admission = crate::learned_disk::Admission::with_readers(free, disk_clock);
         im.admission.floor = floor;
         Store::new(
@@ -474,13 +479,18 @@ mod tests {
         let mut s = learned_store(&root, 1, 440, &fake, 0, disk_free);
         {
             let im = s.imprint_mut().unwrap();
-            im.add(7, 1, &[1, 2], &[], 105).unwrap();
+            im.add(crate::prompt_imprint::key_of(&[1, 2]), 1, &[1, 2], &[], 105)
+                .unwrap();
         }
         NULL_CLOCK.with(|c| c.set(true));
         let _ = s.lookup(&PROMPT, 7, &[5], &[], &[]);
         assert!(s.keep(&PROMPT, 5, std::ptr::null_mut(), &[], &[]));
         NULL_CLOCK.with(|c| c.set(false));
-        assert!(s.imprint().unwrap().has(7));
+        assert!(
+            s.imprint()
+                .unwrap()
+                .has(crate::prompt_imprint::key_of(&[1, 2]))
+        );
         assert_eq!(fake.0.borrow().disk_forgets, 0);
         assert_eq!(fake.0.borrow().writes, 0);
         rm_tree(&root);
@@ -506,7 +516,11 @@ mod tests {
             "the other identity swept"
         );
         assert_eq!(fake.0.borrow().writes, 1);
-        assert!(s.imprint().unwrap().has(crate::prompt_imprint::key_of(&PROMPT[..6])));
+        assert!(
+            s.imprint()
+                .unwrap()
+                .has(crate::prompt_imprint::key_of(&PROMPT[..6]))
+        );
         rm_tree(&root);
     }
 
@@ -524,19 +538,29 @@ mod tests {
         let mut s = learned_store(&root, 1, 1 << 20, &fake, 100, space_free);
         {
             let im = s.imprint_mut().unwrap();
-            im.add(7, 1, &[1, 2], &[], 100).unwrap();
-            im.add(8, 1, &[3, 4], &[], 100).unwrap();
-            put(&im.dir, &format!("{:016x}.bin", 8u64), 100);
+            let k1 = crate::prompt_imprint::key_of(&[1, 2]);
+            let k2 = crate::prompt_imprint::key_of(&[3, 4]);
+            im.add(k1, 1, &[1, 2], &[], 100).unwrap();
+            im.add(k2, 1, &[3, 4], &[], 100).unwrap();
+            put(&im.dir, &format!("{k2:016x}.bin"), 100);
         }
         let scratch_bytes = s.imprint().unwrap().index_scratch_bytes().unwrap();
-        AVAILABLE.store(100 + 105 + 256 + 24 + scratch_bytes - 150, Ordering::Relaxed);
+        AVAILABLE.store(
+            100 + 105 + 256 + 24 + scratch_bytes - 150,
+            Ordering::Relaxed,
+        );
         let _ = s.lookup(&PROMPT, 7, &[5], &[], &[]);
         assert!(s.keep(&PROMPT, 5, std::ptr::null_mut(), &[], &[]));
         let im = s.imprint().unwrap();
-        assert!(im.has(7) && im.has(8));
+        let k1 = crate::prompt_imprint::key_of(&[1, 2]);
+        let k2 = crate::prompt_imprint::key_of(&[3, 4]);
+        assert!(im.has(k1) && im.has(k2));
         assert_eq!(fake.0.borrow().disk_forgets, 0);
         assert_eq!(fake.0.borrow().writes, 0);
-        assert_eq!(crate::prompt_cache::single_reclaim(&im.dir, 8).unwrap(), 100);
+        assert_eq!(
+            crate::prompt_cache::single_reclaim(&im.dir, k2).unwrap(),
+            100
+        );
         rm_tree(&root);
     }
 
@@ -607,4 +631,3 @@ mod tests {
         }
     }
 }
-

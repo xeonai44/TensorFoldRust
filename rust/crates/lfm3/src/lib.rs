@@ -11,6 +11,7 @@ pub mod config;
 pub mod cuda_host;
 pub mod cuda_snap;
 pub mod cuda_weights;
+pub mod forward_host;
 pub mod greedy;
 pub mod image;
 pub mod image_fill;

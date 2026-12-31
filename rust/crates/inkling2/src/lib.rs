@@ -73,10 +73,14 @@ pub mod experts;
 pub mod proj_group;
 pub mod dspark_fold;
 pub mod dspark_head;
+#[cfg(test)]
+mod prefill_chunks_test;
 pub mod loop_graphs;
 pub mod loop_engine;
 pub mod loop_backend;
 pub mod dspark_lanes;
+pub mod explain;
 pub mod host_gpu;
 pub mod host_profile;
+pub mod mini_attention_plan;
 pub mod stage_prof;

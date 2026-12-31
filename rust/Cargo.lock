@@ -2195,6 +2195,7 @@ dependencies = [
  "serde_json",
  "tensorfold-core",
  "tensorfold-lanes",
+ "tensorfold-liquid",
 ]
 
 [[package]]
