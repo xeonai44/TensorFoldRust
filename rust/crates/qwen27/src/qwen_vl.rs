@@ -5,5 +5,8 @@
 pub mod config;
 pub mod geometry;
 pub mod grid;
+pub mod reference;
+pub mod shards;
 pub mod video;
+pub mod weights;
 pub use config::{Config, ConfigError};

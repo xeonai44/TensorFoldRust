@@ -6,7 +6,10 @@
 //! overlap and the upstream host test. Device `projKv`/`absorbOne`/role
 //! absorption and CUDA copies stay device gaps.
 
-use crate::cuda_mtp_memory::MOST_VERIFY;
+use tensorfold_lanes::backend::{Dtype, Space};
+use tensorfold_lanes::drafter::Absorb;
+
+use crate::cuda_mtp_memory::{MOST_VERIFY, MOST_WINDOW};
 
 /// Rows a window runs at most (`cuda_engine.most_verify`).
 pub const MAX_ROWS: usize = MOST_VERIFY;
@@ -68,6 +71,37 @@ pub fn batch_proposal_needed(
     proposal_needed(prompt, requested, start, rows, prompt_len) && (!prompt || rows == 1)
 }
 
+/// Whether the round's absorbs run in one batch pass: the switch on, two or
+/// more items (at most `max_rows`), no prompt chunks, every item live on
+/// device bf16 rows, rows within `max_rows` (and a chain at most
+/// `most_window`), and distinct streams.
+///
+/// Upstream: `cuda_draft_absorb.zig:41  pub fn batches`.
+#[must_use]
+pub fn batches(enabled: bool, items: &[Absorb<'_, '_>]) -> bool {
+    if !enabled || items.len() < 2 || items.len() > MAX_ROWS {
+        return false;
+    }
+    for (i, it) in items.iter().enumerate() {
+        if it.prompt || it.features.space != Space::Device || it.features.dtype != Dtype::Bf16 {
+            return false;
+        }
+        let n = match it.rows {
+            Some(rs) => rs.len(),
+            None => it.features.rows as usize,
+        };
+        if n > MAX_ROWS || (it.rows.is_some() && n > MOST_WINDOW) {
+            return false;
+        }
+        for prior in &items[..i] {
+            if prior.stream == it.stream {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// The fields of `lanes.drafter.Absorb` that `batchProposalAllowed` reads
 /// (the raw stream pointer is represented by its `prompt_len`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,13 +121,7 @@ pub struct AbsorbRows {
 pub fn batch_proposal_allowed(items: &[AbsorbRows]) -> bool {
     for it in items {
         let rows = it.rows.unwrap_or(it.features_rows as usize);
-        if !batch_proposal_needed(
-            it.prompt,
-            it.propose,
-            it.start,
-            rows,
-            it.prompt_len,
-        ) {
+        if !batch_proposal_needed(it.prompt, it.propose, it.start, rows, it.prompt_len) {
             return false;
         }
     }
@@ -230,5 +258,77 @@ mod tests {
             normalized_range(10, 10, 5, 10)
         );
         assert_eq!(None, normalized_range(u64::MAX, 1, 0, 1));
+    }
+
+    /// Mirrors `cuda_draft_absorb_test.zig:11  test "batched absorb: only with the switch, two or more distinct streams, every one live on device bf16 rows"`.
+    #[test]
+    fn batched_absorb_requires_the_switch_distinct_streams_and_live_device_bf16_rows() {
+        use tensorfold_lanes::backend::Features;
+        use tensorfold_lanes::stream::Stream;
+        fn item(stream: *mut Stream<'static>, n: u32, prompt: bool) -> Absorb<'static, 'static> {
+            Absorb {
+                stream,
+                features: Features {
+                    space: Space::Device,
+                    dtype: Dtype::Bf16,
+                    buffer: 0x1000,
+                    offset: 40,
+                    rows: n,
+                    row_bytes: 64,
+                    device: 0,
+                    ready: None,
+                    normalized: None,
+                },
+                start: 40,
+                follow: &[],
+                rows: None,
+                prompt,
+                propose: false,
+                offered: 0,
+            }
+        }
+        let streams: Vec<*mut Stream<'static>> = (0..16)
+            .map(|i| ((i + 1) * 0x1000) as *mut Stream<'static>)
+            .collect();
+        let many: Vec<Absorb<'static, 'static>> = (0..16)
+            .map(|i| item(streams[i], (i % 17) as u32, false))
+            .collect();
+        for n in [4usize, 8, 16] {
+            assert!(batches(true, &many[..n]));
+            assert!(!batches(false, &many[..n]));
+        }
+        assert!(!batches(true, &many[..1]));
+        let four = |prompt_index: Option<usize>, space: Space, rows_override: Option<u32>| {
+            (0..4)
+                .map(|i| {
+                    let mut it = item(streams[i], i as u32, Some(i) == prompt_index);
+                    it.features.space = space;
+                    if let Some(n) = rows_override {
+                        it.features.rows = n;
+                    }
+                    it
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut mixed = four(Some(2), Space::Device, None);
+        assert!(!batches(true, &mixed));
+        mixed[2].prompt = false;
+        assert!(batches(true, &mixed));
+        let mut twice = four(None, Space::Device, None);
+        twice[3].stream = twice[1].stream;
+        assert!(!batches(true, &twice));
+        let host = four(None, Space::Host, None);
+        assert!(!batches(true, &host));
+        let wide = four(None, Space::Device, Some(200));
+        assert!(!batches(true, &wide));
+        // port-added: a chain row slice longer than most_window refuses
+        let long_rows = vec![0u32; 65];
+        let mut chain = four(None, Space::Device, None);
+        chain[0].rows = Some(&long_rows);
+        assert!(!batches(true, &chain));
+        let ok_rows = vec![0u32; 64];
+        let mut chain_ok = four(None, Space::Device, None);
+        chain_ok[0].rows = Some(&ok_rows);
+        assert!(batches(true, &chain_ok));
     }
 }

@@ -16,6 +16,14 @@ impl Table {
         Table::default()
     }
 
+    /// An empty table with room for `n` keys before its first allocation.
+    #[must_use]
+    pub fn with_capacity(n: usize) -> Table {
+        Table {
+            slots: Vec::with_capacity(n),
+        }
+    }
+
     /// Upstream: `get`.
     pub fn get(&self, key: i64) -> Option<f64> {
         if key < 0 || key as usize >= self.slots.len() {

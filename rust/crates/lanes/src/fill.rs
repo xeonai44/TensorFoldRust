@@ -18,6 +18,8 @@ pub struct Proposal {
 pub struct Branches {
     pub tokens: Vec<u32>,
     pub parents: Vec<i32>,
+    /// Whether Recall's record gave each row (fill.zig:12 recalled).
+    pub recalled: Vec<bool>,
 }
 
 /// Distinct continuations of the context's last n tokens (n from `longest` down to
@@ -82,6 +84,7 @@ pub struct Trunk<'a> {
 pub fn graft(trunk: Trunk<'_>, proposals: &[Proposal], budget: usize) -> Branches {
     let mut tokens: Vec<u32> = Vec::new();
     let mut parents: Vec<i32> = Vec::new();
+    let mut recalled: Vec<bool> = Vec::new();
     let mut order: Vec<usize> = (0..proposals.len()).collect();
     order.sort_by(|&a, &b| {
         proposals[b]
@@ -111,11 +114,32 @@ pub fn graft(trunk: Trunk<'_>, proposals: &[Proposal], budget: usize) -> Branche
             }
             tokens.push(t);
             parents.push(at);
+            recalled.push(proposals[pi].recalled);
             at = (first + tokens.len() - 1) as i32;
             on_trunk = false;
         }
     }
-    Branches { tokens, parents }
+    Branches {
+        tokens,
+        parents,
+        recalled,
+    }
+}
+
+/// The stream's own candidates, then Recall's that no own candidate equals:
+/// own context wins ties (fill.zig:100 `merge`).
+pub fn merge(own: &[Proposal], recalled: &[Proposal]) -> Vec<Proposal> {
+    if recalled.is_empty() {
+        return own.to_vec();
+    }
+    let mut out: Vec<Proposal> = own.to_vec();
+    for r in recalled {
+        if own.iter().any(|p| p.tokens == r.tokens) {
+            continue;
+        }
+        out.push(r.clone());
+    }
+    out
 }
 
 fn ranked(trunk: Trunk<'_>, level: usize, t: u32) -> bool {
