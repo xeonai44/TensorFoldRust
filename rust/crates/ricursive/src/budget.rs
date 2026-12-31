@@ -7,10 +7,126 @@ use crate::config::{self, Config};
 use crate::dflash2_config;
 use crate::state;
 
+/// One budget for every cache a load holds.
+///
+/// Upstream: `budget.zig:7  pub const Ledger` (re-exported from
+/// `families/llama/budget.zig:24`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ledger {
+    pub limit: u64,
+    pub held: u64,
+}
+
+impl Ledger {
+    /// Whether `bytes` more fit now.
+    ///
+    /// Upstream: `llama/budget.zig:28  pub fn fits`.
+    #[must_use]
+    pub fn fits(&self, bytes: u64) -> bool {
+        self.held + bytes <= self.limit
+    }
+
+    /// Take `bytes` (the caller has checked `fits`).
+    ///
+    /// Upstream: `llama/budget.zig:32  pub fn take`.
+    pub fn take(&mut self, bytes: u64) {
+        assert!(self.fits(bytes));
+        self.held += bytes;
+    }
+
+    /// Give `bytes` back.
+    ///
+    /// Upstream: `llama/budget.zig:37  pub fn give`.
+    pub fn give(&mut self, bytes: u64) {
+        self.held -= bytes;
+    }
+
+    /// Bytes left.
+    ///
+    /// Upstream: `llama/budget.zig:41  pub fn left`.
+    #[must_use]
+    pub fn left(&self) -> u64 {
+        self.limit - self.held
+    }
+}
+
+/// The admission refusals (`error.LaneMemory`, and a host `prepare` refusal).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmitError {
+    LaneMemory,
+    PrepareFailed,
+}
+
+impl std::fmt::Display for AdmitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AdmitError::LaneMemory => f.write_str("LaneMemory"),
+            AdmitError::PrepareFailed => f.write_str("PrepareFailed"),
+        }
+    }
+}
+
+impl std::error::Error for AdmitError {}
+
+/// What admission asks of the caller's cache plan: growth, kept-state trimming
+/// and preparation (upstream `llama/budget.zig:47  pub fn admitStream`'s
+/// `anytype h`). Methods default to a plan with no growth or kept states.
+pub trait Admission {
+    /// Bytes a growth copy needs during preparation.
+    fn growth(&self) -> u64 {
+        0
+    }
+    /// Shed up to `bytes` of kept states when the peak does not fit.
+    fn shed(&mut self, _bytes: u64) {}
+    /// Bytes the restore entry holds.
+    fn restore_bytes(&self) -> u64 {
+        0
+    }
+    /// Drop the restore entry.
+    fn drop_restore(&mut self) {}
+    /// Trim kept states to `bytes` of room.
+    fn trim(&mut self, _bytes: u64) {}
+    /// Allocate the stream's caches and growth copies.
+    fn prepare(&mut self) -> Result<(), AdmitError> {
+        Ok(())
+    }
+}
+
+/// A stream's admission inside the limit: peak checked, kept states (and an
+/// unfitting restore) trimmed, then made.
+///
+/// Upstream: `budget.zig:9  pub const admitStream` (re-exported from
+/// `families/llama/budget.zig:47`).
+///
+/// # Errors
+/// [`AdmitError::LaneMemory`] when the need and growth peak do not fit after
+/// shedding; the plan's own `prepare` refusal, with `need` given back.
+pub fn admit_stream<H: Admission>(l: &mut Ledger, need: u64, h: &mut H) -> Result<(), AdmitError> {
+    let mut peak = h.growth();
+    if !l.fits(need + peak) {
+        h.shed(need + peak);
+        peak = h.growth();
+    }
+    if !l.fits(need + peak) {
+        return Err(AdmitError::LaneMemory);
+    }
+    let room = l.left() - need - peak;
+    if h.restore_bytes() > room {
+        h.drop_restore();
+    }
+    h.trim(room);
+    l.take(need);
+    if let Err(e) = h.prepare() {
+        l.give(need);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// A stream's ledger bytes from admission to release: its caches, and its
 /// drafter ring if it drafts.
 ///
-/// Upstream: `budget.zig:13  pub fn charge`.
+/// Upstream: `budget.zig:12  pub fn charge`.
 #[must_use]
 pub fn charge(c: &Config, capacity: usize, drafts: bool, ring: u64) -> u64 {
     state::cache_bytes(c, capacity) as u64 + if drafts { ring } else { 0 }
@@ -19,7 +135,7 @@ pub fn charge(c: &Config, capacity: usize, drafts: bool, ring: u64) -> u64 {
 /// The longest context whose stream (its caches and logits row) fits in `bytes`,
 /// at most `most`.
 ///
-/// Upstream: `budget.zig:18  pub fn longest`.
+/// Upstream: `budget.zig:17  pub fn longest`.
 #[must_use]
 pub fn longest(c: &Config, bytes: u64, most: usize) -> usize {
     if state::cache_bytes(c, 2) as u64 > bytes {
@@ -41,7 +157,7 @@ pub fn longest(c: &Config, bytes: u64, most: usize) -> usize {
 /// The longest context whose first stream fits in `bytes` with its drafter ring
 /// (`ring`; 0 without a drafter).
 ///
-/// Upstream: `budget.zig:31  pub fn longestDrafted`.
+/// Upstream: `budget.zig:29  pub fn longestDrafted`.
 #[must_use]
 pub fn longest_drafted(c: &Config, bytes: u64, ring: u64, most: usize) -> usize {
     if ring > bytes {
