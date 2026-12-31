@@ -17,6 +17,9 @@ pub mod state;
 pub mod store;
 pub mod weights;
 
+#[cfg(all(test, target_os = "macos"))]
+mod weights_indexer;
+
 #[cfg(test)]
 mod family_root {
     //! The family root (upstream kimi_k3.zig, 19 lines): the module index
