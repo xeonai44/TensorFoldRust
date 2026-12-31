@@ -89,6 +89,8 @@ pub mod lane_host_load;
 pub mod lane_host_memory;
 pub mod lane_host_myelin;
 pub mod lane_prompt_only;
+pub mod lane_prompt_complete;
+pub mod lane_host_explore_host;
 pub mod lane_thread;
 pub mod lane_host_prefix;
 pub mod lane_host_score;
