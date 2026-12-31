@@ -5,8 +5,11 @@
 
 pub mod checks;
 pub mod config;
+pub mod cuda_weights;
 pub mod engine;
 pub mod head;
+pub mod metal_batch;
+pub mod metal_weights;
 pub mod model;
 pub mod names;
 pub mod score;
