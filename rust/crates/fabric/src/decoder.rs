@@ -250,6 +250,21 @@ fn check(
     Ok(())
 }
 
+/// `h` is `layer`'s next frame: it starts at `next`, its rows stay inside
+/// the layer and its bytes are exactly theirs (upstream decoder.zig:135
+/// `frameFits`).
+#[must_use]
+pub fn frame_fits(layer: &manifest::Layer, next: u64, h: &wire::Header) -> bool {
+    if h.row_start != next
+        || h.row_start > layer.rows()
+        || h.rows == 0
+        || h.rows > layer.rows() - h.row_start
+    {
+        return false;
+    }
+    h.rows.checked_mul(layer.row_bytes()) == Some(h.nbytes)
+}
+
 /// PULL every frame in order, each frame's rows into the sink, the CRC
 /// checked when the open asked (upstream decoder.zig:95 frames — the
 /// per-layer next counters, the row/bytes gates, the corrupt refusal).
@@ -281,10 +296,7 @@ fn frames(
             return Err(DecodeError::Protocol);
         };
         let layer = &m.layers[at];
-        if h.row_start != next[at] || h.rows == 0 || h.row_start + h.rows > layer.rows() {
-            return Err(DecodeError::Protocol);
-        }
-        if h.nbytes != h.rows * layer.row_bytes() {
+        if !frame_fits(layer, next[at], &h) {
             return Err(DecodeError::Protocol);
         }
         let payload = reply_body(client, &h);
@@ -406,6 +418,46 @@ mod tests {
         fn reply_body(&mut self, _nbytes: usize) -> Vec<u8> {
             self.last_body.clone()
         }
+    }
+
+    #[test]
+    fn handoff_frames_refuse_rows_past_the_layer_or_bytes_not_theirs_and_no_sum_can_wrap() {
+        // upstream decoder.zig:147's test
+        let layer = manifest::Layer {
+            index: 0,
+            kind: manifest::Kind::Attention,
+            shape: vec![4, 8],
+            dims: vec![manifest::Dim::Block, manifest::Dim::HeadDim],
+            dtype: manifest::Dtype::Bfloat16,
+            heads: 0,
+            total_heads: 0,
+            head_size: 0,
+            latent_size: 0,
+            rope_size: 0,
+        };
+        let ok = wire::Header {
+            kind: wire::Kind::Data,
+            handoff: [0; 16],
+            frame: 0,
+            frames: 2,
+            layer: 0,
+            flags: 0,
+            row_start: 2,
+            rows: 2,
+            nbytes: 32,
+            crc: 0,
+        };
+        assert!(frame_fits(&layer, 2, &ok));
+        let mut h = ok;
+        h.rows = u64::MAX - 1; // row_start + rows would wrap past 2^64
+        assert!(!frame_fits(&layer, 2, &h));
+        let mut h = ok;
+        h.rows = 3;
+        assert!(!frame_fits(&layer, 2, &h));
+        let mut h = ok;
+        h.nbytes = 31;
+        assert!(!frame_fits(&layer, 2, &h));
+        assert!(!frame_fits(&layer, 1, &ok));
     }
 
     fn test_export() -> Export {

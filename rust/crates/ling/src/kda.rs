@@ -1,10 +1,12 @@
 //! Ling KDA mixer: k3_kda job (conv, gates, delta, RMS). D=128, 4 taps; host
 //! formula plus GPU check.
 //!
-//! Port of `zig/src/families/ling/kda.zig` (490 lines). The fixture bytes are
+//! Port of `zig/src/families/ling/kda.zig` (490 lines) and its exact-pool
+//! host walk (`kda_exact_pool_test.zig`, 93 lines). The fixture bytes are
 //! copied byte-identically from upstream. `Shape.of`'s `config.zig` parser
-//! and the GGUF worker-pool parallel entry point remain gaps; the serial
-//! `mix`, `mix_state` and `mix_f64` formulas are complete.
+//! remains a gap; the serial `mix`, `mix_state` and `mix_f64` formulas and the
+//! pool entry point `mix_state_on_pool` (over the port's sequential worker
+//! pool) are complete.
 
 pub const DIM: usize = 128;
 pub const TAPS: usize = 4;
@@ -101,6 +103,8 @@ fn mix_f32_range(
     shape: Shape,
     rows: u32,
     windows: &mut [[f32; 3]],
+    h_lo: usize,
+    h_hi: usize,
 ) {
     let w = shape.width() as usize;
     let scale: f32 = Q_SCALE;
@@ -108,7 +112,7 @@ fn mix_f32_range(
     let eps: f32 = shape.eps;
 
     for r in 0..rows as usize {
-        for h in 0..shape.heads as usize {
+        for h in h_lo..h_hi {
             let mut q = [0f32; DIM];
             let mut k = [0f32; DIM];
             let mut v = [0f32; DIM];
@@ -120,11 +124,7 @@ fn mix_f32_range(
             };
             for d in 0..DIM {
                 let ch_base = h * DIM + d;
-                for (part, slot, cw) in [
-                    (0usize, 0usize, conv_q),
-                    (1, 1, conv_k),
-                    (2, 2, conv_v),
-                ] {
+                for (part, slot, cw) in [(0usize, 0usize, conv_q), (1, 1, conv_k), (2, 2, conv_v)] {
                     let ch = part * w + ch_base;
                     let x = proj[r * 3 * w + ch];
                     let win = windows[ch];
@@ -180,10 +180,8 @@ fn mix_f32_range(
             let rstd = 1.0 / (var_o / DIM as f32 + eps).sqrt();
             for v_i in 0..DIM {
                 let g2v = sig_f32(g2[r * w + h * DIM + v_i]);
-                y[r * w + h * DIM + v_i] = maybe_round_f32(
-                    o[v_i] * rstd * o_norm[v_i] * g2v,
-                    to_bf16,
-                );
+                y[r * w + h * DIM + v_i] =
+                    maybe_round_f32(o[v_i] * rstd * o_norm[v_i] * g2v, to_bf16);
             }
         }
     }
@@ -225,11 +223,7 @@ fn mix_f64_range(
             };
             for d in 0..DIM {
                 let ch_base = h * DIM + d;
-                for (part, slot, cw) in [
-                    (0usize, 0usize, conv_q),
-                    (1, 1, conv_k),
-                    (2, 2, conv_v),
-                ] {
+                for (part, slot, cw) in [(0usize, 0usize, conv_q), (1, 1, conv_k), (2, 2, conv_v)] {
                     let ch = part * w + ch_base;
                     let x = f64::from(proj[r * 3 * w + ch]);
                     let win = windows[ch];
@@ -285,8 +279,7 @@ fn mix_f64_range(
             let rstd = 1.0 / (var_o / DIM as f64 + eps).sqrt();
             for v_i in 0..DIM {
                 let g2v = sig_f64(f64::from(g2[r * w + h * DIM + v_i]));
-                y[r * w + h * DIM + v_i] =
-                    o[v_i] * rstd * f64::from(o_norm[v_i]) * g2v;
+                y[r * w + h * DIM + v_i] = o[v_i] * rstd * f64::from(o_norm[v_i]) * g2v;
             }
         }
     }
@@ -321,8 +314,24 @@ pub fn mix(
     }
     let mut windows = vec![[0f32; 3]; 3 * shape.width() as usize];
     mix_f32_range(
-        true, y, s_state, proj, fgate, braw, g2, conv_q, conv_k, conv_v, a_log, dt_bias, o_norm,
-        shape, rows, &mut windows,
+        true,
+        y,
+        s_state,
+        proj,
+        fgate,
+        braw,
+        g2,
+        conv_q,
+        conv_k,
+        conv_v,
+        a_log,
+        dt_bias,
+        o_norm,
+        shape,
+        rows,
+        &mut windows,
+        0,
+        shape.heads as usize,
     );
     Ok(())
 }
@@ -360,8 +369,73 @@ pub fn mix_state(
         return Err(Error::KdaHistoryShape);
     }
     mix_f32_range(
-        true, y, s_state, proj, fgate, braw, g2, conv_q, conv_k, conv_v, a_log, dt_bias, o_norm,
-        shape, rows, history,
+        true,
+        y,
+        s_state,
+        proj,
+        fgate,
+        braw,
+        g2,
+        conv_q,
+        conv_k,
+        conv_v,
+        a_log,
+        dt_bias,
+        o_norm,
+        shape,
+        rows,
+        history,
+        0,
+        shape.heads as usize,
+    );
+    Ok(())
+}
+
+/// Incremental KDA parallelized across independent heads through the GGUF
+/// worker pool; byte-equal to [`mix_state`]. Upstream dispatches one head per
+/// pool claim (`kda.zig:178  mixStateOnPool`); this port's pool runs each job
+/// on the caller in the same head order, so the bytes match exactly.
+///
+/// Upstream: `kda.zig:178  pub fn mixStateOnPool`.
+///
+/// # Errors
+/// [`Error::KdaWidthTooWide`] over 2048 wide or
+/// [`Error::KdaHistoryShape`] for a history not `3 * width`.
+#[allow(clippy::too_many_arguments)]
+pub fn mix_state_on_pool(
+    pool: &crate::cpu_gguf_pool::Pool,
+    y: &mut [f32],
+    s_state: &mut [f32],
+    proj: &[f32],
+    fgate: &[f32],
+    braw: &[f32],
+    g2: &[f32],
+    conv_q: &[f32],
+    conv_k: &[f32],
+    conv_v: &[f32],
+    a_log: &[f32],
+    dt_bias: &[f32],
+    o_norm: &[f32],
+    shape: Shape,
+    rows: u32,
+    history: &mut [[f32; 3]],
+) -> Result<(), Error> {
+    if shape.width() > MAX_WIDTH {
+        return Err(Error::KdaWidthTooWide);
+    }
+    if history.len() != 3 * shape.width() as usize {
+        return Err(Error::KdaHistoryShape);
+    }
+    pool.run_heads(
+        &mut (),
+        |_, h_lo, h_hi| {
+            mix_f32_range(
+                true, y, s_state, proj, fgate, braw, g2, conv_q, conv_k, conv_v, a_log, dt_bias,
+                o_norm, shape, rows, history, h_lo, h_hi,
+            );
+        },
+        shape.heads as usize,
+        1,
     );
     Ok(())
 }
@@ -395,8 +469,21 @@ pub fn mix_f64(
     }
     let mut windows = vec![[0f64; 3]; 3 * shape.width() as usize];
     mix_f64_range(
-        y, s_state, proj, fgate, braw, g2, conv_q, conv_k, conv_v, a_log, dt_bias, o_norm, shape,
-        rows, &mut windows,
+        y,
+        s_state,
+        proj,
+        fgate,
+        braw,
+        g2,
+        conv_q,
+        conv_k,
+        conv_v,
+        a_log,
+        dt_bias,
+        o_norm,
+        shape,
+        rows,
+        &mut windows,
     );
     Ok(())
 }
@@ -432,13 +519,39 @@ mod tests {
         assert!(s.width() > MAX_WIDTH);
         assert_eq!(
             mix(
-                &mut [], &mut [], &[], &[], &[], &[], &[], &[], &[], &[], &[], &[], s, 1
+                &mut [],
+                &mut [],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                s,
+                1
             ),
             Err(Error::KdaWidthTooWide)
         );
         assert_eq!(
             mix_f64(
-                &mut [], &mut [], &[], &[], &[], &[], &[], &[], &[], &[], &[], &[], s, 1
+                &mut [],
+                &mut [],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                s,
+                1
             ),
             Err(Error::KdaWidthTooWide)
         );
@@ -530,6 +643,8 @@ mod tests {
             s,
             rows,
             &mut windows_math,
+            0,
+            s.heads as usize,
         );
         let k = 16i32;
         let ratio = mix_math_ratio(&want, &got_math, w, rows, k);
@@ -548,8 +663,20 @@ mod tests {
         let mut rate_shape = s;
         rate_shape.stored_rate = true;
         mix(
-            &mut stored_y, &mut stored_s, &proj, &fgate, &braw, &g2, &conv_q, &conv_k, &conv_v,
-            &rates, &dt_bias, &o_norm, rate_shape, rows,
+            &mut stored_y,
+            &mut stored_s,
+            &proj,
+            &fgate,
+            &braw,
+            &g2,
+            &conv_q,
+            &conv_k,
+            &conv_v,
+            &rates,
+            &dt_bias,
+            &o_norm,
+            rate_shape,
+            rows,
         )
         .unwrap();
         assert_eq!(
@@ -626,5 +753,127 @@ mod tests {
     #[test]
     fn mixf64_matches_oracle_kda_inner_py_on_tiny_16_heads_x_4_rows() {
         check_oracle(DUMP_H16_R4);
+    }
+    /// Mirrors `kda_exact_pool_test.zig:88` "exact KDA pools preserve output
+    /// state and history with uneven head counts" over `checkPoolHeads` (:11).
+    #[test]
+    fn exact_kda_pools_preserve_output_state_and_history_with_uneven_head_counts() {
+        use crate::cpu_gguf_pool::Pool;
+
+        fn check_pool_heads(heads: u32) {
+            let s = Shape::new(heads, -5.0, 1e-6);
+            let w = s.width() as usize;
+            let max_rows: usize = 4;
+            let mut proj = vec![0f32; max_rows * 3 * w];
+            let mut fgate = vec![0f32; max_rows * w];
+            let mut braw = vec![0f32; max_rows * s.heads as usize];
+            let mut g2 = vec![0f32; max_rows * w];
+            let mut cq = vec![0f32; w * TAPS];
+            let mut ck = vec![0f32; w * TAPS];
+            let mut cv = vec![0f32; w * TAPS];
+            let a_log: [f32; 16] = std::array::from_fn(|i| 0.5 + i as f32 / 20.0);
+            let mut dt = vec![0f32; w];
+            let mut on = [0f32; DIM];
+            fn pat(v: &mut [f32], m: i32, half: i32, den: f32) {
+                for (i, x) in v.iter_mut().enumerate() {
+                    *x = ((i as i32 % m) - half) as f32 / den;
+                }
+            }
+            pat(&mut proj, 29, 14, 19.0);
+            pat(&mut fgate, 23, 11, 17.0);
+            pat(&mut braw, 17, 8, 13.0);
+            pat(&mut g2, 19, 9, 11.0);
+            pat(&mut cq, 13, 6, 21.0);
+            pat(&mut ck, 15, 7, 23.0);
+            pat(&mut cv, 11, 5, 17.0);
+            pat(&mut dt, 7, 3, 10.0);
+            for (i, x) in on.iter_mut().enumerate() {
+                *x = 0.75 + (i % 9) as f32 / 16.0;
+            }
+            let mut init_s = vec![0f32; s.heads as usize * DIM * DIM];
+            pat(&mut init_s, 31, 15, 64.0);
+            let mut init_hist = vec![[0f32; 3]; 3 * w];
+            for (i, h) in init_hist.iter_mut().enumerate() {
+                let g = |off: usize| (((i + off) as i32 % 13) - 6) as f32 / 15.0;
+                h[0] = g(0);
+                h[1] = g(3);
+                h[2] = g(7);
+            }
+            for rows in [1u32, 4] {
+                let mut want_y = vec![0f32; rows as usize * w];
+                let mut want_s = init_s.clone();
+                let mut want_hist = init_hist.clone();
+                mix_state(
+                    &mut want_y,
+                    &mut want_s,
+                    &proj[..rows as usize * 3 * w],
+                    &fgate[..rows as usize * w],
+                    &braw[..rows as usize * s.heads as usize],
+                    &g2[..rows as usize * w],
+                    &cq,
+                    &ck,
+                    &cv,
+                    &a_log[..s.heads as usize],
+                    &dt,
+                    &on,
+                    s,
+                    rows,
+                    &mut want_hist,
+                )
+                .unwrap();
+                for threads in [2usize, 3, 4, 8] {
+                    let pool = Pool::create(threads).unwrap();
+                    let mut got_y = vec![f32::NAN; rows as usize * w];
+                    let mut got_s = init_s.clone();
+                    let mut got_hist = init_hist.clone();
+                    mix_state_on_pool(
+                        &pool,
+                        &mut got_y,
+                        &mut got_s,
+                        &proj[..rows as usize * 3 * w],
+                        &fgate[..rows as usize * w],
+                        &braw[..rows as usize * s.heads as usize],
+                        &g2[..rows as usize * w],
+                        &cq,
+                        &ck,
+                        &cv,
+                        &a_log[..s.heads as usize],
+                        &dt,
+                        &on,
+                        s,
+                        rows,
+                        &mut got_hist,
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        want_y.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                        got_y.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                        "heads {heads} rows {rows} threads {threads} y"
+                    );
+                    assert_eq!(
+                        want_s.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                        got_s.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                        "heads {heads} rows {rows} threads {threads} state"
+                    );
+                    assert_eq!(
+                        want_hist
+                            .iter()
+                            .flatten()
+                            .map(|v| v.to_bits())
+                            .collect::<Vec<_>>(),
+                        got_hist
+                            .iter()
+                            .flatten()
+                            .map(|v| v.to_bits())
+                            .collect::<Vec<_>>(),
+                        "heads {heads} rows {rows} threads {threads} history"
+                    );
+                }
+            }
+        }
+
+        for heads in [5u32, 16] {
+            check_pool_heads(heads);
+        }
     }
 }
