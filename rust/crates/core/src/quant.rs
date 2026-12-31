@@ -18,3 +18,8 @@ pub mod nvfp4;
 pub mod slice;
 pub mod types;
 pub mod widen;
+
+#[cfg(test)]
+mod exact_test;
+#[cfg(test)]
+mod mlx_checkpoint_test;
