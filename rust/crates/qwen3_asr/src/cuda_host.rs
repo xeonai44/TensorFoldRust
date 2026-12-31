@@ -1,7 +1,10 @@
 //! Host admission/sizing arithmetic of `zig/src/families/qwen3_asr/cuda/{model,tower}.zig`.
 //!
 //! Ports the host-portable parts that run before any CUDA call:
-//! - `cuda/model.zig:29  spec`-free option admission in `Model.load` (`:60-62`):
+//! - `cuda/model.zig:26  spec`: the Qwen3 spec of the checkpoint's text config
+//!   (tied, as the loader checks; the unported `q3.config.Spec` is now
+//!   `tensorfold_qwen3::config::Spec`);
+//! - `cuda/model.zig:60-62` option admission in `Model.load`:
 //!   the 512-aligned cache capacity (`qwen3/cuda/lm.zig:13 chunk_keys`), context
 //!   ceiling, pass/head row bounds, and `Model.pass`'s per-pass bounds (`:146-150`);
 //! - `cuda/tower.zig:46-49` convex-column scratch sizing through `store.tapsLd`
@@ -14,6 +17,29 @@ use crate::store;
 
 /// Keys one attention chunk holds (`zig/src/families/qwen3/cuda/lm.zig:13`).
 pub const CHUNK_KEYS: usize = 512;
+
+/// The Qwen3 spec of the checkpoint's text config: tied, as the loader checks.
+///
+/// Upstream: `cuda/model.zig:26  pub fn spec(t: cfg.Text) q3.config.Spec`.
+/// Labelled adaptation: `eps` widens the f32 config value to f64 (`@floatCast`/
+/// widening upstream) and `tied` is always true, as the loader's tied-head
+/// check requires.
+#[must_use]
+pub fn spec(t: Text) -> tensorfold_qwen3::config::Spec {
+    tensorfold_qwen3::config::Spec {
+        layers: t.layers,
+        hidden: t.hidden,
+        heads: t.heads,
+        kv_heads: t.kv_heads,
+        head_dim: t.head_dim,
+        inter: t.intermediate,
+        vocab: t.vocab,
+        eps: f64::from(t.eps),
+        theta: t.theta,
+        max_positions: t.context,
+        tied: true,
+    }
+}
 
 /// The `Model`/`Options` row knobs relevant to host admission
 /// (`cuda/model.zig:18`). `group` defaults to 16; `head_rows` defaults to 1.
@@ -193,6 +219,39 @@ mod tests {
             positions: 1500,
             conv_chunks: 500,
         }
+    }
+
+    /// Port-added: `cuda/model.zig:26 spec` maps every text field and pins
+    /// `tied = true`; `eps` widens the f32 value to f64 exactly.
+    #[test]
+    fn model_spec_maps_the_text_config_and_ties_the_head() {
+        let t = Text {
+            hidden: 1024,
+            layers: 28,
+            heads: 16,
+            kv_heads: 8,
+            head_dim: 128,
+            intermediate: 3072,
+            vocab: 151936,
+            eps: 1e-6,
+            theta: 1e6,
+            context: 65536,
+        };
+        let s = spec(t);
+        assert_eq!(s.layers, 28);
+        assert_eq!(s.hidden, 1024);
+        assert_eq!(s.heads, 16);
+        assert_eq!(s.kv_heads, 8);
+        assert_eq!(s.head_dim, 128);
+        assert_eq!(s.inter, 3072);
+        assert_eq!(s.vocab, 151936);
+        assert_eq!(s.eps, f64::from(1e-6f32));
+        assert_eq!(s.theta, 1e6);
+        assert_eq!(s.max_positions, 65536);
+        assert!(s.tied);
+        let other = spec(Text { eps: 1e-5, ..t });
+        assert_eq!(other.eps, f64::from(1e-5f32));
+        assert!(other.tied);
     }
 
     /// Port-added: the aligned cache capacity and context/row admission
