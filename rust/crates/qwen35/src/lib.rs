@@ -134,6 +134,9 @@ pub mod cuda_expert_pack;
 pub mod cuda_pocket;
 pub mod cuda_prefix;
 pub mod cuda_exl3_admit;
+pub mod cuda_exl3_load;
+pub mod model_pack;
+pub mod paged_layout;
 
 #[cfg(test)]
 mod cuda_modelopt_moe_test;
