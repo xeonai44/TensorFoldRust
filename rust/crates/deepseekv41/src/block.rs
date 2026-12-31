@@ -69,22 +69,63 @@ impl Widths {
     }
 }
 
-/// The decode/prefill block options the host-testable pieces read. Partial
-/// port of `block.zig:38  pub const Options`: the emitter-only fields wait
-/// for `block.emit`.
+/// The decode/prefill block options the host-testable pieces read. Port of
+/// the fields of `block.zig:38  pub const Options` that the ported host
+/// planning/metadata reads (the emitter itself waits for `block.emit`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
     pub image_keep: bool,
     pub image_rows: i64,
     pub world: u32,
     pub rank: u32,
+    /// KV positions a slot holds (`block.zig:49`).
     pub limit: i64,
-    /// Index scratch budget (`block.zig:114  index_budget`).
-    pub index_budget: i64,
+    /// rope table rows (`block.zig:51`).
+    pub rope_rows: i64,
+    pub expert_rows: i64,
+    pub dspark_rows: i64,
+    /// TF_DSV41_BRANCHES (`block.zig:56`).
+    pub branches: bool,
+    pub branch_rows: i64,
+    /// TF_DSV41_MHC_DEFER (`block.zig:59`).
+    pub mhc_defer: bool,
+    pub mhc_defer_hold: bool,
+    pub coef_late: bool,
+    pub mhc_defer_hold_rows: i64,
+    /// TF_DSV41_MHC_PFDEC (`block.zig:68`).
+    pub mhc_pf_rows: i64,
     pub l2pf_budget: u64,
     pub l2pf_chunk: i64,
     pub l2pf_pace_gbps: f64,
     pub l2pf_pace_ctas: i64,
+    pub sms: i64,
+    pub expert_topp: Option<f64>,
+    pub trace: bool,
+    /// DSpark's taps (`block.zig:93`).
+    pub taps: bool,
+    /// Rows a prefill segment holds at most (`block.zig:95`).
+    pub prefill_rows: i64,
+    pub pf4k: bool,
+    pub pf_overlap: i64,
+    pub pf_overlap_site: bool,
+    pub mhc_site_rows: i64,
+    pub pf_tbo: bool,
+    pub stream_rb: i64,
+    pub index_bound: bool,
+    pub r1: bool,
+    pub router_group_rot: bool,
+    pub x3ld_epi: bool,
+    pub kv_norm_store: bool,
+    pub r1_sig: bool,
+    pub mhc_spin: i64,
+    pub pool: Option<Pool>,
+    pub pfd: Option<*const crate::knob_types::PfDense>,
+    /// TF_DSV41_GM_V2 (`block.zig:115`).
+    pub gm_v2: crate::knob_types::GmMode,
+    pub gm_gu2: bool,
+    /// Index scratch budget (`block.zig:119  index_budget`).
+    pub index_budget: i64,
+    pub rows: bool,
 }
 
 impl Default for Options {
@@ -95,12 +136,54 @@ impl Default for Options {
             world: 2,
             rank: 0,
             limit: 4096,
-            index_budget: 256 << 20,
+            rope_rows: 6144,
+            expert_rows: 1024,
+            dspark_rows: 64,
+            branches: false,
+            branch_rows: 64,
+            mhc_defer: false,
+            mhc_defer_hold: false,
+            coef_late: false,
+            mhc_defer_hold_rows: 0,
+            mhc_pf_rows: 0,
             l2pf_budget: 12 << 20,
             l2pf_chunk: 32768,
             l2pf_pace_gbps: 150.0,
             l2pf_pace_ctas: 2,
+            sms: 188,
+            expert_topp: None,
+            trace: false,
+            taps: false,
+            prefill_rows: 2048,
+            pf4k: false,
+            pf_overlap: 0,
+            pf_overlap_site: false,
+            mhc_site_rows: 0,
+            pf_tbo: false,
+            stream_rb: 0,
+            index_bound: false,
+            r1: false,
+            router_group_rot: false,
+            x3ld_epi: false,
+            kv_norm_store: false,
+            r1_sig: false,
+            mhc_spin: 8000,
+            pool: None,
+            pfd: None,
+            gm_v2: crate::knob_types::GmMode::Off,
+            gm_gu2: false,
+            index_budget: 256 << 20,
+            rows: false,
         }
+    }
+}
+
+impl Options {
+    /// TF_DSV41_MHC_DEFER_AT(_ROWS): a program of `rows` rows issues its
+    /// deferred launches at the next exchange (`block.zig:122  holdsDeferred`).
+    #[must_use]
+    pub fn holds_deferred(&self, rows: i64) -> bool {
+        self.mhc_defer_hold && (self.mhc_defer_hold_rows == 0 || rows <= self.mhc_defer_hold_rows)
     }
 }
 
