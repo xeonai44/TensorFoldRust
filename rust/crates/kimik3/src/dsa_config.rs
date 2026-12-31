@@ -9,11 +9,19 @@ use serde_json::{Map, Value};
 pub const PREFIX_LIMIT: u32 = 2047;
 
 /// The K3.1 indexer's geometry (dsa_config.zig:7 Indexer).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Indexer {
     pub heads: u32,
     pub dim: u32,
     pub topk: u32,
+}
+
+/// Upstream `Indexer`'s field defaults (`dsa_config.zig:7`): 32 heads, 128
+/// dims, 2048 top-k. A parsed K3.1 config must carry these, not zeros.
+impl Default for Indexer {
+    fn default() -> Self {
+        Self::geometry()
+    }
 }
 
 impl Indexer {
