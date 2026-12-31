@@ -8,6 +8,7 @@
 
 pub mod budget;
 pub mod config;
+pub mod forward_host;
 pub mod image;
 pub mod snapshot;
 pub mod tensor_shape;
