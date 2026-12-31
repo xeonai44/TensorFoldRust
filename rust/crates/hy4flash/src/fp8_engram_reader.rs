@@ -4,12 +4,14 @@
 //! Port of the host pure half of
 //! `zig/src/families/hy4_flash/fp8/engram_reader.zig` (195 lines). Device
 //! file mapping (`Reader.open`'s header checks and `engram_fp8` / `engram_pack`
-//! dependencies), `hashRank` (needs `engram_hash`), and the NVMe table wiring
-//! stay gaps because those modules belong to the unported group A;
+//! dependencies), the NVMe/resident table wiring (`Reader.open`'s header and
+//! file checks) stay gaps; the pure host `hashRank` and
 //! [`Reader::new_resident`], [`Reader::index_of_slot`], [`Reader::issue`] and
 //! [`Reader::fetch_resident`] keep the exact range/refusal semantics.
 
-use crate::fp8_partition::Share;
+use crate::fp8_config::Config;
+use crate::fp8_engram_hash::{self, LAYERS, map_size};
+use crate::fp8_partition::{Engram, Share};
 
 /// Upstream: `engram_reader.zig:14  pub const Mode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -64,6 +66,64 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// Hashes `tokens` at `positions` into this rank's `part.heads` global row
+/// ids and active mask (`engram_reader.zig:20  pub fn hashRank`).
+///
+/// `out_idx` holds `tokens.len() * part.heads.len` row ids (each token's
+/// slot's heads), `out_mask` one byte per token: 1 unless the token is an
+/// Engram-masked padding/image/video token.
+///
+/// Labelled adaptations: a `map` shorter than the 120,818-entry table, an
+/// unknown `slot` or a head share outside the 16 heads return the named
+/// refusals instead of trapping; upstream's callers validate the map with
+/// `engram_hash.checkMap` and build `part` via `partition.Engram.of`.
+///
+/// # Errors
+/// [`Error::BadEngramArgs`] for mismatched slice lengths, a short map or a
+/// head share past the 16 heads; [`Error::BadEngramSlot`] for a slot outside
+/// the four release layers.
+#[allow(clippy::too_many_arguments)] // upstream `hashRank` takes these eight inputs
+pub fn hash_rank(
+    c: &Config,
+    slot: usize,
+    part: Engram,
+    map: &[u8],
+    tokens: &[u32],
+    positions: &[u32],
+    out_idx: &mut [i64],
+    out_mask: &mut [u8],
+) -> Result<(), Error> {
+    let heads = part.heads.len;
+    let want_idx = tokens
+        .len()
+        .checked_mul(heads)
+        .ok_or(Error::BadEngramArgs)?;
+    if tokens.len() != positions.len()
+        || out_mask.len() != tokens.len()
+        || out_idx.len() != want_idx
+    {
+        return Err(Error::BadEngramArgs);
+    }
+    if map.len() < map_size * 4 {
+        return Err(Error::BadEngramArgs);
+    }
+    let l = LAYERS.get(slot).ok_or(Error::BadEngramSlot)?;
+    let lo = part.heads.lo;
+    let hi = lo.checked_add(heads).ok_or(Error::BadEngramArgs)?;
+    if hi > fp8_engram_hash::heads {
+        return Err(Error::BadEngramArgs);
+    }
+    for (i, &tok) in tokens.iter().enumerate() {
+        out_mask[i] = u8::from(!c.is_engram_masked(tok));
+        let all = fp8_engram_hash::rows(l, map, tokens, positions, i, c.engram_pad);
+        let dst = &mut out_idx[i * heads..][..heads];
+        for (o, id) in dst.iter_mut().zip(&all[lo..hi]) {
+            *o = i64::from(*id);
+        }
+    }
+    Ok(())
+}
 
 /// Host-side resident reader: one owned slice per opened Engram layer's shard
 /// (`engram_reader.zig:52  pub const Reader`).
@@ -233,6 +293,150 @@ mod tests {
         assert_eq!(
             Reader::new_resident(vec![0], vec![wrong_len], 4, vec![buf]),
             Err(Error::BadEngramRows)
+        );
+    }
+
+    fn release() -> Config {
+        let mut why = crate::fp8_config::Why::default();
+        crate::fp8_config::parse(
+            std::str::from_utf8(include_bytes!("../fixtures/fp8_config.json")).expect("utf8"),
+            &mut why,
+        )
+        .expect("release config parses")
+    }
+
+    fn lookup_map() -> Vec<u8> {
+        let mut map = vec![0u8; map_size * 4];
+        for i in 0..map_size {
+            let v = (i % 92_620) as i32;
+            map[i * 4..][..4].copy_from_slice(&v.to_le_bytes());
+        }
+        map
+    }
+
+    /// Port-added (upstream `engram_reader.zig` has no inline test): pins
+    /// `hashRank` over the release trace table for every world's head share,
+    /// the masked-token byte, and the named refusals.
+    #[test]
+    fn port_added_hash_rank_matches_the_release_rows_for_every_rank_share() {
+        let c = release();
+        let mut why = crate::fp8_config::Why::default();
+        crate::fp8_engram_hash::check(&c, &mut why).expect("release engram table");
+        let map = lookup_map();
+        crate::fp8_engram_hash::check_map(&map, &mut why).expect("lookup map");
+        let tokens = [10u32, c.engram_pad, c.image_token, 5, 120_900];
+        let positions = [0u32, 1, 2, 3, 4];
+        for world in [1usize, 2, 4] {
+            for rank in 0..world {
+                let part = Engram::of(&c, rank, world).expect("engram share");
+                for (slot, layer) in LAYERS.iter().enumerate() {
+                    let heads = part.heads.len;
+                    let mut out_idx = vec![-1i64; tokens.len() * heads];
+                    let mut out_mask = vec![0u8; tokens.len()];
+                    hash_rank(
+                        &c,
+                        slot,
+                        part,
+                        &map,
+                        &tokens,
+                        &positions,
+                        &mut out_idx,
+                        &mut out_mask,
+                    )
+                    .expect("hash rank");
+                    for i in 0..tokens.len() {
+                        let all = fp8_engram_hash::rows(
+                            layer,
+                            &map,
+                            &tokens,
+                            &positions,
+                            i,
+                            c.engram_pad,
+                        );
+                        let lo = part.heads.lo;
+                        for h in 0..heads {
+                            assert_eq!(out_idx[i * heads + h], i64::from(all[lo + h]));
+                        }
+                        assert_eq!(
+                            out_mask[i],
+                            u8::from(!c.is_engram_masked(tokens[i])),
+                            "token {i}"
+                        );
+                    }
+                    assert_eq!(out_mask[0], 1);
+                    assert_eq!(out_mask[1], 0);
+                    assert_eq!(out_mask[2], 0);
+                }
+            }
+        }
+
+        let part = Engram::of(&c, 0, 1).expect("engram share");
+        let mut out_idx = vec![0i64; tokens.len() * part.heads.len];
+        let mut out_mask = vec![0u8; tokens.len()];
+        assert_eq!(
+            hash_rank(
+                &c,
+                0,
+                part,
+                &map,
+                &tokens[..2],
+                &positions,
+                &mut out_idx,
+                &mut out_mask,
+            ),
+            Err(Error::BadEngramArgs)
+        );
+        assert_eq!(
+            hash_rank(
+                &c,
+                0,
+                part,
+                &map,
+                &tokens,
+                &positions,
+                &mut out_idx[..3],
+                &mut out_mask,
+            ),
+            Err(Error::BadEngramArgs)
+        );
+        assert_eq!(
+            hash_rank(
+                &c,
+                0,
+                part,
+                &map,
+                &tokens,
+                &positions,
+                &mut out_idx,
+                &mut out_mask[..3],
+            ),
+            Err(Error::BadEngramArgs)
+        );
+        assert_eq!(
+            hash_rank(
+                &c,
+                LAYERS.len(),
+                part,
+                &map,
+                &tokens,
+                &positions,
+                &mut out_idx,
+                &mut out_mask,
+            ),
+            Err(Error::BadEngramSlot)
+        );
+        assert_eq!(
+            hash_rank(
+                &c,
+                0,
+                part,
+                &map[..16],
+                &tokens,
+                &positions,
+                &mut out_idx,
+                &mut out_mask,
+            ),
+            Err(Error::BadEngramArgs)
         );
     }
 }
