@@ -168,6 +168,8 @@ mod deep_chain_test;
 #[cfg(test)]
 mod memory_pressure;
 #[cfg(test)]
+mod open_trace_test;
+#[cfg(test)]
 mod prompt_cache_others_test;
 #[cfg(test)]
 mod prompt_cache_index_test;
@@ -438,6 +440,8 @@ pub enum Error {
     RowsNotHeld,
     NotAtMark,
     NothingToKeep,
+    /// The decision log had no such field to fill (upstream `error.NoSuchField`).
+    NoSuchField,
     /// A family backend's refusal, with its own words (the Zig engine logs and
     /// propagates; the port carries the message).
     Backend(String),
@@ -490,6 +494,7 @@ impl std::fmt::Display for Error {
             Error::RowsNotHeld => f.write_str("the backend holds fewer rows than asked"),
             Error::NotAtMark => f.write_str("the prompt pass does not stand at the mark"),
             Error::NothingToKeep => f.write_str("no recorded round to keep rows of"),
+            Error::NoSuchField => f.write_str("NoSuchField"),
             Error::Backend(message) => f.write_str(message),
         }
     }
@@ -500,6 +505,12 @@ impl std::error::Error for Error {}
 impl From<crate::grammar::Error> for Error {
     fn from(e: crate::grammar::Error) -> Self {
         Error::Grammar(e)
+    }
+}
+
+impl From<crate::events::NoSuchField> for Error {
+    fn from(_: crate::events::NoSuchField) -> Self {
+        Error::NoSuchField
     }
 }
 
