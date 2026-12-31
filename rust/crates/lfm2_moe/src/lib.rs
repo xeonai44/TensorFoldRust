@@ -10,7 +10,10 @@
 
 pub mod backend;
 pub mod config;
+pub mod cuda_host;
 pub mod cuda_request_starts;
+pub mod cuda_snap;
+pub mod cuda_weights;
 pub mod forward_host;
 pub mod prefill_steps;
 pub mod snapshot;

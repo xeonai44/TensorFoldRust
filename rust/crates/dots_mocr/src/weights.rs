@@ -1,12 +1,16 @@
 //! BF16 tensor requirements and header-only checkpoint admission for dots.mocr.
 //!
-//! Port of `zig/src/families/dots_mocr/weights.zig` (129 lines): `Spec`, `inventory`
-//! and `check`. `inspect` walks real checkpoint directories and reads shards through
-//! the filesystem; that OS walk is not part of this host slice.
+//! Port of `zig/src/families/dots_mocr/weights.zig` (129 lines): `Spec`,
+//! `inventory`, `check` and the header-only `inspect` directory walk. `inspect`
+//! reads existing shards' headers only (via the core `Metadata::read`) and the
+//! sparse synthetic checkpoint walk of `sparse_checkpoint_test.zig` (67 lines)
+//! is mirrored in the tests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use tensorfold_safetensors::dtype::DType;
+use tensorfold_safetensors::safetensors::Metadata;
 use tensorfold_safetensors::{Entry, Header};
 
 use crate::config::{Config, DotsError};
@@ -19,6 +23,12 @@ pub enum WeightError {
     DotsMissingTensor,
     DotsTensorCount,
     DotsIndexMismatch,
+    /// Upstream `error.BadIndex` from the shared checkpoint index schema.
+    BadIndex,
+    /// Upstream filesystem errors from the index read and shard metadata reads.
+    Io,
+    /// Upstream `safetensors` header errors (non-IO).
+    BadSafetensors,
 }
 
 impl From<DotsError> for WeightError {
@@ -89,8 +99,16 @@ pub fn inventory(c: &Config) -> Vec<Spec> {
     let h = c.hidden as usize;
     let k = c.kv_width() as usize;
     let m = c.intermediate as usize;
-    add(&mut out, "model.embed_tokens.weight".to_string(), &[c.vocab as usize, h]);
-    add(&mut out, "lm_head.weight".to_string(), &[c.vocab as usize, h]);
+    add(
+        &mut out,
+        "model.embed_tokens.weight".to_string(),
+        &[c.vocab as usize, h],
+    );
+    add(
+        &mut out,
+        "lm_head.weight".to_string(),
+        &[c.vocab as usize, h],
+    );
     add(&mut out, "model.norm.weight".to_string(), &[h]);
     for i in 0..c.layers as usize {
         let p = format!("model.layers.{i}.");
@@ -103,7 +121,12 @@ pub fn inventory(c: &Config) -> Vec<Spec> {
                 &format!("self_attn.{name}_proj.weight"),
                 &[width, h],
             );
-            sub(&mut out, &p, &format!("self_attn.{name}_proj.bias"), &[width]);
+            sub(
+                &mut out,
+                &p,
+                &format!("self_attn.{name}_proj.bias"),
+                &[width],
+            );
         }
         sub(&mut out, &p, "self_attn.o_proj.weight", &[h, h]);
         sub(&mut out, &p, "mlp.gate_proj.weight", &[m, h]);
@@ -160,13 +183,74 @@ pub fn check(c: &Config, entries: &Header) -> Result<usize, WeightError> {
     }
     let mut bytes: usize = 0;
     for s in &specs {
-        let e = entries
-            .get(&s.name)
-            .ok_or(WeightError::DotsMissingTensor)?;
+        let e = entries.get(&s.name).ok_or(WeightError::DotsMissingTensor)?;
         s.check(e)?;
         bytes += s.bytes();
     }
     Ok(bytes)
+}
+
+/// Read existing shards' headers only; verify index agreement, complete extents
+/// and every served tensor.
+///
+/// Upstream: `weights.zig:110  pub fn inspect`.
+///
+/// # Errors
+/// [`WeightError::Io`] for a missing/unreadable index or shard,
+/// [`WeightError::BadIndex`] for malformed index JSON or schema,
+/// [`WeightError::BadSafetensors`] for an unreadable shard header, and the
+/// [`WeightError`] shape/index refusals from `Spec::check` and the index walks.
+pub fn inspect(dir: &Path, c: &Config) -> Result<Summary, WeightError> {
+    const INDEX_LIMIT: usize = 1 << 20;
+    let index_path = dir.join("model.safetensors.index.json");
+    let meta = std::fs::metadata(&index_path).map_err(|_| WeightError::Io)?;
+    if meta.len() > INDEX_LIMIT as u64 {
+        return Err(WeightError::Io);
+    }
+    let text = std::fs::read(&index_path).map_err(|_| WeightError::Io)?;
+    let root: serde_json::Value =
+        serde_json::from_slice(&text).map_err(|_| WeightError::BadIndex)?;
+    let map =
+        tensorfold_core::checkpoint_names::weight_map(&root).map_err(|_| WeightError::BadIndex)?;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut entries: Header = Header::new();
+    let mut file_bytes: usize = 0;
+    for shard in map.values() {
+        let name = shard.as_str().ok_or(WeightError::BadIndex)?;
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        let path = dir.join(name);
+        let md = Metadata::read(&path).map_err(|e| match e {
+            tensorfold_safetensors::Error::Io => WeightError::Io,
+            _ => WeightError::BadSafetensors,
+        })?;
+        let mut extent: usize = 0;
+        for (key, e) in &md.names {
+            let target = map.get(key).ok_or(WeightError::DotsIndexMismatch)?;
+            if target.as_str() != Some(name) || entries.contains_key(key) {
+                return Err(WeightError::DotsIndexMismatch);
+            }
+            entries.insert(key.clone(), e.clone());
+            extent = extent.max(e.end);
+        }
+        if md.data.checked_add(extent) != Some(md.file_size) {
+            return Err(WeightError::DotsExtent);
+        }
+        file_bytes = file_bytes
+            .checked_add(md.file_size)
+            .ok_or(WeightError::DotsExtent)?;
+    }
+    if entries.len() != map.len() {
+        return Err(WeightError::DotsIndexMismatch);
+    }
+    let bytes = check(c, &entries)?;
+    Ok(Summary {
+        tensors: entries.len(),
+        weight_bytes: bytes,
+        file_bytes,
+        shards: seen.len(),
+    })
 }
 
 /// A header map from an ordered entry list, the shape the safetensors host parser yields.
@@ -177,8 +261,89 @@ pub fn header_from_entries(entries: Vec<(String, Entry)>) -> Header {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::io::Write;
+    use std::path::PathBuf;
+
     use super::*;
     use crate::config::{Config, GENERATION, SAMPLE};
+
+    /// Upstream `sparse_checkpoint_test.zig:19`'s `Dir`: a checkpoint dir in
+    /// the test's temp folder holding the released configs and, optionally, one
+    /// sparse shard whose header names every inventory tensor but `drop`, plus
+    /// its index. The port writes into a unique temp directory and removes it
+    /// on drop.
+    struct SparseDir {
+        path: PathBuf,
+    }
+
+    impl Drop for SparseDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    impl SparseDir {
+        fn init(shards: bool, drop: Option<&str>, extra_index: Option<&str>) -> SparseDir {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "tf-dots-sparse-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("config.json"), SAMPLE).unwrap();
+            fs::write(path.join("generation_config.json"), GENERATION).unwrap();
+            let d = SparseDir { path };
+            if shards {
+                d.shard(drop, extra_index);
+            }
+            d
+        }
+
+        /// Upstream `sparse_checkpoint_test.zig:33  fn shard`: one shard's
+        /// header naming every inventory tensor but `drop`, its data left
+        /// sparse, and its index.
+        fn shard(&self, drop: Option<&str>, extra_index: Option<&str>) {
+            let c = Config::parse(SAMPLE, GENERATION).unwrap();
+            let mut header = String::from("{");
+            let mut index = String::from("{\"weight_map\":{");
+            let mut at: usize = 0;
+            let mut first = true;
+            for s in inventory(&c) {
+                if drop == Some(s.name.as_str()) {
+                    continue;
+                }
+                let comma = if first { "" } else { "," };
+                first = false;
+                header.push_str(&format!(
+                    "{comma}\"{}\":{{\"dtype\":\"BF16\",\"shape\":[",
+                    s.name
+                ));
+                for (i, &x) in s.shape[..s.rank].iter().enumerate() {
+                    let sep = if i == 0 { "" } else { "," };
+                    header.push_str(&format!("{sep}{x}"));
+                }
+                header.push_str(&format!("],\"data_offsets\":[{at},{}]}}", at + s.bytes()));
+                index.push_str(&format!("{comma}\"{}\":\"model.safetensors\"", s.name));
+                at += s.bytes();
+            }
+            if let Some(extra) = extra_index {
+                index.push_str(&format!(",\"{extra}\":\"model.safetensors\""));
+            }
+            header.push('}');
+            index.push_str("}}");
+            let h = header.as_bytes();
+            let file = fs::File::create(self.path.join("model.safetensors")).unwrap();
+            let mut file = file;
+            file.write_all(&(h.len() as u64).to_le_bytes()).unwrap();
+            file.write_all(h).unwrap();
+            file.set_len(8 + h.len() as u64 + at as u64).unwrap();
+            fs::write(self.path.join("model.safetensors.index.json"), index).unwrap();
+        }
+    }
 
     /// Mirrors weights_test.zig:7 "dots: inventory covers the released parameter count
     /// and biased projections".
@@ -218,10 +383,57 @@ mod tests {
         entries.get_mut(key).unwrap().end -= 2;
         assert_eq!(check(&c, &entries), Err(WeightError::DotsExtent));
         entries.remove(key);
-        entries.insert(
-            "model.layers.0.self_attn.o_proj.bias".to_string(),
-            original,
-        );
+        entries.insert("model.layers.0.self_attn.o_proj.bias".to_string(), original);
         assert_eq!(check(&c, &entries), Err(WeightError::DotsMissingTensor));
+    }
+    /// Mirrors `weights_test.zig:41` "dots: existing local checkpoint headers
+    /// agree with index and every graph tensor", over the sparse synthetic
+    /// checkpoint of `sparse_checkpoint_test.zig` (the real model's env var and
+    /// two-shard file are replaced by one sparse shard; no tensor data is read).
+    #[test]
+    fn existing_local_checkpoint_headers_agree_with_index_and_every_graph_tensor() {
+        let d = SparseDir::init(true, None, None);
+        let c = Config::parse(SAMPLE, GENERATION).unwrap();
+        let s = inspect(&d.path, &c).unwrap();
+        assert_eq!(s.tensors, 643);
+        assert_eq!(s.shards, 1);
+        assert_eq!(s.weight_bytes, 6_078_358_528);
+        let file_len = fs::metadata(d.path.join("model.safetensors"))
+            .unwrap()
+            .len() as usize;
+        assert_eq!(s.file_bytes, file_len);
+        // Trailing bytes past the last tensor's extent are refused.
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(d.path.join("model.safetensors"))
+            .unwrap();
+        file.set_len(file_len as u64 + 1).unwrap();
+        assert_eq!(inspect(&d.path, &c), Err(WeightError::DotsExtent));
+    }
+
+    /// Port-added refusal walk over the same sparse checkpoint: a dropped
+    /// tensor, an index entry without a header tensor, missing index and
+    /// malformed index.
+    #[test]
+    fn inspect_refuses_dropped_tensors_index_mismatch_and_bad_or_missing_index() {
+        let c = Config::parse(SAMPLE, GENERATION).unwrap();
+        let dropped = SparseDir::init(true, Some("model.norm.weight"), None);
+        assert_eq!(
+            inspect(&dropped.path, &c),
+            Err(WeightError::DotsTensorCount)
+        );
+        let extra = SparseDir::init(true, None, Some("extra.weight"));
+        assert_eq!(
+            inspect(&extra.path, &c),
+            Err(WeightError::DotsIndexMismatch)
+        );
+        let no_shard = SparseDir::init(false, None, None);
+        assert_eq!(inspect(&no_shard.path, &c), Err(WeightError::Io));
+        fs::write(
+            no_shard.path.join("model.safetensors.index.json"),
+            "not json",
+        )
+        .unwrap();
+        assert_eq!(inspect(&no_shard.path, &c), Err(WeightError::BadIndex));
     }
 }

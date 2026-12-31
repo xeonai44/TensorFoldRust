@@ -9,9 +9,6 @@ use crate::cuda_mtp::ROUND_ROWS;
 use crate::cuda_mtp_draw::TOPK_MAX;
 use crate::cuda_prompt_wt::{DIMS, EXPERTS_N, MOE_W, PROJ_N};
 
-/// The draft-lane count of `cuda_draft_draw.zig:5 lanes_max`.
-const LANES_MAX: usize = 16;
-
 /// The split best's scratch: each warp's best and id bits, its exponent sum,
 /// then a counter a row (`round_rows` rows).
 ///
@@ -34,7 +31,7 @@ pub const DRAW_BATCH_BYTES: usize = {
 /// Upstream: `cuda_mtp_bytes.zig:35` (`cuda_draft_draw.zig:scoreBytes`).
 #[must_use]
 pub const fn score_bytes(v: usize) -> usize {
-    LANES_MAX * v * 2
+    crate::cuda_draft_draw::score_bytes(v)
 }
 
 /// A shared projection's stored form: the affine pair, a whole BF16 tensor, or
