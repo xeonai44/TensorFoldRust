@@ -83,6 +83,29 @@ pub fn linked(dir: &Path) -> Result<Option<String>, ShardEditError> {
     Ok(None)
 }
 
+/// A shared expert's projection config.json keeps unquantized, as
+/// releases up to 1.0.6 saved lessons, or None
+/// (upstream `shard_edit.zig:31  pub fn plainShared`).
+///
+/// # Errors
+/// An unreadable or malformed config.json.
+pub fn plain_shared(dir: &Path) -> Result<Option<String>, ShardEditError> {
+    let config_path = dir.join("config.json");
+    let config: Value =
+        serde_json::from_str(&fs::read_to_string(&config_path)?).map_err(|_| ShardEditError::BadConfig)?;
+    for key in ["quantization", "quantization_config"] {
+        let Some(q) = config.get(key).and_then(Value::as_object) else {
+            continue;
+        };
+        for (name, value) in q {
+            if name.contains("shared_experts.") && value.as_bool() == Some(false) {
+                return Ok(Some(name.clone()));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Applies `edits` at `dir`: the touched shards, then the index, then
 /// config.json marks each module unquantized (upstream shard_edit.zig:35
 /// bake).
@@ -561,7 +584,7 @@ fn write_file(path: &Path, parts: &[Vec<u8>]) -> Result<(), ShardEditError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bake, linked, Replacement};
+    use super::{bake, linked, plain_shared, Replacement};
     use std::fs;
     use tensorfold_safetensors::{DType, SafeTensors};
 
@@ -692,6 +715,31 @@ mod tests {
         assert_eq!(
             linked(&dir).unwrap().as_deref(),
             Some("model-00002-of-00002.safetensors")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A shared expert an earlier release saved unquantized is found;
+    /// quantized ones and other modules pass (upstream
+    /// `shard_edit_link_test.zig:34`).
+    #[test]
+    fn a_shared_expert_saved_unquantized_is_found_and_quantized_ones_pass() {
+        let dir = std::env::temp_dir().join(format!("tf_shard_plain_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("config.json"),
+            r#"{"quantization":{"group_size":64,"bits":4,"backbone.layers.9.mixer.out_proj":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(plain_shared(&dir).unwrap(), None);
+        fs::write(
+            dir.join("config.json"),
+            r#"{"quantization":{"group_size":64,"bits":4,"backbone.layers.15.mixer.shared_experts.down_proj":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            plain_shared(&dir).unwrap().as_deref(),
+            Some("backbone.layers.15.mixer.shared_experts.down_proj")
         );
         let _ = fs::remove_dir_all(&dir);
     }

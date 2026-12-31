@@ -321,6 +321,43 @@ mod tests {
         assert!(norm_policy(Namespace::Causal, &c, &mut p).is_ok());
     }
 
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-qwen4-reader-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Mirrors `reader_test.zig:6  test "Qwen4 reader: real mapped checkpoint
+    /// owns its storage and checks PLE hash payloads"`.
+    #[test]
+    fn real_checkpoint_owns_storage_and_checks_ple_hash_payloads() {
+        let a = crate::config::parse(
+            include_bytes!("../tests/fixtures/tiny-dense.json"),
+            &mut Problem::new(),
+        )
+        .unwrap();
+        let dir = temp_dir("real");
+        let mut p = Problem::new();
+        crate::reader_fixture::write(&dir, &a, false).unwrap();
+        let reader = Reader::open::<NoRelease>(&dir, &a, &mut p).unwrap();
+        assert!(reader.stats.matrices > 20);
+        let t = reader.get("model.layers.0.mlp.gate_proj.weight").unwrap();
+        assert_eq!(t.dtype, DType::BF16);
+        assert_eq!(t.shape, &[32, 16]);
+        reader.close();
+        crate::reader_fixture::write(&dir, &a, true).unwrap();
+        assert!(matches!(
+            Reader::open::<NoRelease>(&dir, &a, &mut p),
+            Err(ReaderError::Unsupported)
+        ));
+        assert_eq!(p.name(), "model.layers.0.ple.ple_embedding.layer_multipliers");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_integer_read_is_little_endian() {
         let bytes = 7i64.to_le_bytes();

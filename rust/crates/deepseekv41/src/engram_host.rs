@@ -721,4 +721,20 @@ mod tests {
             Err(Error::BadEngramOutput)
         );
     }
+
+    /// Mirrors `engram_boundary_test.zig:5` "truncated legacy Engram metadata
+    /// is rejected before reading fields".
+    #[test]
+    fn truncated_legacy_engram_metadata_is_rejected_before_reading_fields() {
+        let mut b = [0u8; 24];
+        b[0..8].copy_from_slice(b"DSV41EH1");
+        b[8..12].copy_from_slice(&2u32.to_le_bytes());
+        b[12..16].copy_from_slice(&4u32.to_le_bytes());
+        b[16..20].copy_from_slice(&100u32.to_le_bytes());
+        let mut ids = [0u32; 4];
+        assert_eq!(
+            Host::load_legacy_fixture(&b, 8, 2, 16_000_000, &mut ids),
+            Err(Error::BadEngramHost)
+        );
+    }
 }
