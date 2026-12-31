@@ -13111,3 +13111,13 @@ Local verification (not the full workspace gate): `cargo test -p tensorfold-core
 ## Gate follow-up to the three-thousand-four-hundred-and-fifty-sixth tranche
 
 T2101–T2102 were gated on `port-batch-198` together with the merged Inkling2 attention/explain work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). The merge combined all core quant test-module declarations (`exact_test`, `fp8_block_test`, `mlx_affine_test`, `mlx_checkpoint_test`, `mlx_geometry_test`). Test log: 271 `test result:` lines, zero `FAILED`, summed 11877 passed / 0 failed / 19 ignored.
+
+## T2145–T2146 (three-thousand-four-hundred-and-seventy-first tranche): GLM weights_fix fp32 narrowing gap and env-default walks
+
+| Upstream Zig | Lines / walks | Rust module | Tests / notes |
+|---|---|---|---|
+| `families/glm/weights_fix.zig:58` (`narrow`), `:123` (`bf16Exact`), `:132` walk; transform narrowing at `:58-63` | 140; 1 embedded walk (plus 11-line production fix in `weights_fix.rs`) | `crates/glm/src/weights_fix_narrow.rs` (`pub mod weights_fix_narrow;`, 4 tests) + minimal `weights_fix.rs` call | Mirrors upstream in-place exact fp32→bf16 narrow and `InexactBf16` refusal; 4 tests = upstream test, narrow-selection predicate, end-to-end `Transform` HcPack and RouterPack byte-equality/refusal walks; fixes exposed production gap where `transform` lacked narrowing. |
+| `families/glm/env_defaults_test.zig:17`, `:23` | 29; 2 walks | `crates/glm/src/env_defaults_test.rs` (`#[cfg(test)] mod env_defaults_test;`, 2 tests) | Mirrors both walks over `cuda_ranks::Settings::read`: `TF_GLM_PREFILL_REDUCE` unset => split/no ring; `TF_GLM_DENSE_BITS` unset/0 => 16, 5 => exact `BadSetting` message. |
+| Audit (target families: qwen27, ernie55, ling, spark25, sensenova, glm, glm_ax, glm_dsa, glm_ocr, deepseekv41) | `zig/src` 6,537 files / 1,245,475 lines / 1,636 test files / 14,161 declarations; `families/glm` 258 / 52,495 / 49 / 582 | `crates/glm` 136 files / 56,420 lines / 479 tests → 138 / 56,695 / 485 | Other audited families already mirrored (see ADR-517 counts) or excluded device/GPU/CUDA/Metal/HIP/runtime/network/codec/mmap/NVMe/session/ambient/tokenizer/device-loader blockers; 2 new files + additive `lib.rs` + minimal `weights_fix.rs`; no fixtures (`cmp` not applicable); no production `unsafe` added; no new deps. |
+
+Local verification (not the full workspace gate): `cargo test -p tensorfold-glm --lib` = 485 passed / 0 failed / 0 ignored (baseline 479; +6 = 4 `weights_fix_narrow` + 2 `env_defaults_test`); strict `cargo clippy -p tensorfold-glm --all-targets -- -D warnings` clean; targeted reruns after rustfmt clean. ADR-517.
