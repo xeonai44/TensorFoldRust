@@ -73,3 +73,7 @@ pub mod cuda_options;
 pub mod cuda_families;
 pub mod llama_config;
 pub mod llama_host;
+
+pub mod cli_router;
+#[cfg(test)]
+mod serve_cli_host;
