@@ -346,4 +346,28 @@ mod tests {
         bad.weight_stride = 255;
         assert_eq!(bad.validate(), Err(Error::InvalidEngramTable));
     }
+
+    /// Mirrors `engram_boundary_test.zig:14` "Engram shard cannot claim rows
+    /// past the declared full table".
+    #[test]
+    fn engram_shard_cannot_claim_rows_past_the_declared_full_table() {
+        let mut b = [0u8; 48];
+        for (i, v) in [MAGIC, 1, 10, 12, 11, 264].into_iter().enumerate() {
+            b[8 * i..][..8].copy_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(
+            Header::parse(&b, 4096 + 2 * 264),
+            Err(Error::BadEngramShard)
+        );
+    }
+
+    /// Mirrors `engram_boundary_test.zig:19` "UE8M0 scale zero is the
+    /// reference minimum positive exponent".
+    #[test]
+    fn ue8m0_scale_zero_is_the_reference_minimum_positive_exponent() {
+        let mut lut = Box::new([0u16; 65536]);
+        fill_table(&mut lut);
+        // E4M3FN 448 * 2^-127 remains representable in BF16.
+        assert_eq!(lut[0x7e], 0x0460);
+    }
 }

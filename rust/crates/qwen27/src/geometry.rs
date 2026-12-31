@@ -156,6 +156,19 @@ pub fn supported(c: &Config) -> Result<(), Error> {
 /// # Errors
 /// [`Error::UnqualifiedQwenShape`] outside those qualified sizes,
 /// [`Error::UnqualifiedLayerSchedule`] or shape refusals from [`supported`].
+pub fn a3b(c: &Config) -> bool {
+    c.hidden == 2048
+        && c.intermediate == 512
+        && c.layers == 40
+        && c.heads == 16
+        && c.kv_heads == 2
+        && c.k_heads == 16
+        && c.v_heads == 32
+        && c.experts == 256
+        && c.top_k == 8
+        && c.moe_intermediate == 512
+}
+
 pub fn qualified_supported(c: &Config) -> Result<(), Error> {
     let layers = c.layers;
     let dense = (c.hidden == 5120 && c.intermediate == 17408 && layers == 64 && c.heads == 24 && c.v_heads == 48 && c.kv_heads == 4)
@@ -172,17 +185,7 @@ pub fn qualified_supported(c: &Config) -> Result<(), Error> {
         && c.experts == 256
         && c.top_k == 8
         && c.moe_intermediate == 1024;
-    let a3b = c.hidden == 2048
-        && c.intermediate == 512
-        && c.layers == 40
-        && c.heads == 16
-        && c.kv_heads == 2
-        && c.k_heads == 16
-        && c.v_heads == 32
-        && c.experts == 256
-        && c.top_k == 8
-        && c.moe_intermediate == 512;
-    if !(dense || routed || a3b) || c.vocab != 248320 {
+    if !(dense || routed || a3b(c)) || c.vocab != 248320 {
         return Err(Error::UnqualifiedQwenShape);
     }
     supported(c)
@@ -481,52 +484,65 @@ mod tests {
         assert_eq!(Err(Error::UnqualifiedLayerSchedule), supported(&bad));
     }
 
-    /// Adapted from geometry_test.zig:146 ("the tied 4B qualifies; the tied
-    /// 0.8B keeps main's refusal, and strangers still refuse"): the config's
-    /// parseTied switch is not ported, so the same JSON without
-    /// `tie_word_embeddings` goes through `qualified_supported` (model.zig:338
-    /// `supported`'s host shape half).
+    /// Upstream geometry_test.zig:145 ("the tied 4B qualifies; the tied
+    /// 0.8B keeps main's refusal, and strangers still refuse").
     #[test]
-    fn adapted_tied_4b_qualifies_and_08b_and_strangers_refuse_shapes() {
-        let parse_case = |h: usize, m: usize, layers: usize, heads: usize, kv: usize, vh: usize| {
+    fn the_tied_4b_qualifies_the_tied_08b_keeps_mains_refusal_and_strangers_still_refuse() {
+        fn shape(
+            h: usize,
+            m: usize,
+            layers: usize,
+            heads: usize,
+            kv: usize,
+            vh: usize,
+            tied: bool,
+        ) -> Result<(), Error> {
+            let tie = if tied { ",\"tie_word_embeddings\":true" } else { "" };
             let json = format!(
-                r#"{{"model_type":"qwen3_5","hidden_size":{h},"intermediate_size":{m},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":{kv},"head_dim":256,"vocab_size":248320,"linear_num_key_heads":16,"linear_num_value_heads":{vh},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"eos_token_id":151643}}"#
+                r#"{{"model_type":"qwen3_5","text_config":{{"model_type":"qwen3_5_text","hidden_size":{h},"intermediate_size":{m},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":{kv},"head_dim":256,"vocab_size":248320{tie},"linear_num_key_heads":16,"linear_num_value_heads":{vh},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"partial_rotary_factor":0.25,"eos_token_id":248044}}}}"#
             );
-            config::parse(json.as_bytes(), None).unwrap()
-        };
-        let c4b = parse_case(2560, 9216, 32, 16, 4, 32);
-        qualified_supported(&c4b).unwrap();
-        let c08 = parse_case(1024, 3584, 24, 8, 2, 16);
-        assert_eq!(Err(Error::UnqualifiedQwenShape), qualified_supported(&c08));
-        let stranger = parse_case(1536, 4096, 28, 12, 2, 16);
+            let c = config::parse_tied(json.as_bytes(), None, true).unwrap();
+            qualified_supported(&c)
+        }
+        shape(5120, 17408, 64, 24, 4, 48, false).unwrap();
+        shape(4096, 12288, 32, 16, 4, 32, false).unwrap();
+        shape(2560, 9216, 32, 16, 4, 32, true).unwrap();
         assert_eq!(
             Err(Error::UnqualifiedQwenShape),
-            qualified_supported(&stranger)
+            shape(2560, 9216, 32, 16, 2, 32, false)
         );
-        // The 27B, 9B and tied 4B configs qualify; a routed A3B misses geometry.
-        let c27 = config::parse(config_json(&CASES[2]).as_bytes(), None).unwrap();
-        qualified_supported(&c27).unwrap();
-        let mut a3b = c27.clone();
-        a3b.hidden = 2048;
-        a3b.intermediate = 512;
-        a3b.layers = 40;
-        a3b.heads = 16;
-        a3b.kv_heads = 2;
-        a3b.v_heads = 32;
-        a3b.experts = 256;
-        a3b.top_k = 8;
-        a3b.moe_intermediate = 512;
-        assert_eq!(Ok(()), qualified_supported(&a3b));
-        a3b.moe_intermediate = 1024;
         assert_eq!(
             Err(Error::UnqualifiedQwenShape),
-            qualified_supported(&a3b)
+            shape(1024, 3584, 24, 8, 4, 16, false)
         );
-        a3b.moe_intermediate = 512;
-        a3b.top_k = 10;
         assert_eq!(
             Err(Error::UnqualifiedQwenShape),
-            qualified_supported(&a3b)
+            shape(4096, 12288, 64, 16, 4, 32, false)
+        );
+        assert_eq!(
+            Err(Error::UnqualifiedQwenShape),
+            shape(5120, 17408, 64, 24, 4, 32, false)
         );
     }
+
+    /// Upstream model.zig:355 ("the qualified shapes: the dense 27B,
+    /// Ornith-1.5-122B and Qwen3.6-35B-A3B; a 35B of other widths is refused").
+    #[test]
+    fn the_qualified_shapes_admit_the_dense_27b_ornith_and_a3b() {
+        let a3b_json = r#"{"model_type":"qwen3_5_moe","text_config":{"model_type":"qwen3_5_moe_text","hidden_size":2048,
+"moe_intermediate_size":512,"shared_expert_intermediate_size":512,"num_experts":256,"num_experts_per_tok":8,
+"num_hidden_layers":40,"num_attention_heads":16,"num_key_value_heads":2,"head_dim":256,"vocab_size":248320,
+"linear_num_key_heads":16,"linear_num_value_heads":32,"linear_key_head_dim":128,"linear_value_head_dim":128,
+"linear_conv_kernel_dim":4,"partial_rotary_factor":0.25,"attn_output_gate":true,"eos_token_id":248044}}"#;
+        let mut c = config::parse(a3b_json.as_bytes(), None).unwrap();
+        qualified_supported(&c).unwrap();
+        assert!(a3b(&c));
+        c.moe_intermediate = 1024;
+        assert!(!a3b(&c));
+        assert_eq!(Err(Error::UnqualifiedQwenShape), qualified_supported(&c));
+        c.moe_intermediate = 512;
+        c.top_k = 10;
+        assert_eq!(Err(Error::UnqualifiedQwenShape), qualified_supported(&c));
+    }
+
 }
