@@ -9,6 +9,7 @@
 pub mod backend_host;
 pub mod budget;
 pub mod config;
+pub mod forward_host;
 pub mod image;
 pub mod model_host;
 pub mod residency;

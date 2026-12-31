@@ -211,13 +211,15 @@ impl Backend for Metal {
         }
         let mut hook = hook;
         while at < prompt.len() {
-            let mut end: usize = prompt.len().min(at + self.options.chunk);
-            for &boundary in &chunks {
-                if boundary as usize > at {
-                    end = end.min(boundary as usize);
-                    break;
-                }
-            }
+            // Upstream prefill.run's cut (`prefill.zig:44`, `:55`): chunk rows,
+            // next planned chunk start and next kept mark.
+            let end = crate::prefill::chunk_end(
+                prompt.len(),
+                at,
+                self.options.chunk,
+                &chunks,
+                &marks,
+            );
             let rows = end - at;
             // Safety: the cache is the registered Box's; the segment
             // borrows it.

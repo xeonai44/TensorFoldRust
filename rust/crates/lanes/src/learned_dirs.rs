@@ -10,6 +10,8 @@
 
 use std::io::Read;
 use std::path::Path;
+use std::time::Duration;
+use tensorfold_core::folder_lock::{self, Lease};
 
 /// Upstream: `rootOf` (learned_dirs.zig:3) — std.fs.path.dirname
 /// (null for "." and bare names) — the empty parent is the root too,
@@ -90,6 +92,206 @@ pub fn unlink(file: &Path) -> std::io::Result<()> {
     }
 }
 
+/// A state payload's key from its file name: 16 lowercase hex digits and
+/// one of the three payload suffixes (`.bin`, `.r0.bin`, `.r1.bin`).
+/// Upstream: `stateKey` (learned_dirs.zig:40).
+fn state_key(name: &str) -> Option<u64> {
+    let bytes = name.as_bytes();
+    if bytes.len() < 16 {
+        return None;
+    }
+    if !bytes[..16]
+        .iter()
+        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(c))
+    {
+        return None;
+    }
+    let suffix = &name[16..];
+    if suffix != ".bin" && suffix != ".r0.bin" && suffix != ".r1.bin" {
+        return None;
+    }
+    u64::from_str_radix(&name[..16], 16).ok()
+}
+
+/// A temporary part file's name under the learned tree. Upstream:
+/// `partName` (learned_dirs.zig:50).
+fn part_name(name: &str) -> bool {
+    if name == "index.part" || name == "pending.part" || name == "used.part" {
+        return true;
+    }
+    name.strip_suffix(".part")
+        .is_some_and(|stem| state_key(stem).is_some())
+}
+
+/// An identity directory's name: 16 lowercase hex digits. Upstream:
+/// `identityName` (learned_dirs.zig:55).
+fn identity_name(name: &str) -> bool {
+    name.len() == 16
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// An identity's lock, an flock on its directory (no file): one server
+/// learns, indexes or sweeps it; `None` when busy. Upstream:
+/// `lockIdentity` (learned_dirs.zig:65).
+pub fn lock_identity(dir: &str, wait: bool) -> std::io::Result<Option<Lease>> {
+    match folder_lock::hold_writer(Path::new(dir), wait) {
+        Ok(lease) => Ok(Some(lease)),
+        Err(folder_lock::Error::Busy) => Ok(None),
+        Err(_) => Err(refused("LearnedLock")),
+    }
+}
+
+/// The open's wait for another server's learn: a learn is bounded disk
+/// writes, so a writer held past this is wedged. Upstream: `open_wait_ms`
+/// (learned_dirs.zig:69).
+pub const OPEN_WAIT_MS: u64 = 600_000;
+
+/// An identity's lock for an open, after any other server's learn,
+/// `LearnedBusy` past `limit_ms`. Upstream: `lockForOpen`
+/// (learned_dirs.zig:72).
+pub fn lock_for_open(dir: &str, limit_ms: u64) -> std::io::Result<Lease> {
+    if let Some(lease) = lock_identity(dir, false)? {
+        return Ok(lease);
+    }
+    let mut waited: u64 = 0;
+    while waited < limit_ms {
+        std::thread::sleep(Duration::from_millis(50));
+        waited += 50;
+        if let Some(lease) = lock_identity(dir, false)? {
+            return Ok(lease);
+        }
+    }
+    Err(refused("LearnedBusy"))
+}
+
+/// Stale `.part` files go: `own` (its lock the caller's) and other
+/// identities no live server holds; links never followed. Upstream:
+/// `cleanupParts` (learned_dirs.zig:85).
+pub fn cleanup_parts(root: &str, own: &str) -> std::io::Result<()> {
+    let entries = match std::fs::read_dir(root) {
+        Ok(e) => e,
+        Err(_) => return Err(refused("LearnedDirectoryRead")),
+    };
+    let own_name = Path::new(own)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_string();
+    for entry in entries {
+        let entry = entry.map_err(|_| refused("LearnedDirectoryRead"))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().map(str::to_string) else {
+            continue;
+        };
+        let kind = entry
+            .file_type()
+            .map_err(|_| refused("LearnedDirectoryRead"))?;
+        if kind.is_file() && name == "clock.part" {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(refused("LearnedUnlink")),
+            }
+            continue;
+        }
+        if !identity_name(&name) {
+            continue;
+        }
+        if !kind.is_dir() {
+            return Err(refused("LearnedDirectoryType"));
+        }
+        let sub_path = format!("{root}/{name}");
+        let held = if own_name == name {
+            None
+        } else {
+            match lock_identity(&sub_path, false)? {
+                Some(lease) => Some(lease),
+                None => continue,
+            }
+        };
+        let result = (|| -> std::io::Result<()> {
+            let sub = std::fs::read_dir(&sub_path).map_err(|_| refused("LearnedDirectoryRead"))?;
+            for file in sub {
+                let file = file.map_err(|_| refused("LearnedDirectoryRead"))?;
+                let fname = file.file_name();
+                let Some(fname) = fname.to_str() else {
+                    continue;
+                };
+                if file
+                    .file_type()
+                    .map_err(|_| refused("LearnedDirectoryRead"))?
+                    .is_file()
+                    && part_name(fname)
+                {
+                    match std::fs::remove_file(file.path()) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(_) => return Err(refused("LearnedUnlink")),
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if let Some(lease) = held {
+            lease.release();
+        }
+        result?;
+    }
+    Ok(())
+}
+
+/// Payloads have no token metadata to recover a lost index entry; only
+/// exact owned, unreferenced names go. Upstream: `removeUnindexed`
+/// (learned_dirs.zig:116).
+pub fn remove_unindexed(dir: &str, keys: &[u64]) -> std::io::Result<()> {
+    let indexed: std::collections::HashSet<u64> = keys.iter().copied().collect();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return Err(refused("LearnedDirectoryRead")),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|_| refused("LearnedDirectoryRead"))?;
+        if !entry
+            .file_type()
+            .map_err(|_| refused("LearnedDirectoryRead"))?
+            .is_file()
+        {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(key) = state_key(name) else {
+            continue;
+        };
+        if indexed.contains(&key) {
+            continue;
+        }
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(refused("LearnedUnlink")),
+        }
+    }
+    Ok(())
+}
+
+/// The folder's lock file (Windows keeps the identity lock in one) goes
+/// while this caller holds the lock; held: kept. Upstream:
+/// `dropLockFile` (learned_dirs.zig:145).
+pub fn drop_lock_file(dir: &str) {
+    let file = Path::new(dir).join(folder_lock::LOCK_FILE);
+    if std::fs::File::open(&file).is_err() {
+        return;
+    }
+    let Ok(Some(lease)) = lock_identity(dir, false) else {
+        return;
+    };
+    let _ = std::fs::remove_file(&file);
+    lease.release();
+}
+
 /// The bytes of every regular file directly in `dir`. Upstream: `bytes`
 /// (learned_dirs.zig:36) — anything else in the tree is a type error.
 pub fn bytes(dir: &str) -> std::io::Result<u64> {
@@ -105,6 +307,10 @@ pub fn bytes(dir: &str) -> std::io::Result<u64> {
         let entry = entry.map_err(|_| refused("LearnedDirectoryRead"))?;
         let name = entry.file_name();
         if name == "." || name == ".." {
+            continue;
+        }
+        let name_text = name.to_string_lossy();
+        if folder_lock::is_lock_file(&name_text) {
             continue;
         }
         if !entry
@@ -152,11 +358,7 @@ pub fn total_others(root: &str, keep: &str) -> std::io::Result<u64> {
 /// `total_others`, with the identity whose bytes could not be read in `bad`
 /// (None: the root's listing failed). Upstream: `sizeOthers`
 /// (learned_dirs.zig:178).
-pub fn size_others(
-    root: &str,
-    keep: &str,
-    bad: &mut Option<u64>,
-) -> std::io::Result<u64> {
+pub fn size_others(root: &str, keep: &str, bad: &mut Option<u64>) -> std::io::Result<u64> {
     let mut cursor: Option<u64> = None;
     let mut n: u64 = 0;
     loop {
