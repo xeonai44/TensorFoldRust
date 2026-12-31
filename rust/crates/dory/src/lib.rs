@@ -7,6 +7,8 @@ pub mod cuda_model;
 pub mod cuda_native;
 pub mod cuda_pages;
 pub mod cuda_snap;
+pub mod cuda_weights;
+pub mod decode_groups;
 pub mod memory;
 pub mod names;
 /// The float64 forward the kernels and the CUDA model are checked against.
@@ -24,10 +26,11 @@ pub use memory::{parameters, proj_bytes, stream_bytes, token_bytes, weight_bytes
 pub use schedule::{build, Schedule, Step, MAX_STEPS};
 
 /// The family root (upstream dory.zig:1, 36 lines): the host module index and
-/// its test aggregate. The CUDA modules (`cuda_weights`, `cuda_model`,
-/// `cuda_backend`, `cuda_snap`, its host paging plan (`cuda_pages.rs`) and `cuda_run`, `cuda_native`,
+/// its test aggregate. The CUDA modules (`cuda_model`, `cuda_backend`,
+/// `cuda_snap`, its host paging plan (`cuda_pages.rs`) and `cuda_run`, `cuda_native`,
 /// `cuda_disk`, `cuda_kernels`, `cuda_upload_test`) remain device/runtime
-/// gaps; `rope_test` is ported host-side in `rope_test.rs`.
+/// gaps; `cuda_weights.rs` ports the host scale-vector and BF16/MXFP8
+/// admission subset, and `rope_test` is ported host-side in `rope_test.rs`.
 #[cfg(test)]
 mod family_root {
     /// Mirrors dory.zig:18: the root aggregates the host modules.
