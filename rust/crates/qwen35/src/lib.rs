@@ -125,6 +125,12 @@ pub mod cuda_native_explain;
 pub mod cuda_decide;
 pub mod cuda_round_timing;
 pub mod weights;
+pub mod cuda_mtp_draw;
+pub mod cuda_mtp_bf16;
+pub mod cuda_expert_pack;
+pub mod cuda_pocket;
+pub mod cuda_prefix;
+pub mod cuda_exl3_admit;
 
 #[cfg(test)]
 mod cuda_modelopt_moe_test;
