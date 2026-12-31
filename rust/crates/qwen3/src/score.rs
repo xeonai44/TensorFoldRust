@@ -37,7 +37,7 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     BadRow,
     BadHeadRow,
@@ -45,6 +45,8 @@ pub enum Error {
     Io,
     BadSafetensors,
     Refusal(Refusal),
+    /// The runner's failure (`anyerror` upstream); the lane port forwards its message.
+    Engine(String),
 }
 
 impl std::fmt::Display for Error {
@@ -56,6 +58,7 @@ impl std::fmt::Display for Error {
             Error::Io => f.write_str("Io"),
             Error::BadSafetensors => f.write_str("BadSafetensors"),
             Error::Refusal(r) => r.fmt(f),
+            Error::Engine(msg) => f.write_str(msg),
         }
     }
 }

@@ -27,6 +27,9 @@ pub mod metal_round_prof;
 pub mod metal_fsr;
 pub mod metal_pick;
 pub mod metal_picks;
+pub mod metal_dspark_head;
+pub mod metal_fp8_tile;
+pub mod prefill_heads;
 pub mod cuda_format;
 pub mod graphs;
 pub mod knob_types;
@@ -51,7 +54,6 @@ pub mod block_prefill;
 pub mod branches;
 pub mod calls_check;
 pub mod gm2pf;
-pub mod prefill_heads;
 pub mod layer_hash;
 pub mod ced;
 pub mod model_supervisor;
@@ -157,6 +159,10 @@ pub mod draft_tree;
 pub mod index_scratch;
 pub mod metal_ctx;
 pub mod metal_segs;
+pub mod forward_prefill;
+pub mod metal_tree;
+pub mod metal_dspark_host;
+pub mod metal_prompt_scratch;
 
 #[cfg(test)]
 mod logprob_lanes_test;

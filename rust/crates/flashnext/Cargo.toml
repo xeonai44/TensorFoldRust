@@ -21,3 +21,7 @@ sha2.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 tensorfold-metal = { path = "../metal" }
+
+[dev-dependencies]
+tensorfold-fabric = { path = "../fabric" }
+tensorfold-cluster = { path = "../cluster" }

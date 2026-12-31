@@ -230,10 +230,12 @@ fn encode_parts(
 
 /// Every received part copied out (upstream exchange.zig:161
 /// decodeParts — the arena's copies become the port's owned Vecs, the
-/// caller building the Parts over them).
-fn decode_parts(
+/// caller building the Parts over them); parts that do not tile `units`
+/// are refused because `canon::reduce` would never terminate.
+pub fn decode_parts(
     got: &[Vec<u8>],
     floats: usize,
+    units: u32,
 ) -> Result<Vec<(canon::Range, Vec<f32>)>, ExchangeError> {
     let mut parts: Vec<(canon::Range, Vec<f32>)> = Vec::new();
     for g in got {
@@ -262,6 +264,16 @@ fn decode_parts(
             p += 8 + floats * 4;
         }
     }
+    let views: Vec<canon::Part<'_>> = parts
+        .iter()
+        .map(|(r, d)| canon::Part {
+            range: *r,
+            data: d,
+        })
+        .collect();
+    if !canon::tiles(units, &views) {
+        return Err(ExchangeError::Corrupt);
+    }
     Ok(parts)
 }
 
@@ -286,7 +298,7 @@ pub fn all_reduce(
     let chunks = vec![msg.as_slice(); n];
     let mut got = vec![Vec::new(); n];
     x.exchange(&chunks, &mut got)?;
-    let decoded = decode_parts(&got[..n], rows * width)?;
+    let decoded = decode_parts(&got[..n], rows * width, units)?;
     let parts: Vec<canon::Part> = decoded
         .iter()
         .map(|(r, d)| canon::Part {
@@ -321,7 +333,7 @@ pub fn reduce_scatter(
     let mut got = vec![Vec::new(); n];
     x.exchange(&chunks, &mut got)?;
     let own = cols[x.rank() as usize];
-    let decoded = decode_parts(&got[..n], rows * own.len() as usize)?;
+    let decoded = decode_parts(&got[..n], rows * own.len() as usize, units)?;
     let parts: Vec<canon::Part> = decoded
         .iter()
         .map(|(r, d)| canon::Part {
