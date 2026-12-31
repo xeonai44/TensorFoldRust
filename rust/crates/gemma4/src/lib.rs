@@ -10,6 +10,7 @@ pub mod attention_backward_reference;
 pub mod backend;
 pub mod config;
 pub mod contracts;
+pub mod cuda_affine;
 pub mod cuda_assistant_weights;
 pub mod cuda_backend_host;
 pub mod cuda_dflash;
