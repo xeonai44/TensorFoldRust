@@ -165,6 +165,10 @@ pub mod forward_prefill;
 pub mod metal_tree;
 pub mod metal_dspark_host;
 pub mod metal_prompt_scratch;
+pub mod triton_call;
+pub mod aot_host;
+pub mod prefill_heads_check;
+pub mod world3_emit_host;
 
 #[cfg(test)]
 mod logprob_lanes_test;
