@@ -252,7 +252,11 @@ pub fn report(key: Key, chosen: &str, alternatives: &str) {
 
 /// Clear the test override and the seen set. Upstream:
 /// `explain.zig:122  pub fn resetForTest` (test-only).
-#[cfg(test)]
+///
+/// Port note: exposed outside `cfg(test)` so downstream crate unit tests
+/// (e.g. `tensorfold-inkling2`'s Metal explain walks) can reset the
+/// process-wide seen set; a dependency is never compiled with `cfg(test)`.
+#[doc(hidden)]
 pub fn reset_for_test() {
     let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
     st.test_enabled = None;

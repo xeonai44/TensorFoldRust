@@ -77,3 +77,5 @@ pub mod loop_graphs;
 pub mod loop_engine;
 pub mod loop_backend;
 pub mod dspark_lanes;
+pub mod mini_attention_plan;
+pub mod explain;
