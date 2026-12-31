@@ -1,9 +1,14 @@
 //! Device-free Nemotron Parse host tests mirroring `zig/src/families/nemotron_parse/host_test.zig`.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 use tensorfold_core::picture::Rgb;
+use tensorfold_nemotron_parse::checkpoint;
 use tensorfold_nemotron_parse::config::{self, Error as ConfigError};
 use tensorfold_nemotron_parse::media::{self, Error as MediaError, Image};
 use tensorfold_nemotron_parse::processor::{self, Error as ProcError, Geometry, Size};
@@ -270,3 +275,144 @@ fn parse_media_admission_preserves_unpadded_content_and_refuses_malformed_visual
 
 #[allow(dead_code)]
 fn _geometry(_: Geometry) {}
+
+const PROCESSOR: &str = r#"{"navit_packing":true,"do_normalize":true,"do_rescale":true,
+"navit_padding_mode":"top_left_white","navit_coordinate_frame":"content_normalized",
+"size":{"height":2048,"width":1664},"final_size":[2048,1664],
+"image_mean":[0.48145466,0.4578275,0.40821073],"image_std":[0.26862954,0.26130258,0.27577711],
+"rescale_factor":0.00392156862745098}"#;
+
+fn temp_parse_dir(name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("tf-parse-{name}-{}-{nanos}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Build a header-only/sparse safetensors checkpoint with the full 510-tensor
+/// schema and the given `summary_idxs` pair.
+fn write_parse_checkpoint(dir: &std::path::Path, summary: [i64; 2]) {
+    fs::write(dir.join("config.json"), VALID).unwrap();
+    fs::write(dir.join("preprocessor_config.json"), PROCESSOR).unwrap();
+    let mut emitter = schema::Emitter::default();
+    schema::each(&mut emitter).unwrap();
+    let summary_name = format!("{}summary_idxs", schema::RADIO);
+    let mut offsets: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut at = 16usize;
+    offsets.insert(summary_name.clone(), (0, 16));
+    for t in &emitter.tensors {
+        if t.name == summary_name {
+            continue;
+        }
+        let mut n = t.dtype.size();
+        for &d in &t.shape {
+            n *= d;
+        }
+        offsets.insert(t.name.clone(), (at, at + n));
+        at += n;
+    }
+    let mut header = serde_json::Map::new();
+    for t in &emitter.tensors {
+        let (start, end) = offsets[&t.name];
+        let mut o = serde_json::Map::new();
+        o.insert("dtype".into(), t.dtype.as_str().into());
+        o.insert(
+            "shape".into(),
+            serde_json::Value::Array(t.shape.iter().map(|&d| d.into()).collect()),
+        );
+        o.insert(
+            "data_offsets".into(),
+            serde_json::Value::Array(vec![start.into(), end.into()]),
+        );
+        header.insert(t.name.clone(), serde_json::Value::Object(o));
+    }
+    let text = serde_json::Value::Object(header).to_string();
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(text.as_bytes());
+    let data_start = bytes.len();
+    for v in summary {
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    let path = dir.join("model.safetensors");
+    fs::write(&path, &bytes).unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_len((data_start + at) as u64).unwrap();
+}
+
+/// Mirrors `host_test.zig:61`-style schema + summary admission for a synthetic
+/// 510-tensor checkpoint; upstream `checkpoint.zig:11` has no inline walk.
+#[test]
+fn parse_checkpoint_open_checks_schema_summary_and_lookups() {
+    let dir = temp_parse_dir("open");
+    write_parse_checkpoint(&dir, [0, 1]);
+    let ck = checkpoint::Checkpoint::open(&dir).unwrap();
+    assert_eq!(ck.names().len(), 510);
+    assert_eq!(ck.dir(), dir.as_path());
+    let embed = ck.get("decoder.embed_tokens.weight").unwrap();
+    assert_eq!(embed.dtype, DType::F32);
+    assert_eq!(embed.shape, vec![config::VOCAB, config::HIDDEN as usize]);
+    let entry = ck.entry("decoder.embed_tokens.weight").unwrap();
+    assert_eq!(
+        entry.end - entry.start,
+        4 * config::VOCAB * config::HIDDEN as usize
+    );
+    assert!(matches!(
+        ck.get("missing"),
+        Err(checkpoint::Error::MissingParseTensor)
+    ));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Port-added: `summary_idxs` must read `[0, 1]`, and a swapped order is
+/// refused with `BadParseSummary` before any use.
+#[test]
+fn parse_checkpoint_refuses_reordered_summary_indices() {
+    let dir = temp_parse_dir("summary");
+    write_parse_checkpoint(&dir, [1, 0]);
+    assert!(matches!(
+        checkpoint::Checkpoint::open(&dir),
+        Err(checkpoint::Error::BadParseSummary)
+    ));
+    // Rewrite the pair in place to the admitted [0, 1] and reopen.
+    let meta = tensorfold_safetensors::safetensors::Metadata::read(&dir.join("model.safetensors"))
+        .unwrap();
+    let entry = &meta.names[&format!("{}summary_idxs", schema::RADIO)];
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(dir.join("model.safetensors"))
+        .unwrap();
+    file.seek(SeekFrom::Start((meta.data + entry.start) as u64))
+        .unwrap();
+    file.write_all(&0i64.to_le_bytes()).unwrap();
+    file.write_all(&1i64.to_le_bytes()).unwrap();
+    let mut bytes = [0u8; 16];
+    file.seek(SeekFrom::Start((meta.data + entry.start) as u64))
+        .unwrap();
+    file.read_exact(&mut bytes).unwrap();
+    assert!(checkpoint::Checkpoint::open(&dir).is_ok());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Mirrors `host_test.zig:82`: the real checkpoint (when `TF_PARSE_DIR` is
+/// set) validates all 510 tensors without GPU initialization.
+#[test]
+fn parse_real_checkpoint_validates_all_510_tensors_without_gpu_initialization() {
+    let Ok(dir) = std::env::var("TF_PARSE_DIR") else {
+        return;
+    };
+    let ck = checkpoint::Checkpoint::open(std::path::Path::new(&dir)).unwrap();
+    assert_eq!(ck.names().len(), 510);
+    let embed = ck.get("decoder.embed_tokens.weight").unwrap();
+    assert_eq!(embed.dtype, DType::F32);
+    assert_eq!(embed.shape, vec![config::VOCAB, config::HIDDEN as usize]);
+    let st = ck.entry("decoder.embed_tokens.weight").unwrap();
+    assert_eq!(
+        st.end - st.start,
+        4 * config::VOCAB * config::HIDDEN as usize
+    );
+}
