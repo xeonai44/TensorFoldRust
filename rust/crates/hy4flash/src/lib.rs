@@ -48,6 +48,9 @@ pub mod fp8_native;
 pub mod fp8_partition;
 pub mod fp8_prof;
 pub mod fp8_root;
+pub mod fp8_map;
+pub mod fp8_map_nvfp4;
+pub mod fp8_text_partition;
 pub mod fp8_weights;
 pub mod fp8_weights_nvfp4;
 pub mod ihc;
@@ -64,5 +67,7 @@ pub mod route_window;
 pub mod serve_snapshot_layout;
 pub mod vision_config;
 
+#[cfg(test)]
+mod fp8_map_tests;
 #[cfg(test)]
 mod host_tests;

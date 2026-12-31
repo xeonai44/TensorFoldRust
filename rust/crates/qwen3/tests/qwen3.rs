@@ -534,3 +534,13 @@ fn the_rerankers_model_prefix_is_found_embeddings_bare_names_are_not_and_lm_head
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Mirrors `cuda/native.zig:113` — a reranker's labels must both be rows of
+/// the vocabulary.
+#[test]
+fn a_rerankers_labels_must_both_be_rows_of_the_vocabulary() {
+    assert!(!head::label_outside(Rerank { yes: 9693, no: 2152 }, 151669));
+    assert!(!head::label_outside(Rerank { yes: 0, no: 2 }, 3));
+    assert!(head::label_outside(Rerank { yes: 3, no: 0 }, 3));
+    assert!(head::label_outside(Rerank { yes: 0, no: 3 }, 3));
+}
