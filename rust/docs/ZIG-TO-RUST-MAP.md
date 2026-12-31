@@ -13361,3 +13361,7 @@ Local verification (not the full workspace gate): `cargo test -p tensorfold-gemm
 ## Gate follow-up to the three-thousand-four-hundred-and-seventieth tranche
 
 T2143–T2144 were gated on `port-batch-212` together with the merged CUDA startup log/watch work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). The merge kept all Gemma4/MiniMax module declarations with no duplicates. Test log: 274 `test result:` lines, zero `FAILED`, summed 12040 passed / 0 failed / 19 ignored.
+
+## Ported (Phase 3, three-thousand-five-hundredth tranche of the synced census -- server DeepSeek request shape checks and reply tool-tail host extraction T2203–T2204)
+
+T2203–T2204 (`port-batch-242`, isolated worktree `tf-int242`, based on `fdf4bdd5c`; ADR-546) port `zig/src/server/deepseek_request.zig` (`:6`, `:23`, `:42`) to `rust/crates/server/src/deepseek_request.rs` (267 lines, 2 tests) and `zig/src/server/reply_tool_tail.zig` (`:6`–`:36`) to `rust/crates/server/src/reply_tool_tail.rs` (306 lines, 4 tests), with additive `server/src/lib.rs` module lines. Verification: targeted `deepseek_request` 2 passed and `reply_tool_tail` 4 passed; strict `cargo clippy -p tensorfold-server --all-targets -- -D warnings` clean. Remaining gaps: modules are host-only/unwired to HTTP/renderer and reply_text split; broader `openai.plan`/`chat.prepare` pipeline remains deferred.
