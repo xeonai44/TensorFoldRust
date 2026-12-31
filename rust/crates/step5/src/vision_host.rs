@@ -50,16 +50,7 @@ pub struct TensorInfo {
 pub type Header = HashMap<String, TensorInfo>;
 
 fn require(t: &TensorInfo, dims: &[usize]) -> Result<()> {
-    let mut bytes = t.dtype.size();
-    for &d in dims {
-        bytes = bytes
-            .checked_mul(d)
-            .ok_or(Error::UnexpectedStep5Tensor)?;
-    }
-    if t.dtype != DType::BF16 || t.shape.as_slice() != dims || t.bytes != bytes {
-        return Err(Error::UnexpectedStep5Tensor);
-    }
-    Ok(())
+    crate::tensor_shape::require(t, DType::BF16, dims).map_err(|_| Error::UnexpectedStep5Tensor)
 }
 
 /// `require` under Step-5's error, with the flattened patch and singleton-batch

@@ -83,6 +83,7 @@ pub enum ForwardError {
     NoSuchSlot,
     PastContext,
     SlotTwice,
+    UnsupportedRicursiveCudaShape,
 }
 
 impl std::fmt::Display for ForwardError {
@@ -139,6 +140,96 @@ pub fn fill(
     }
     if r != n {
         return Err(ForwardError::ForwardRows);
+    }
+    Ok(())
+}
+
+/// The shape and bounds `Model.init` (`cuda_model.zig:154`–`:157`) refuses
+/// before allocating any device buffer.
+///
+/// Upstream: `cuda_model.zig:152  pub fn init` (the host checks).
+///
+/// # Errors
+/// [`ForwardError::UnsupportedRicursiveCudaShape`], [`ForwardError::PastContext`]
+/// or [`ForwardError::ForwardRows`] as upstream names them.
+pub fn init_check(
+    c: &Config,
+    context: usize,
+    slots: usize,
+    round_rows: usize,
+) -> Result<(), ForwardError> {
+    if c.window == 0 || c.window - 1 + PROMPT_ROWS > RING_ROWS {
+        return Err(ForwardError::UnsupportedRicursiveCudaShape);
+    }
+    if context == 0 || context > crate::config::MAX_CONTEXT {
+        return Err(ForwardError::PastContext);
+    }
+    if round_rows == 0
+        || round_rows > PROMPT_ROWS
+        || round_rows > context
+        || slots == 0
+        || slots * pages_of(context) > i32::MAX as usize
+    {
+        return Err(ForwardError::ForwardRows);
+    }
+    Ok(())
+}
+
+/// The bounds of `Model.prompt` (`cuda_model.zig:300`–`:304`): a nonempty
+/// prompt chunk of at most `prompt_rows` rows in a live slot within `context`.
+///
+/// # Errors
+/// [`ForwardError`] naming the refusal.
+pub fn prompt_check(
+    slot: usize,
+    p0: usize,
+    n: usize,
+    slots: usize,
+    context: usize,
+) -> Result<(), ForwardError> {
+    if n == 0 || n > PROMPT_ROWS {
+        return Err(ForwardError::ForwardRows);
+    }
+    if slot >= slots {
+        return Err(ForwardError::NoSuchSlot);
+    }
+    if p0 > context || n > context - p0 {
+        return Err(ForwardError::PastContext);
+    }
+    Ok(())
+}
+
+/// The bounds of `Model.headRows` (`cuda_model.zig:383`–`:384`): 1 to
+/// `head_rows` head rows.
+///
+/// # Errors
+/// [`ForwardError::ForwardRows`] when `rows` is empty or past `head_rows`.
+pub fn head_rows_check(rows: usize) -> Result<(), ForwardError> {
+    if rows == 0 || rows > HEAD_ROWS {
+        return Err(ForwardError::ForwardRows);
+    }
+    Ok(())
+}
+
+/// The bounds of `Model.rowLogits` (`cuda_model.zig:390`–`:391`): 1 to
+/// `round_rows` rows.
+///
+/// # Errors
+/// [`ForwardError::ForwardRows`] when `rows` is empty or past `round_rows`.
+pub fn row_logits_check(rows: usize, round_rows: usize) -> Result<(), ForwardError> {
+    if rows == 0 || rows > round_rows {
+        return Err(ForwardError::ForwardRows);
+    }
+    Ok(())
+}
+
+/// The bounds of `Model.reset` (`cuda_model.zig:197`–`:198`): a live slot.
+///
+/// # Errors
+/// [`ForwardError::NoSuchSlot`] when `slot >= slots`.
+pub fn reset_check(slot: usize, slots: usize) -> Result<(), ForwardError> {
+    if slot >= slots {
+        return Err(ForwardError::NoSuchSlot);
     }
     Ok(())
 }
@@ -412,5 +503,67 @@ mod tests {
             bad(&[Chain { slot: 3, p0: 1535, tokens: 2 }], 2),
             Err(ForwardError::PastContext)
         );
+    }
+
+    /// Port-added host subset of `cuda_model.zig:585  test "ricursive cuda forward type-checks against the kernels' wrappers"`:
+    /// the type-check walk itself is compile-only (`refAllDecls`), so this
+    /// mirrors the forward's host bounds `Model.init`/`prompt`/`headRows`/`rowLogits`/`reset`
+    /// check before any device call.
+    #[test]
+    fn port_added_forward_host_bounds_match_the_device_preconditions() {
+        let c = release();
+        assert_eq!(init_check(&c, 32768, 1, 128), Ok(()));
+        let mut bad = c.clone();
+        bad.window = 0;
+        assert_eq!(
+            init_check(&bad, 32768, 1, 128),
+            Err(ForwardError::UnsupportedRicursiveCudaShape)
+        );
+        let mut bad = c.clone();
+        bad.window = RING_ROWS - PROMPT_ROWS + 2;
+        assert_eq!(
+            init_check(&bad, 32768, 1, 128),
+            Err(ForwardError::UnsupportedRicursiveCudaShape)
+        );
+        assert_eq!(init_check(&c, 0, 1, 128), Err(ForwardError::PastContext));
+        assert_eq!(
+            init_check(&c, crate::config::MAX_CONTEXT + 1, 1, 128),
+            Err(ForwardError::PastContext)
+        );
+        for (slots, rows) in [(1usize, 0usize), (1, PROMPT_ROWS + 1), (1, 32769), (0, 128)] {
+            assert_eq!(
+                init_check(&c, 32768, slots, rows),
+                Err(ForwardError::ForwardRows),
+                "slots {slots} rows {rows}"
+            );
+        }
+        assert_eq!(prompt_check(0, 0, 1, 1, 32768), Ok(()));
+        assert_eq!(
+            prompt_check(0, 0, 0, 1, 32768),
+            Err(ForwardError::ForwardRows)
+        );
+        assert_eq!(
+            prompt_check(0, 0, PROMPT_ROWS + 1, 1, 32768),
+            Err(ForwardError::ForwardRows)
+        );
+        assert_eq!(
+            prompt_check(1, 0, 1, 1, 32768),
+            Err(ForwardError::NoSuchSlot)
+        );
+        assert_eq!(
+            prompt_check(0, 32768, 1, 1, 32768),
+            Err(ForwardError::PastContext)
+        );
+        assert_eq!(head_rows_check(1), Ok(()));
+        assert_eq!(head_rows_check(0), Err(ForwardError::ForwardRows));
+        assert_eq!(
+            head_rows_check(HEAD_ROWS + 1),
+            Err(ForwardError::ForwardRows)
+        );
+        assert_eq!(row_logits_check(128, 128), Ok(()));
+        assert_eq!(row_logits_check(0, 128), Err(ForwardError::ForwardRows));
+        assert_eq!(row_logits_check(129, 128), Err(ForwardError::ForwardRows));
+        assert_eq!(reset_check(0, 1), Ok(()));
+        assert_eq!(reset_check(1, 1), Err(ForwardError::NoSuchSlot));
     }
 }
