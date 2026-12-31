@@ -2195,6 +2195,7 @@ dependencies = [
  "serde_json",
  "tensorfold-core",
  "tensorfold-lanes",
+ "tensorfold-liquid",
 ]
 
 [[package]]
@@ -2401,6 +2402,7 @@ version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
  "sha2",
+ "tensorfold-core",
  "tensorfold-safetensors",
 ]
 
@@ -2409,6 +2411,7 @@ name = "tensorfold-qwen3-asr"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-qwen3",
 ]
 
 [[package]]

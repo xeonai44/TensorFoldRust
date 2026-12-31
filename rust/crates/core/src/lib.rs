@@ -279,6 +279,8 @@ mod lora_merge_dir_test;
 #[cfg(test)]
 mod lora_fold_test;
 #[cfg(test)]
+mod lora_vectors_test;
+#[cfg(test)]
 mod lora_gate_test;
 #[cfg(test)]
 mod lora_quantizer_test;
