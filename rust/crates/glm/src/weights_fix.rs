@@ -63,6 +63,9 @@ impl Transform {
 pub enum TransformError {
     ShortRead,
     MissingTensor,
+    /// Upstream `error{InexactBf16}` (weights_fix.zig:123): an fp32 mix or
+    /// router that bf16 cannot hold exactly (narrowing at weights_fix.zig:58).
+    InexactBf16,
 }
 
 impl std::fmt::Display for TransformError {
@@ -70,6 +73,7 @@ impl std::fmt::Display for TransformError {
         match self {
             TransformError::ShortRead => write!(f, "the tensor's read ran short"),
             TransformError::MissingTensor => write!(f, "a part of the tensor is missing"),
+            TransformError::InexactBf16 => write!(f, "an fp32 value is not exact in bf16"),
         }
     }
 }
@@ -109,6 +113,13 @@ where
     // bytes aliased by nothing else (each transform's take is distinct).
     let dst: &mut [u8] = unsafe { std::slice::from_raw_parts_mut(t.dst, t.dst_len) };
     read_span(|b, at| fds[t.src.shard as usize](b, at), &mut raw, t.src.off)?;
+    // Upstream weights_fix.zig:58: mlx-lm's fp32 mixes and routers narrow to
+    // bf16 in place before the pack reads them, refused unless exact.
+    if crate::weights_fix_narrow::narrows(t.src.dtype, t.fix) {
+        crate::weights_fix_narrow::bf16_exact(&mut raw)
+            .map_err(|_| TransformError::InexactBf16)?;
+        raw.truncate(raw.len() / 2);
+    }
     let in16: &[u16] = {
         // SAFETY: the raw bytes are the tensor's own, read whole and
         // bf16-aligned by construction (safetensors' payload even).
