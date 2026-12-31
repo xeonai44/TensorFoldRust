@@ -32,6 +32,9 @@ pub mod cuda_mtp_weights;
 pub mod cuda_mtp_prompt;
 pub mod cuda_pages;
 pub mod cuda_prompt_tail;
+pub mod cuda_prompt_split;
+pub mod cuda_prompt_coop;
+pub mod cuda_projection_many;
 pub mod cuda_pdl;
 pub mod cuda_prefill;
 pub mod cuda_signatures;
@@ -73,6 +76,7 @@ pub mod looped_memory;
 pub mod looped_schedule;
 pub mod cuda_dspine_config;
 pub mod cuda_explain;
+pub mod explain;
 pub mod cuda_attention;
 pub mod cuda_bytehinge;
 pub mod hip_costs;
@@ -125,9 +129,17 @@ pub mod cuda_native_explain;
 pub mod cuda_decide;
 pub mod cuda_round_timing;
 pub mod weights;
+pub mod cuda_mtp_draw;
+pub mod cuda_mtp_bf16;
+pub mod cuda_expert_pack;
+pub mod cuda_pocket;
+pub mod cuda_prefix;
+pub mod cuda_exl3_admit;
 
 #[cfg(test)]
 mod cuda_modelopt_moe_test;
+#[cfg(test)]
+mod explain_test;
 #[cfg(test)]
 mod mesh_decl_test;
 #[cfg(test)]
