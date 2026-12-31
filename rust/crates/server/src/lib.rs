@@ -614,5 +614,9 @@ pub mod speech_register_log;
 pub mod std_options;
 pub mod process_resident;
 pub mod rank_secret_config_probe;
+pub mod kimi_values;
+pub mod kimi_prompt;
+pub mod kimi_reply;
+pub mod kimi_text;
 #[cfg(test)]
 mod late_system_test;
