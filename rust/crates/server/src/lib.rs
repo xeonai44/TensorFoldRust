@@ -614,5 +614,7 @@ pub mod speech_register_log;
 pub mod std_options;
 pub mod process_resident;
 pub mod rank_secret_config_probe;
+pub mod imprint_routes;
+pub mod openai_prepare;
 #[cfg(test)]
 mod late_system_test;
