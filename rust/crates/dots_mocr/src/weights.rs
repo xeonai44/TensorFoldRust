@@ -23,6 +23,8 @@ pub enum WeightError {
     DotsMissingTensor,
     DotsTensorCount,
     DotsIndexMismatch,
+    /// Upstream `error.DotsWeightsDoNotFit` from the HIP weight layout budget admission.
+    DotsWeightsDoNotFit,
     /// Upstream `error.BadIndex` from the shared checkpoint index schema.
     BadIndex,
     /// Upstream filesystem errors from the index read and shard metadata reads.
