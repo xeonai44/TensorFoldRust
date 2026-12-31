@@ -53,6 +53,7 @@ pub mod p2p_report;
 pub mod priority_copies;
 pub mod qlinear;
 pub mod qmmf;
+pub mod qmmf_group;
 pub mod qmmf_part_bytes;
 pub mod roce_pair_rule;
 pub mod segments;
