@@ -20,8 +20,12 @@ pub mod types;
 pub mod widen;
 
 #[cfg(test)]
+mod exact_test;
+#[cfg(test)]
 mod fp8_block_test;
 #[cfg(test)]
 mod mlx_affine_test;
+#[cfg(test)]
+mod mlx_checkpoint_test;
 #[cfg(test)]
 mod mlx_geometry_test;
