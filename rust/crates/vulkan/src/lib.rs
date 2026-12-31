@@ -5,11 +5,14 @@
 
 //! Vulkan: the host side (port of `zig/src/vulkan`).
 
+pub mod arena;
 pub mod commands;
 #[cfg(test)]
 mod commands_test;
 pub mod device;
 pub mod dispatch;
+pub mod gdn_plan;
+pub mod greedy;
 pub mod hazard;
 pub mod memory;
 pub mod native;
