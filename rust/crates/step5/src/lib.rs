@@ -10,6 +10,7 @@ pub mod budget;
 pub mod config;
 pub mod image;
 pub mod snapshot;
+pub mod tensor_shape;
 pub mod vision_host;
 
 /// The family root (upstream `step5.zig`, 18 lines): aggregation of the host

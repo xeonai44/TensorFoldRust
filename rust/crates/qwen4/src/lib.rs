@@ -69,6 +69,8 @@ pub mod qsa_select_contract;
 pub mod quant;
 pub mod qwen4;
 pub mod reader;
+#[cfg(test)]
+mod reader_fixture;
 pub mod vulkan_gdn;
 pub mod vulkan_hc;
 pub mod vulkan_ple;

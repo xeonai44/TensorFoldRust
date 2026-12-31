@@ -47,6 +47,29 @@ pub const HC_SHAPE: hc::Shape = hc::Shape { width: 4096, sinkhorn: 20, eps_e9: 1
 
 pub const MAX_ROWS: usize = 16;
 
+/// Whether the fused single-row 4/64 LM head + local top-1 + reduce is
+/// admitted (`kernels.zig:332  pub fn canHeadTop1`).
+#[must_use]
+pub fn can_head_top1(
+    allow: bool,
+    tp: u32,
+    m_row: u32,
+    n: u32,
+    hw: &crate::affine::Affine,
+    rows: u32,
+) -> bool {
+    allow
+        && tp == 1
+        && m_row == 0
+        && n % 4 == 0
+        && hw.more == 0
+        && hw.bits == 4
+        && hw.group == 64
+        && hw.k >= 512
+        && hw.k % 512 == 0
+        && rows == 1
+}
+
 /// The glue kernel source (upstream `kernel_sources.glm_glue`).
 const GLM_GLUE: &str = include_str!("../../../kernels/metal/glm_glue.metal");
 const OPS_SOFTMAX: &str = include_str!("../../../kernels/metal/ops/softmax.metal");
@@ -831,6 +854,42 @@ mod tests {
         for (name, _) in GLUE {
             assert!(glue_seen.insert(name), "duplicate glue name {name}");
         }
+    }
+
+    /// Mirrors `mtp_opt_test.zig:9` "tryHeadTop1 admission requires TP=1,
+    /// m_row=0, 4-bit/64 head, aligned K and n, and single row" (the host
+    /// admission half; the second walk in that file is a Metal launch).
+    #[test]
+    fn try_head_top1_admission_requires_tp_1_m_row_0_4_bit_64_head_alignment_and_one_row() {
+        let ok = crate::affine::Affine {
+            n: 154_880,
+            k: 4096,
+            bits: 4,
+            group: 64,
+            ..Default::default()
+        };
+        assert!(can_head_top1(true, 1, 0, 154_880, &ok, 1));
+        assert!(!can_head_top1(true, 1, 0, 154_880, &ok, 2));
+        assert!(!can_head_top1(true, 1, 0, 154_880, &ok, 3));
+        assert!(!can_head_top1(true, 1, 0, 154_880, &ok, MAX_ROWS as u32));
+        assert!(!can_head_top1(false, 1, 0, 154_880, &ok, 1));
+        assert!(!can_head_top1(true, 2, 0, 154_880, &ok, 1));
+        assert!(!can_head_top1(true, 1, 1, 154_880, &ok, 1));
+        assert!(!can_head_top1(true, 1, 0, 154_882, &ok, 1));
+        assert!(!can_head_top1(true, 1, 0, 154_880, &ok, 0));
+        assert!(!can_head_top1(true, 1, 0, 154_880, &ok, MAX_ROWS as u32 + 1));
+        let mut bad = ok;
+        bad.bits = 8;
+        assert!(!can_head_top1(true, 1, 0, 154_880, &bad, 1));
+        bad = ok;
+        bad.group = 32;
+        assert!(!can_head_top1(true, 1, 0, 154_880, &bad, 1));
+        bad = ok;
+        bad.more = 1;
+        assert!(!can_head_top1(true, 1, 0, 154_880, &bad, 1));
+        bad = ok;
+        bad.k = 256;
+        assert!(!can_head_top1(true, 1, 0, 154_880, &bad, 1));
     }
 
     /// The port's own live gate: every library compiles on this GPU and

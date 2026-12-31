@@ -7,4 +7,5 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+tensorfold-qwen3 = { path = "../qwen3" }
 serde_json.workspace = true
