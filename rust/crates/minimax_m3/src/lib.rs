@@ -2,6 +2,7 @@
 
 pub mod budget;
 pub mod config;
+pub mod cuda_dspark_host;
 pub mod cuda_shard;
 pub mod dflash2_config;
 pub mod dspark;
