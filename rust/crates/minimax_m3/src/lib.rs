@@ -6,6 +6,7 @@ pub mod cuda_dspark_host;
 pub mod cuda_exl3;
 pub mod cuda_host;
 pub mod cuda_shard;
+pub mod cuda_vision;
 pub mod dflash2_config;
 pub mod dspark;
 pub mod expert_choice;
