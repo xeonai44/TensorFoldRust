@@ -201,13 +201,23 @@ pub fn read<'a, S: Store>(
     n: usize,
     k: usize,
     dtype: DType,
-    why: Option<&mut Why>,
+    mut why: Option<&mut Why>,
 ) -> Result<Host<'a>, types::Error> {
-    // one reason slot: the scales' refusal gets it, the weight's logs
-    // (both still return UnexpectedTensor)
-    let weight = weight(store, module, n, k, None)?;
+    // the weight's refusal goes to the same reason slot as the scales' (upstream fp8.zig:95 read)
+    let weight = weight(store, module, n, k, why.as_deref_mut())?;
     let scale_inv = scales(store, module, n, k, dtype, why)?;
     Ok(Host { weight, scale_inv })
+}
+
+/// An enum name as upstream's `{t}` prints it (lower-case header spelling).
+fn dtype_text(dtype: DType) -> String {
+    dtype.as_str().to_ascii_lowercase()
+}
+
+/// A shape as upstream's `{any}` prints a slice: `{ 2, 3 }`.
+fn shape_text(shape: &[usize]) -> String {
+    let dims: Vec<String> = shape.iter().map(usize::to_string).collect();
+    format!("{{ {} }}", dims.join(", "))
 }
 
 fn checked<'a, S: Store>(
@@ -228,16 +238,19 @@ fn checked<'a, S: Store>(
     }
     let reason = if t.dtype == dtype && t.shape == shape {
         format!(
-            "{name}: {} bytes, {:?} {:?} needs {}",
+            "{name}: {} bytes, {} {} needs {}",
             t.data.len(),
-            dtype,
-            shape,
+            dtype_text(dtype),
+            shape_text(shape),
             size * dtype.size()
         )
     } else {
         format!(
-            "{name}: {:?} {:?}, expected {:?} {:?}",
-            t.dtype, t.shape, dtype, shape
+            "{name}: {} {}, expected {} {}",
+            dtype_text(t.dtype),
+            shape_text(t.shape),
+            dtype_text(dtype),
+            shape_text(shape)
         )
     };
     if let Some(w) = why.as_mut() {
