@@ -2,6 +2,7 @@
 
 pub mod block;
 pub mod cuda_lib;
+pub mod cuda_loop;
 pub mod cuda_validation;
 pub mod checkpoint;
 pub mod clock;
