@@ -6,6 +6,7 @@
 pub mod attention_slots;
 pub mod bf16_rows;
 pub mod config;
+pub mod cuda_exl3_linear;
 pub mod dfly2_inputs;
 pub mod dfly_config;
 pub mod engram;
