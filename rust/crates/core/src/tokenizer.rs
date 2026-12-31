@@ -10,11 +10,15 @@
 //! appears, the hand-rolled port becomes the fallback and the crate goes.
 
 pub mod eos;
+#[cfg(test)]
+mod eos_policy_walks;
 pub mod fast_bpe;
 pub mod fast_bpe_parallel;
 pub mod fast_split;
+pub mod followups;
 pub mod identity;
 pub mod memo;
+pub mod qwen2_loader;
 pub mod regex;
 pub mod tiktoken;
 pub mod trie;
