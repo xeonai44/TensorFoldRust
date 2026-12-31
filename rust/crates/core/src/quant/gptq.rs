@@ -329,7 +329,7 @@ pub fn supported(pattern: &str) -> bool {
 }
 
 /// Why a stored module was refused (gptq.zig's set over the checkpoint's).
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadError {
     MissingTensor,
     UnexpectedTensor,
@@ -414,8 +414,9 @@ pub fn read_why<'a>(
         let g = ck.get(&gidx).map_err(|_| ReadError::MissingTensor)?;
         if g.shape.iter().product::<usize>() != 0 {
             why.set(format!(
-                "{module}.g_idx: {:?} {:?}, act order is not read",
-                g.dtype, g.shape
+                "{module}.g_idx: {} {}, act order is not read",
+                dtype_text(g.dtype),
+                shape_text(g.shape)
             ));
             return Err(ReadError::UnexpectedTensor);
         }
@@ -427,6 +428,34 @@ pub fn read_why<'a>(
         n,
         k,
     })
+}
+
+/// A dtype as upstream's `{t}` prints it (the lowercase enum tag).
+fn dtype_text(dtype: DType) -> &'static str {
+    match dtype {
+        DType::Bool => "bool",
+        DType::U8 => "u8",
+        DType::I8 => "i8",
+        DType::U16 => "u16",
+        DType::I16 => "i16",
+        DType::F16 => "f16",
+        DType::BF16 => "bf16",
+        DType::U32 => "u32",
+        DType::I32 => "i32",
+        DType::F32 => "f32",
+        DType::U64 => "u64",
+        DType::I64 => "i64",
+        DType::F64 => "f64",
+        DType::F8E4M3 => "f8_e4m3",
+        DType::F8E5M2 => "f8_e5m2",
+        DType::F8E8M0 => "f8_e8m0",
+    }
+}
+
+/// A shape as upstream's `{any}` prints it: `{ 32, 8 }` (gptq.zig's why text).
+fn shape_text(shape: &[usize]) -> String {
+    let dims: Vec<String> = shape.iter().map(usize::to_string).collect();
+    format!("{{ {} }}", dims.join(", "))
 }
 
 /// `{module}.{tail}` of `dtype` and `shape`, its bytes whole; a missing
@@ -450,17 +479,20 @@ fn fetch<'a>(
             return Ok(t);
         }
         why.set(format!(
-            "{name}: {} bytes, {:?} {:?} needs {}",
+            "{name}: {} bytes, {} {} needs {}",
             t.data.len(),
-            dtype,
-            shape,
+            dtype_text(dtype),
+            shape_text(shape),
             need * dtype.size()
         ));
         return Err(ReadError::UnexpectedTensor);
     }
     why.set(format!(
-        "{name}: {:?} {:?}, expected {:?} {:?}",
-        t.dtype, t.shape, dtype, shape
+        "{name}: {} {}, expected {} {}",
+        dtype_text(t.dtype),
+        shape_text(t.shape),
+        dtype_text(dtype),
+        shape_text(shape)
     ));
     Err(ReadError::UnexpectedTensor)
 }
@@ -602,6 +634,7 @@ fn re_at(pattern: &[u8], p: usize, module: &[u8], t: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checkpoint_fixture::{self, Entry};
 
     /// Upstream's walk (gptq_test.zig:249): the matcher reads the rule subset
     /// and anchors as Python's re.match does.
@@ -683,6 +716,8 @@ mod tests {
         assert!(!regex_match("a+b", "b"));
         assert!(regex_match("$", ""));
         assert!(!regex_match("$", "x"));
+        assert!(regex_match(".*\\.48\\..*", "layers.48.x"));
+        assert!(!regex_match(".*\\.48\\..*", "layers.480.x"));
     }
 
     fn json_of(entries: &str) -> String {
@@ -941,5 +976,608 @@ mod tests {
         assert_eq!(zeros_off(&[0x77, 0x70]), Some(1));
         assert_eq!(zeros_off(&[0x77, 0x77]), None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Upstream: `gptq_test.zig:12  const config_json = @embedFile(...)`.
+    const CONFIG_JSON: &str = include_str!("../../fixtures/gptq_synth/config.json");
+    const EXPERT: &str = "model.language_model.layers.0.mlp.experts.0.gate_proj";
+    const HEAD: &str = "language_model.lm_head";
+
+    /// The fp16 bit patterns the fixture stores (gptq_test.zig:19).
+    const SCALE_BITS: [[u16; 8]; 2] = [
+        [
+            0x3C00, 0x3555, 0xB800, 0x0011, 0x4900, 0x7BFF, 0x8000, 0x3E00,
+        ],
+        [
+            0x4200, 0xBC00, 0x5000, 0x3400, 0x0001, 0x3800, 0xC000, 0x3900,
+        ],
+    ];
+
+    /// A full 0..15 cycle per column, a third of a turn apart (gptq_test.zig:25).
+    fn code_of(c: usize, k: usize) -> u8 {
+        ((k + 3 * c) % 16) as u8
+    }
+
+    /// What those codes and scale bits mean by the format's definition
+    /// (gptq_test.zig:29).
+    fn want(c: usize, k: usize) -> f64 {
+        let half = crate::exl3_format::f64_of_f16_bits(SCALE_BITS[k / GROUP][c]);
+        (i32::from(code_of(c, k)) - 8) as f64 * half
+    }
+
+    /// AutoGPTQ v1's qweight packing (gptq_test.zig:35).
+    fn pack(k: usize, n: usize) -> Vec<u8> {
+        let mut out = vec![0u8; (k / 8) * n * 4];
+        for w in 0..k / 8 {
+            for c in 0..n {
+                for j in 0..8 {
+                    let q = code_of(c, w * 8 + j);
+                    out[(w * n + c) * 4 + j / 2] |= if j % 2 == 0 { q } else { q << 4 };
+                }
+            }
+        }
+        out
+    }
+
+    fn scales(k: usize, n: usize) -> Vec<u8> {
+        let mut out = vec![0u8; (k / GROUP) * n * 2];
+        for g in 0..k / GROUP {
+            for c in 0..n {
+                out[(g * n + c) * 2..][..2].copy_from_slice(&SCALE_BITS[g][c].to_le_bytes());
+            }
+        }
+        out
+    }
+
+    fn zeros(k: usize, n: usize) -> Vec<u8> {
+        vec![0x77u8; (k / GROUP) * (n / 8) * 4]
+    }
+
+    /// The synthetic checkpoint's six tensors (gptq_test.zig:55 Synth).
+    struct Synth {
+        bytes: Vec<Vec<u8>>,
+        shapes: Vec<[usize; 2]>,
+        names: Vec<String>,
+        dtypes: Vec<&'static str>,
+    }
+
+    impl Synth {
+        fn new() -> Synth {
+            const MODULES: [&str; 2] = [EXPERT, HEAD];
+            const NS: [usize; 2] = [8, 8];
+            const KS: [usize; 2] = [256, 128];
+            const TAILS: [&str; 3] = ["qweight", "scales", "qzeros"];
+            const DTYPES: [&str; 3] = ["I32", "F16", "I32"];
+            let mut s = Synth {
+                bytes: Vec::with_capacity(6),
+                shapes: Vec::with_capacity(6),
+                names: Vec::with_capacity(6),
+                dtypes: Vec::with_capacity(6),
+            };
+            for m in 0..2 {
+                let n = NS[m];
+                let k = KS[m];
+                for t in 0..3 {
+                    let bytes = match t {
+                        0 => pack(k, n),
+                        1 => scales(k, n),
+                        _ => zeros(k, n),
+                    };
+                    let shape = match t {
+                        0 => [k / 8, n],
+                        1 => [k / GROUP, n],
+                        _ => [k / GROUP, n / 8],
+                    };
+                    s.bytes.push(bytes);
+                    s.shapes.push(shape);
+                    s.names.push(format!("{}.{}", MODULES[m], TAILS[t]));
+                    s.dtypes.push(DTYPES[t]);
+                }
+            }
+            s
+        }
+
+        fn entries(&self) -> Vec<Entry<'_>> {
+            (0..6)
+                .map(|i| Entry {
+                    name: &self.names[i],
+                    dtype: self.dtypes[i],
+                    shape: &self.shapes[i],
+                    bytes: &self.bytes[i],
+                })
+                .collect()
+        }
+    }
+
+    /// A checkpoint folder: `config.json` and one `model.safetensors`
+    /// (gptq_test.zig:90 Folder). The checkpoint drops before the directory
+    /// guard removes the folder.
+    struct Dir(std::path::PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct Folder {
+        ck: Checkpoint,
+        dir: Dir,
+    }
+
+    impl Folder {
+        fn open(entries: &[Entry<'_>]) -> Folder {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "tf-gptq-synth-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("config.json"), CONFIG_JSON).unwrap();
+            checkpoint_fixture::write(&path.join("model.safetensors"), entries).unwrap();
+            let ck = Checkpoint::open(&path).unwrap();
+            Folder { ck, dir: Dir(path) }
+        }
+    }
+
+    /// `entries` read as `module` [n, k] fail with `err`, the refusal saying
+    /// exactly `text` (gptq_test.zig:511 refusedTensor).
+    fn refused_tensor(
+        entries: &[Entry<'_>],
+        module: &str,
+        n: usize,
+        k: usize,
+        err: ReadError,
+        text: &str,
+    ) {
+        let f = Folder::open(entries);
+        let mut why = Why::default();
+        assert_eq!(read_why(&f.ck, module, n, k, &mut why).err(), Some(err));
+        assert_eq!(text, why.text());
+    }
+
+    /// `entries` with tensor `i` replaced by `e`, or by an unrelated tensor
+    /// when `e` is none (gptq_test.zig:523 edited).
+    fn edited<'a>(
+        base: &[Entry<'a>],
+        i: usize,
+        e: Option<Entry<'a>>,
+        unrelated: Entry<'a>,
+    ) -> Vec<Entry<'a>> {
+        let mut out = base.to_vec();
+        out[i] = e.unwrap_or(unrelated);
+        out
+    }
+
+    const ONE_SHAPE: [usize; 1] = [1];
+    const ONE_BYTE: [u8; 1] = [0];
+
+    fn unrelated<'a>() -> Entry<'a> {
+        Entry {
+            name: "x.unrelated",
+            dtype: "U8",
+            shape: &ONE_SHAPE,
+            bytes: &ONE_BYTE,
+        }
+    }
+
+    /// Upstream: `gptq_test.zig:135  test "gptq: the synthetic checkpoint's
+    /// config is admitted and names the modules it stores quantized"`.
+    #[test]
+    fn the_synthetic_checkpoints_config_is_admitted_and_names_the_modules_it_stores_quantized() {
+        let s = Synth::new();
+        let entries = s.entries();
+        let f = Folder::open(&entries);
+        let json = std::fs::read_to_string(f.dir.0.join("config.json")).unwrap();
+        let mut why = Why::default();
+        let cfg = admit(&json, &mut why).unwrap().unwrap();
+        assert_eq!(cfg.rules.len(), 11);
+        assert_eq!(why.text(), "");
+        for m in [
+            EXPERT,
+            "model.language_model.layers.47.mlp.experts.511.down_proj",
+            "model.language_model.layers.3.mlp.experts.0.up_proj",
+            "language_model.lm_head",
+        ] {
+            assert!(cfg.quantized(m), "{m}");
+        }
+        for m in [
+            "model.language_model.layers.0.linear_attn.in_proj_qkv",
+            "model.language_model.layers.3.self_attn.q_proj",
+            "model.language_model.layers.0.attn_hyper_connection.input_mix_weight_up",
+            "model.visual.blocks.0.attn.qkv",
+            "model.language_model.layers.0.mlp.shared_expert.gate_proj",
+            "model.language_model.layers.0.ple.embedding",
+            "model.language_model.embed_tokens",
+            "model.language_model.layers.0.mlp.fc_hidden",
+            "model.language_model.layers.48.mlp.down_proj",
+            "model.language_model.layers.0.mlp.gate",
+        ] {
+            assert!(!cfg.quantized(m), "{m}");
+        }
+    }
+
+    /// Upstream: `gptq_test.zig:169  test "gptq: the stored tensors
+    /// dequantize to the binary64 fixture"`.
+    #[test]
+    fn the_stored_tensors_dequantize_to_the_binary64_fixture() {
+        let s = Synth::new();
+        let entries = s.entries();
+        let f = Folder::open(&entries);
+        let h = read(&f.ck, EXPERT, 8, 256).unwrap();
+        assert_eq!(elements(&h), 8 * 256);
+        let mut got = [0f64; 8 * 256];
+        reference(&h, &mut got).unwrap();
+        for c in 0..8 {
+            for k in 0..256 {
+                let bits = got[c * 256 + k].to_bits();
+                assert_eq!(bits, want(c, k).to_bits(), "column {c} input {k}");
+            }
+        }
+        // the binary64 fixture: every code, both groups, a negative, a
+        // subnormal and a negative zero
+        let spot: [(usize, usize, f64); 44] = [
+            (0, 0, -8.0),
+            (0, 1, -7.0),
+            (0, 2, -6.0),
+            (0, 3, -5.0),
+            (0, 4, -4.0),
+            (0, 5, -3.0),
+            (0, 6, -2.0),
+            (0, 7, -1.0),
+            (0, 8, 0.0),
+            (0, 9, 1.0),
+            (0, 10, 2.0),
+            (0, 11, 3.0),
+            (0, 12, 4.0),
+            (0, 13, 5.0),
+            (0, 14, 6.0),
+            (0, 15, 7.0),
+            (1, 0, -1.666259765625),
+            (1, 1, -1.3330078125),
+            (1, 2, -0.999755859375),
+            (1, 3, -0.66650390625),
+            (1, 4, -0.333251953125),
+            (1, 5, 0.0),
+            (1, 6, 0.333251953125),
+            (1, 7, 0.66650390625),
+            (2, 0, 1.0),
+            (2, 1, 0.5),
+            (2, 2, -0.0),
+            (2, 3, -0.5),
+            (3, 0, 1.0132789611816406e-06),
+            (3, 1, 2.0265579223632812e-06),
+            (0, 128, -24.0),
+            (0, 129, -21.0),
+            (0, 130, -18.0),
+            (0, 131, -15.0),
+            (0, 132, -12.0),
+            (0, 133, -9.0),
+            (0, 134, -6.0),
+            (0, 135, -3.0),
+            (7, 128, -1.875),
+            (7, 129, -1.25),
+            (7, 130, -0.625),
+            (7, 131, 0.0),
+            (4, 128, 2.384185791015625e-07),
+            (4, 129, 2.980232238769531e-07),
+        ];
+        // the remaining two spot entries: negative-zero scale turns a
+        // negative code positive
+        let more = [(6usize, 0usize, 0.0f64), (6, 1, 0.0)];
+        for (c, k, w) in spot.into_iter().chain(more) {
+            assert_eq!(w.to_bits(), got[c * 256 + k].to_bits(), "spot c {c} k {k}");
+        }
+        assert_eq!(code(&h, 0, 15), 15);
+        assert_eq!(code(&h, 2, 2), 8); // the zero point itself
+        assert_eq!(scale(&h, 1, 100), 0.333251953125);
+        assert_eq!(scale(&h, 0, 128), 3.0);
+        assert_eq!(weight(&h, 0, 10).to_bits(), 2.0f64.to_bits());
+        let hd = read(&f.ck, HEAD, 8, 128).unwrap();
+        let mut one = [0f64; 8 * 128];
+        reference(&hd, &mut one).unwrap();
+        assert_eq!(one[0].to_bits(), (-8.0f64).to_bits());
+        assert_eq!(got[128].to_bits(), (-24.0f64).to_bits());
+    }
+
+    /// Upstream: `gptq_test.zig:284  test "gptq: an escape of an alphanumeric
+    /// character is refused, as Python's re reads it as a class or an anchor"`.
+    #[test]
+    fn an_escape_of_an_alphanumeric_character_is_refused() {
+        refuses(
+            r#""quant_method": "gptq", "bits": 4, "group_size": 128, "sym": true, "desc_act": false, "lm_head": true, "dynamic": {"+:.*lm_head$": {"bits": 4}, "-:.*layers\\.\\d+\\.mlp.*": {"bits": 4}}"#,
+            r"quantization_config.dynamic -:.*layers\.\d+\.mlp.*: outside this reader's matcher",
+        );
+        refuses(
+            r#""quant_method": "gptq", "bits": 4, "group_size": 128, "sym": true, "desc_act": false, "lm_head": true, "dynamic": {"+:.*lm_head$": {"bits": 4}, "-:.*\\w+.*": {"bits": 4}}"#,
+            r"quantization_config.dynamic -:.*\w+.*: outside this reader's matcher",
+        );
+        refuses(
+            r#""quant_method": "gptq", "bits": 4, "group_size": 128, "sym": true, "desc_act": false, "lm_head": true, "dynamic": {"+:.*lm_head$": {"bits": 4}, "-:.*\\s+\\b.*": {"bits": 4}}"#,
+            r"quantization_config.dynamic -:.*\s+\b.*: outside this reader's matcher",
+        );
+        // an escape of a non-alphanumeric character is the character itself,
+        // in Python's re and in this matcher
+        assert!(regex_match(r"a\+b", "a+b"));
+        assert!(!regex_match(r"a\+b", "aab"));
+        assert!(regex_match(r"a\$", "a$"));
+        assert!(regex_match(r"a\\b", r"a\b"));
+        let mut why = Why::default();
+        let plus = admit(
+            &json_of(
+                r#""quant_method": "gptq", "bits": 4, "group_size": 128, "sym": true, "desc_act": false, "lm_head": true, "dynamic": {"+:.*lm_head$": {"bits": 4}, "-:a\\+b.*": {"bits": 4}}"#,
+            ),
+            &mut why,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!plus.quantized("a+bzzz"));
+        assert!(plus.quantized("aab"));
+    }
+
+    /// Upstream: `gptq_test.zig:489  test "gptq: every tensor it refuses is
+    /// named, the zero point and act order included"`.
+    #[test]
+    fn every_tensor_it_refuses_is_named_the_zero_point_and_act_order_included() {
+        let s = Synth::new();
+        let entries = s.entries();
+        let f = Folder::open(&entries);
+        let _ = read(&f.ck, EXPERT, 8, 256).unwrap();
+        let _ = read(&f.ck, HEAD, 8, 128).unwrap();
+        let e = ReadError::UnexpectedTensor;
+        let q = ReadError::UnsupportedQuantization;
+        let m = ReadError::MissingTensor;
+        refused_tensor(
+            &entries,
+            EXPERT,
+            5,
+            256,
+            e,
+            &format!("{EXPERT}: [n, k] of [5, 256] is not 4-bit groups of 128 in words of 8 codes"),
+        );
+        refused_tensor(
+            &entries,
+            EXPERT,
+            8,
+            192,
+            e,
+            &format!("{EXPERT}: [n, k] of [8, 192] is not 4-bit groups of 128 in words of 8 codes"),
+        );
+        refused_tensor(
+            &entries,
+            EXPERT,
+            8,
+            128,
+            e,
+            &format!("{EXPERT}.qweight: i32 {{ 32, 8 }}, expected i32 {{ 16, 8 }}"),
+        );
+        let wide = [16usize, 16];
+        let qw_wide = Entry {
+            name: entries[0].name,
+            dtype: "I32",
+            shape: &wide,
+            bytes: &s.bytes[0],
+        };
+        refused_tensor(
+            &edited(&entries, 0, Some(qw_wide), unrelated()),
+            EXPERT,
+            8,
+            256,
+            e,
+            &format!("{EXPERT}.qweight: i32 {{ 16, 16 }}, expected i32 {{ 32, 8 }}"),
+        );
+        let qw_u8 = Entry {
+            name: entries[0].name,
+            dtype: "U8",
+            shape: &s.shapes[0],
+            bytes: &s.bytes[0][..256],
+        };
+        refused_tensor(
+            &edited(&entries, 0, Some(qw_u8), unrelated()),
+            EXPERT,
+            8,
+            256,
+            e,
+            &format!("{EXPERT}.qweight: u8 {{ 32, 8 }}, expected i32 {{ 32, 8 }}"),
+        );
+        let f32_scales = [0u8; 64];
+        let sc_f32 = Entry {
+            name: entries[1].name,
+            dtype: "F32",
+            shape: &s.shapes[1],
+            bytes: &f32_scales,
+        };
+        refused_tensor(
+            &edited(&entries, 1, Some(sc_f32), unrelated()),
+            EXPERT,
+            8,
+            256,
+            e,
+            &format!("{EXPERT}.scales: f32 {{ 2, 8 }}, expected f16 {{ 2, 8 }}"),
+        );
+        let sc_bf16 = Entry {
+            name: entries[1].name,
+            dtype: "BF16",
+            shape: &s.shapes[1],
+            bytes: &s.bytes[1],
+        };
+        refused_tensor(
+            &edited(&entries, 1, Some(sc_bf16), unrelated()),
+            EXPERT,
+            8,
+            256,
+            e,
+            &format!("{EXPERT}.scales: bf16 {{ 2, 8 }}, expected f16 {{ 2, 8 }}"),
+        );
+        let flipped = [8usize, 2];
+        let sc_flipped = Entry {
+            name: entries[1].name,
+            dtype: "F16",
+            shape: &flipped,
+            bytes: &s.bytes[1],
+        };
+        refused_tensor(
+            &edited(&entries, 1, Some(sc_flipped), unrelated()),
+            EXPERT,
+            8,
+            256,
+            e,
+            &format!("{EXPERT}.scales: f16 {{ 8, 2 }}, expected f16 {{ 2, 8 }}"),
+        );
+        let half = [2usize, 2];
+        let wide_zeroes = [0u8; 16];
+        let qz_wide = Entry {
+            name: entries[2].name,
+            dtype: "I32",
+            shape: &half,
+            bytes: &wide_zeroes,
+        };
+        refused_tensor(
+            &edited(&entries, 2, Some(qz_wide), unrelated()),
+            EXPERT,
+            8,
+            256,
+            e,
+            &format!("{EXPERT}.qzeros: i32 {{ 2, 2 }}, expected i32 {{ 2, 1 }}"),
+        );
+        let mut bad = s.bytes[5].clone();
+        bad[3] = 0x87;
+        refused_tensor(
+            &edited(
+                &entries,
+                5,
+                Some(Entry {
+                    name: entries[5].name,
+                    dtype: "I32",
+                    shape: &s.shapes[5],
+                    bytes: &bad,
+                }),
+                unrelated(),
+            ),
+            HEAD,
+            8,
+            128,
+            q,
+            &format!("{HEAD}.qzeros: byte 3 is 0x87, a symmetric weight's every nibble is 7"),
+        );
+        bad[3] = 0x78;
+        refused_tensor(
+            &edited(
+                &entries,
+                5,
+                Some(Entry {
+                    name: entries[5].name,
+                    dtype: "I32",
+                    shape: &s.shapes[5],
+                    bytes: &bad,
+                }),
+                unrelated(),
+            ),
+            HEAD,
+            8,
+            128,
+            q,
+            &format!("{HEAD}.qzeros: byte 3 is 0x78, a symmetric weight's every nibble is 7"),
+        );
+        bad[3] = 0x77;
+        bad[0] = 0x00;
+        refused_tensor(
+            &edited(
+                &entries,
+                5,
+                Some(Entry {
+                    name: entries[5].name,
+                    dtype: "I32",
+                    shape: &s.shapes[5],
+                    bytes: &bad,
+                }),
+                unrelated(),
+            ),
+            HEAD,
+            8,
+            128,
+            q,
+            &format!("{HEAD}.qzeros: byte 0 is 0x00, a symmetric weight's every nibble is 7"),
+        );
+        // a store that hands back fewer bytes than its header declares
+        // (checkpoint_direct's copies) is refused by name
+        let mut copies = crate::checkpoint::Copies::new();
+        copies.insert(
+            entries[0].name.to_string(),
+            crate::checkpoint::CopiedSlice::from_slice(&s.bytes[0][..1020]),
+        );
+        let short = Folder::open(&entries);
+        short.ck.set_copies(Some(std::sync::Arc::new(copies)));
+        let mut why = Why::default();
+        assert_eq!(read_why(&short.ck, EXPERT, 8, 256, &mut why).err(), Some(e));
+        assert_eq!(
+            format!("{EXPERT}.qweight: 1020 bytes, i32 {{ 32, 8 }} needs 1024"),
+            why.text()
+        );
+        refused_tensor(
+            &edited(&entries, 2, None, unrelated()),
+            EXPERT,
+            8,
+            256,
+            m,
+            &format!("{EXPERT}: no qzeros, a GPTQ weight stores it"),
+        );
+        refused_tensor(
+            &edited(&entries, 3, None, unrelated()),
+            HEAD,
+            8,
+            128,
+            m,
+            &format!("{HEAD}: no qweight, a GPTQ weight stores it"),
+        );
+        let order = [128usize];
+        let gbytes = [0u8; 128 * 4];
+        let gidx_name = format!("{HEAD}.g_idx");
+        let mut with_g = entries.clone();
+        with_g.push(Entry {
+            name: &gidx_name,
+            dtype: "I32",
+            shape: &order,
+            bytes: &gbytes,
+        });
+        refused_tensor(
+            &with_g,
+            HEAD,
+            8,
+            128,
+            e,
+            &format!("{HEAD}.g_idx: i32 {{ 128 }}, act order is not read"),
+        );
+        // an empty g_idx is what a desc_act false export leaves behind: it
+        // is read and kept out of the way
+        let none = [0usize];
+        let mut with_empty = entries.clone();
+        with_empty.push(Entry {
+            name: &gidx_name,
+            dtype: "I32",
+            shape: &none,
+            bytes: &[],
+        });
+        let g = Folder::open(&with_empty);
+        let hd = read(&g.ck, HEAD, 8, 128).unwrap();
+        let _ = read(&g.ck, EXPERT, 8, 256).unwrap();
+        assert_eq!(weight(&hd, 0, 0).to_bits(), (-8.0f64).to_bits());
+        assert_eq!(g.ck.unused(), 0);
+    }
+
+    /// Upstream: `gptq_test.zig:562  test "gptq: the zero point check reads
+    /// both nibbles of every word"`.
+    #[test]
+    fn the_zero_point_check_reads_both_nibbles_of_every_word() {
+        assert_eq!(zeros_off(&[0x77, 0x77, 0x77, 0x77]), None);
+        assert_eq!(zeros_off(&[]), None);
+        assert_eq!(zeros_off(&[0x77, 0x77]), None);
+        assert_eq!(zeros_off(&[0x78, 0x77]), Some(0));
+        assert_eq!(zeros_off(&[0x77, 0x87]), Some(1));
+        assert_eq!(zeros_off(&[0x77, 0x77, 0x00]), Some(2));
+        assert_eq!(zeros_off(&[0x77, 0x7F]), Some(1));
     }
 }

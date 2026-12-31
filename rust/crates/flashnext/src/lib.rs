@@ -148,6 +148,7 @@ pub mod pack_route;
 pub mod pack_source_binding;
 pub mod pack_widen;
 pub mod prefill;
+pub mod prefill_driver;
 #[cfg(target_os = "macos")]
 pub mod prompt;
 pub mod prompt_memory;
