@@ -86,6 +86,7 @@ pub mod snapshot;
 pub mod session;
 pub mod simd_attention;
 pub mod taps;
+pub mod tap_ring;
 pub mod state;
 pub mod qwen_cuda_dequant;
 pub mod qwen_cuda_weights;
@@ -169,5 +170,8 @@ pub mod tap_gather;
 pub mod steer;
 pub mod slot_pages;
 pub mod ane_policy;
+pub mod ane_mlp;
+pub mod exlr8_weights;
+pub mod sn_mtp_batch;
 #[cfg(target_os = "macos")]
 pub mod myelin_open;

@@ -50,10 +50,7 @@ impl std::error::Error for LayoutError {}
 /// (upstream state_layout.zig:15 reserve).
 fn reserve(end: &mut usize, count: usize, elem: usize) -> Result<Range, LayoutError> {
     let bytes = count.checked_mul(elem).ok_or(LayoutError::Overflow)?;
-    let start = end
-        .checked_add(15)
-        .ok_or(LayoutError::Overflow)?
-        & !15usize;
+    let start = end.checked_add(15).ok_or(LayoutError::Overflow)? & !15usize;
     *end = start.checked_add(bytes).ok_or(LayoutError::Overflow)?;
     Ok(Range {
         offset: start,
@@ -163,7 +160,10 @@ impl Layout {
             let raw = product(&[at, c.index_dim, 2])?;
             let pool = product(&[at / self.ratio, c.index_dim, 2])?;
             bytes = bytes
-                .checked_add(keys.checked_add(raw.checked_add(pool).ok_or(LayoutError::Overflow)?).ok_or(LayoutError::Overflow)?)
+                .checked_add(
+                    keys.checked_add(raw.checked_add(pool).ok_or(LayoutError::Overflow)?)
+                        .ok_or(LayoutError::Overflow)?,
+                )
                 .ok_or(LayoutError::Overflow)?;
         }
         Ok(bytes)
@@ -219,7 +219,10 @@ mod tests {
         assert_eq!(l.layers[1].key.offset, 0);
         assert_eq!(l.layers[1].key.bytes, 8 * c.kv_heads * c.head_dim * 2);
         assert_eq!(l.layers[1].value.offset, l.layers[1].key.bytes);
-        assert_eq!(l.layers[1].pooled.bytes, (8 / c.index_ratio).max(1) * c.index_dim * 2);
+        assert_eq!(
+            l.layers[1].pooled.bytes,
+            (8 / c.index_ratio).max(1) * c.index_dim * 2
+        );
         // the PLE layer's frame and history
         assert!(l.layers[0].ple.bytes > 0 && l.layers[0].history.bytes > 0);
         assert_eq!(l.layers[1].ple.bytes, 0);
@@ -228,7 +231,10 @@ mod tests {
     #[test]
     fn the_capacity_saved_and_device_gates() {
         let c = tiny();
-        assert_eq!(Layout::of(&c, 0).err(), Some(LayoutError::Qwen4StateCapacity));
+        assert_eq!(
+            Layout::of(&c, 0).err(),
+            Some(LayoutError::Qwen4StateCapacity)
+        );
         assert_eq!(
             Layout::of(&c, c.context + 1).err(),
             Some(LayoutError::Qwen4StateCapacity)
@@ -242,5 +248,56 @@ mod tests {
         assert_eq!(l.device_bytes(0).err(), Some(LayoutError::Qwen4Window));
         assert_eq!(l.device_bytes(129).err(), Some(LayoutError::Qwen4Window));
         assert_eq!(l.device_bytes(4).unwrap(), l.kv_bytes + 6 * l.state_bytes);
+    }
+
+    /// Mirrors `state_layout_test.zig:4  test "Qwen4 state layout: every persistent component and speculative row is counted without overlap"`.
+    #[test]
+    fn state_layout_counts_every_component_and_speculative_row_without_overlap() {
+        let c = tiny();
+        let l = Layout::of(&c, 32).unwrap();
+        assert_eq!(l.layers[0].conv.bytes, 96);
+        assert_eq!(l.layers[0].recurrent.bytes, 128);
+        assert!(l.layers[0].ple.bytes > 0);
+        assert_eq!(l.layers[0].key.bytes, 0);
+        assert_eq!(l.layers[1].conv.bytes, 0);
+        assert_eq!(l.layers[1].key.bytes, 512);
+        assert_eq!(l.device_bytes(4).unwrap(), l.kv_bytes + 6 * l.state_bytes);
+        for at in 0..32 {
+            let before = l.saved_bytes(&c, at).unwrap();
+            let after = l.saved_bytes(&c, at + 1).unwrap();
+            let ordinary = (2 * c.kv_heads * c.head_dim + c.index_dim) * 2;
+            let pooled = if (at + 1) % c.index_ratio == 0 {
+                c.index_dim * 2
+            } else {
+                0
+            };
+            assert_eq!(after - before, ordinary + pooled);
+        }
+        assert_eq!(
+            Layout::of(&c, 65).err(),
+            Some(LayoutError::Qwen4StateCapacity)
+        );
+        assert_eq!(l.device_bytes(0).err(), Some(LayoutError::Qwen4Window));
+        assert_eq!(
+            l.saved_bytes(&c, 33).err(),
+            Some(LayoutError::Qwen4StateCapacity)
+        );
+        for layer in &l.layers[..c.layers] {
+            let state = [layer.conv, layer.recurrent, layer.ple];
+            let kv = [layer.key, layer.value, layer.index, layer.pooled];
+            for ranges in [&state[..], &kv[..]] {
+                for (i, x) in ranges.iter().enumerate() {
+                    for y in &ranges[i + 1..] {
+                        if x.bytes == 0 || y.bytes == 0 {
+                            continue;
+                        }
+                        assert!(
+                            x.offset + x.bytes <= y.offset || y.offset + y.bytes <= x.offset,
+                            "spans overlap: {x:?} {y:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

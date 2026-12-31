@@ -6,14 +6,14 @@
 //! `lone_costs::seed_copies/keep_copies` already exist, so the host logic here
 //! mirrors upstream exactly.
 
+use crate::Error;
 use crate::copy_price;
 use crate::depth::Who;
 use crate::engine::Engine;
-use crate::events::{bits, f, Value};
+use crate::events::{Value, bits, f};
 use crate::lone_costs;
 use crate::stream::Stream;
 use crate::windows::{self, Kind, Plan};
-use crate::Error;
 
 /// Only opted-in lone streams with copies enabled; shared rounds keep their
 /// existing path. Upstream: `lone_copy.zig:12  pub fn enabled`.
@@ -81,8 +81,7 @@ pub fn records(e: &Engine<'_>, s: &Stream<'_>, kind: Kind) -> bool {
     // engine.zig's familyRound times a head's and plain rounds into the stream's
     // own times only under plain_guard
     kind == Kind::Copy
-        || ((kind == Kind::None || kind == Kind::Head)
-            && !(e.cfg.family_mtp && e.cfg.plain_guard))
+        || ((kind == Kind::None || kind == Kind::Head) && !(e.cfg.family_mtp && e.cfg.plain_guard))
 }
 
 /// A priced stream's round by its rows (`records`); `verified`: its time before
@@ -115,7 +114,10 @@ pub fn time(
     crate::trail::event(
         e,
         &[
-            f("ev", Value::Str(if own { "plain-cost" } else { "copy-cost" })),
+            f(
+                "ev",
+                Value::Str(if own { "plain-cost" } else { "copy-cost" }),
+            ),
             f("stream", Value::Str(id)),
             f("drafts", Value::Int(window_rows as i64 - 1)),
             f("init", Value::Bool(first)),
@@ -188,22 +190,23 @@ fn _who(_: Who, _: &Plan<'_>) {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::FixedClock;
+    use crate::Sampling;
+    use crate::backend::{Clock, FixedClock, Mark, Window};
     use crate::config::{Config, Cost, Model};
     use crate::copy_price;
+    use crate::drafted::Drafted;
+    use crate::drafter::{Absorb, Drafter, Facts, Hold};
     use crate::fake::{self, Fake};
-    use crate::lone_costs;
     use crate::lone_copy;
+    use crate::lone_costs;
     use crate::proposer::Proposer;
     use crate::stream::Spec;
+    use std::sync::{Arc, Mutex};
 
     const STARTUP: [f64; 16] = [
         5.2, 5.4, 5.6, 5.8, 6.0, 6.2, 6.4, 6.6, 6.8, 7.0, 7.2, 7.4, 7.6, 7.8, 8.0, 8.2,
     ];
-    const PROMPTS: [[u32; 8]; 2] = [
-        [2, 7, 1, 8, 2, 8, 1, 8],
-        [3, 1, 4, 1, 5, 9, 2, 6],
-    ];
+    const PROMPTS: [[u32; 8]; 2] = [[2, 7, 1, 8, 2, 8, 1, 8], [3, 1, 4, 1, 5, 9, 2, 6]];
 
     fn hip<'a>(head: bool, costs: &'a [Cost]) -> Model<'a> {
         Model {
@@ -321,6 +324,7 @@ mod tests {
 
     struct Copier {
         out: Vec<u32>,
+        sampling: Option<crate::Sampling>,
         quiet_until: usize,
         land_from: usize,
     }
@@ -335,7 +339,12 @@ mod tests {
             let mut history = context.to_vec();
             let n = 15usize.min(max_draft as usize);
             for k in 0..n {
-                let t = fake::next(&history, None, (context.len() + k) as u64);
+                let position = if self.sampling.is_some() {
+                    (context.len() + k) as u64
+                } else {
+                    0
+                };
+                let t = fake::next(&history, self.sampling, position);
                 self.out.push(t);
                 history.push(t);
             }
@@ -363,6 +372,7 @@ mod tests {
         let mut s = Box::new(Stream::init(Spec {
             proposer: Some(Box::new(Copier {
                 out: Vec::new(),
+                sampling: None,
                 quiet_until: 0,
                 land_from: 0,
             })),
@@ -404,5 +414,473 @@ mod tests {
             probes.push(take);
         }
         assert_eq!(probes, vec![8, 24]);
+    }
+
+    const DENSE_ROUNDS: [f64; 2] = [65.0, 11.6];
+    const LONG_CONTEXT: [f64; 2] = [50.0, 40.0];
+    const FULL_PROMPTS: [[u32; 9]; 2] = [[2, 7, 1, 8, 2, 8, 1, 8, 0], [3, 1, 4, 1, 5, 9, 2, 6, 5]];
+    const FULL_IDS: [&str; 2] = ["a", "b"];
+
+    fn dense_costs() -> Vec<Cost> {
+        (1..=16)
+            .map(|w| Cost {
+                width: w,
+                ms: 65.0 + 11.6 * w as f64,
+            })
+            .collect()
+    }
+
+    /// A dense model's forwards: a row costs 11.6 ms past a 65 ms round
+    /// (`lone_copy_sampled_test.zig:20`).
+    struct SampleClock {
+        target: *const Fake,
+        times: [f64; 2],
+    }
+
+    impl Clock for SampleClock {
+        fn start(&mut self) {}
+
+        fn elapsed_ms(&mut self, _: Mark) -> f64 {
+            // Safety: the fake target outlives the engine and clock in these walks.
+            let rows = unsafe { (*self.target).last_rows };
+            self.times[0] + self.times[1] * rows as f64
+        }
+    }
+
+    /// Copy windows the target verified (no held drafts): how many, their rows,
+    /// and the first one's rows (`lone_copy_sampled_test.zig:66`).
+    #[derive(Default)]
+    struct ReplyWatch {
+        copies: u64,
+        copy_rows: u64,
+        first: Option<usize>,
+    }
+
+    fn attach_reply_watch(target: &mut Fake, watch: &Arc<Mutex<ReplyWatch>>) {
+        let w = watch.clone();
+        target.verify_windows_hook = Some(Box::new(move |ws: &[Window<'_>]| {
+            let mut st = w.lock().unwrap();
+            for win in ws {
+                if win.held > 0 || win.tokens.is_empty() {
+                    continue;
+                }
+                if st.first.is_none() {
+                    st.first = Some(win.tokens.len());
+                }
+                st.copies += 1;
+                st.copy_rows += win.tokens.len() as u64;
+            }
+        }));
+    }
+
+    /// A request's reply, its first copy window's rows, and its copy windows and
+    /// rows (`lone_copy_sampled_test.zig:81`).
+    #[derive(Default)]
+    struct Reply {
+        tokens: Vec<u32>,
+        len: usize,
+        first: Option<usize>,
+        #[allow(dead_code)]
+        copies: u64,
+        copy_rows: u64,
+    }
+
+    /// A lone request: its prompt, sampling, whether it drafts, its reply's
+    /// length and where its copier's copies land
+    /// (`lone_copy_sampled_test.zig:84`).
+    struct SampledAsk<'a> {
+        prompt: &'a [u32],
+        sampling: Option<Sampling>,
+        drafts: bool,
+        max_new: u32,
+        land_from: usize,
+    }
+
+    /// One engine serving `asks` as lone requests in turn; `kept`: whether band 0
+    /// kept prices, greedy then sampled (`lone_copy_sampled_test.zig:91`).
+    fn serve_sampled(
+        m: Model<'_>,
+        times: [f64; 2],
+        asks: &[SampledAsk<'_>],
+        kept: Option<&mut [bool; 2]>,
+    ) -> Vec<Reply> {
+        let cfg = Config::new(&m, 16, 15).unwrap();
+        let mut target = Fake::new();
+        let watch = Arc::new(Mutex::new(ReplyWatch::default()));
+        attach_reply_watch(&mut target, &watch);
+        let mut clock = SampleClock {
+            target: &target as *const Fake,
+            times,
+        };
+        let mut e = Engine::init(&cfg, &mut target, &mut clock);
+        let mut out = Vec::new();
+        for (i, ask) in asks.iter().enumerate() {
+            {
+                let mut w = watch.lock().unwrap();
+                w.copies = 0;
+                w.copy_rows = 0;
+                w.first = None;
+            }
+            let id = FULL_IDS[i];
+            let proposer = Copier {
+                out: Vec::new(),
+                sampling: ask.sampling,
+                land_from: ask.land_from,
+                quiet_until: 0,
+            };
+            let spec = Spec {
+                id,
+                prompt: ask.prompt,
+                max_new: ask.max_new,
+                sampling: ask.sampling,
+                drafts: ask.drafts,
+                proposer: if ask.drafts {
+                    Some(Box::new(proposer))
+                } else {
+                    None
+                },
+                ..Spec::new(id, ask.prompt, ask.max_new)
+            };
+            let mut s = Box::new(Stream::init(spec));
+            // Safety: the boxed stream outlives its admission until finished.
+            unsafe { e.add_stream(&mut *s) }.unwrap();
+            let mut steps = 0usize;
+            while e.active_count() > 0 {
+                e.step().unwrap();
+                steps += 1;
+                assert!(steps < 100_000, "request did not finish");
+            }
+            let (first, copies, copy_rows) = {
+                let w = watch.lock().unwrap();
+                (w.first, w.copies, w.copy_rows)
+            };
+            let len = s.emitted().len();
+            out.push(Reply {
+                tokens: s.emitted().to_vec(),
+                len,
+                first,
+                copies,
+                copy_rows,
+            });
+        }
+        if let Some(k) = kept {
+            k[0] = e.lone_kept[0][0].is_some();
+            k[1] = e.lone_kept[1][0].is_some();
+        }
+        out
+    }
+
+    /// `asks` served drafts-off and with copies unpriced (main's path) give
+    /// `got`'s replies, token for token (`lone_copy_sampled_test.zig:143`).
+    fn expect_same(
+        m: Model<'_>,
+        times: [f64; 2],
+        asks: &[SampledAsk<'_>],
+        got: &[Reply],
+    ) -> Vec<Reply> {
+        let plain_asks: Vec<SampledAsk<'_>> = asks
+            .iter()
+            .map(|a| SampledAsk {
+                prompt: a.prompt,
+                sampling: a.sampling,
+                drafts: false,
+                max_new: a.max_new,
+                land_from: a.land_from,
+            })
+            .collect();
+        let plain = serve_sampled(m, times, &plain_asks, None);
+        let mut off = m;
+        off.copy_guard = false;
+        let unpriced = serve_sampled(off, times, asks, None);
+        for ((g, p), u) in got.iter().zip(plain.iter()).zip(unpriced.iter()) {
+            assert_eq!(&p.tokens[..p.len], &g.tokens[..g.len]);
+            assert_eq!(&p.tokens[..p.len], &u.tokens[..u.len]);
+        }
+        unpriced
+    }
+
+    /// Mirrors `lone_copy_sampled_test.zig:156` test "sampled lone copy:
+    /// shortened copies give the seeded reply of drafts-off decode".
+    #[test]
+    fn sampled_copy_shortened_copies_give_the_seeded_reply_of_drafts_off_decode() {
+        let dense = dense_costs();
+        for head in [false, true] {
+            let m = hip(head, &dense);
+            let asks = [SampledAsk {
+                prompt: &FULL_PROMPTS[0][..8],
+                sampling: Some(Sampling {
+                    seed: 11,
+                    temperature: 0.8,
+                    ..Sampling::default()
+                }),
+                drafts: true,
+                max_new: 64,
+                land_from: 0,
+            }];
+            let got = serve_sampled(m, DENSE_ROUNDS, &asks, None);
+            let unpriced = expect_same(m, DENSE_ROUNDS, &asks, &got);
+            // the untimed price at the prior's rate cuts it
+            assert!(got[0].first.unwrap() < 15);
+            // unpriced, it is the whole proposal
+            assert_eq!(unpriced[0].first, Some(15));
+            let greedy = serve_sampled(
+                m,
+                DENSE_ROUNDS,
+                &[SampledAsk {
+                    prompt: &FULL_PROMPTS[0][..8],
+                    sampling: None,
+                    drafts: true,
+                    max_new: 64,
+                    land_from: 0,
+                }],
+                None,
+            );
+            assert_ne!(
+                &greedy[0].tokens[..greedy[0].len],
+                &got[0].tokens[..got[0].len]
+            );
+        }
+    }
+
+    /// Mirrors `lone_copy_sampled_test.zig:172` test "sampled lone copy: copies
+    /// priced off give the seeded reply of drafts-off decode".
+    #[test]
+    fn sampled_copy_copies_priced_off_give_the_seeded_reply_of_drafts_off_decode() {
+        let startup = startup_costs();
+        for head in [false, true] {
+            let m = hip(head, &startup);
+            let asks = [SampledAsk {
+                prompt: &FULL_PROMPTS[0][..8],
+                sampling: Some(Sampling {
+                    seed: 23,
+                    temperature: 0.8,
+                    ..Sampling::default()
+                }),
+                drafts: true,
+                max_new: 96,
+                land_from: usize::MAX,
+            }];
+            let got = serve_sampled(m, LONG_CONTEXT, &asks, None);
+            let unpriced = expect_same(m, LONG_CONTEXT, &asks, &got);
+            // a few copies measure them, then a probe now and then
+            assert!(got[0].copy_rows < got[0].len as u64);
+            assert!(got[0].copy_rows * 4 < unpriced[0].copy_rows);
+        }
+    }
+
+    /// Mirrors `lone_copy_sampled_test.zig:185` test "sampled lone copy: a
+    /// request's first copy reads the prices the sampled request before it
+    /// kept".
+    #[test]
+    fn sampled_copy_a_requests_first_copy_reads_kept_sampled_prices() {
+        let dense = dense_costs();
+        for head in [false, true] {
+            let m = hip(head, &dense);
+            let asks = [
+                SampledAsk {
+                    prompt: &FULL_PROMPTS[0][..8],
+                    sampling: Some(Sampling {
+                        seed: 5,
+                        temperature: 0.8,
+                        ..Sampling::default()
+                    }),
+                    drafts: true,
+                    max_new: 64,
+                    land_from: 0,
+                },
+                SampledAsk {
+                    prompt: &FULL_PROMPTS[1],
+                    sampling: Some(Sampling {
+                        seed: 9,
+                        temperature: 0.8,
+                        ..Sampling::default()
+                    }),
+                    drafts: true,
+                    max_new: 64,
+                    land_from: 0,
+                },
+            ];
+            let mut kept = [false; 2];
+            let got = serve_sampled(m, DENSE_ROUNDS, &asks, Some(&mut kept));
+            let unpriced = expect_same(m, DENSE_ROUNDS, &asks, &got);
+            // filed under the sampled mode, not the greedy one
+            assert_eq!(kept, [false, true]);
+            assert!(got[0].first.unwrap() < 15);
+            // the first request's landed copies taught the rate
+            assert_eq!(got[1].first, Some(15));
+            assert!(unpriced[1].first.is_some());
+        }
+    }
+
+    /// Mirrors `copy_scope_test.zig:13` test "lone copy price: family opt-in
+    /// survives loaded and inactive model heads".
+    #[test]
+    fn family_opt_in_survives_loaded_and_inactive_model_heads() {
+        let costs = startup_costs();
+        for guard in [false, true] {
+            for head in [false, true] {
+                for speculate in [false, true] {
+                    let cfg = Config::new(
+                        &Model {
+                            exact_width: 16,
+                            copy_guard: guard,
+                            mtp: head,
+                            speculate,
+                            window_costs: &costs,
+                            ..Model::default()
+                        },
+                        16,
+                        15,
+                    )
+                    .unwrap();
+                    assert_eq!(cfg.copy_guard, guard);
+                }
+            }
+        }
+    }
+
+    /// A minimal external drafter for the family-opt-in walk: facts only.
+    struct StubDrafter;
+
+    impl Drafter for StubDrafter {
+        fn taps(&self) -> &[u32] {
+            &[1]
+        }
+        fn facts(&self) -> Facts<'_> {
+            Facts {
+                depth: 3,
+                step_ms: 0.5,
+                ..Facts::default()
+            }
+        }
+        fn open(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {
+            Ok(())
+        }
+        fn absorb(&mut self, _items: &[Absorb<'_, '_>]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn hold_legacy(&mut self, _items: &[Hold<'_, '_>]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn held(
+            &mut self,
+            _streams: &[*mut Stream<'_>],
+            _out: &mut [&mut [u32]],
+        ) -> Result<(), Error> {
+            Ok(())
+        }
+        fn release(&mut self, _s: *mut Stream<'_>) {}
+    }
+
+    /// Mirrors `copy_scope_test.zig:25` test "lone copy price: an external
+    /// drafter preserves the target family opt-in".
+    #[test]
+    fn an_external_drafter_preserves_the_target_family_opt_in() {
+        let costs = startup_costs();
+        let wrapped = Drafted::init(Box::new(Fake::new()), Box::new(StubDrafter)).unwrap();
+        let model = wrapped.facts(Model {
+            exact_width: 16,
+            copy_guard: true,
+            window_costs: &costs,
+            ..Model::default()
+        });
+        assert!(model.mtp);
+        let cfg = Config::new(&model, 16, 15).unwrap();
+        assert!(cfg.copy_guard);
+    }
+
+    /// Mirrors `copy_scope_test.zig:39` test "lone copy price: runtime exclusion
+    /// leaves pricing state and copy history untouched". Labelled adaptation:
+    /// Rust's `Engine` borrows `&Config`, so each exclusion case builds its
+    /// fresh config and engine over the same fake target with the mutated
+    /// fields instead of mutating a live config through a raw pointer.
+    #[test]
+    fn runtime_exclusion_leaves_pricing_state_and_copy_history_untouched() {
+        let costs = startup_costs();
+        for kind in 0..8u8 {
+            let mut cfg = Config::new(
+                &Model {
+                    exact_width: 16,
+                    copy_guard: true,
+                    window_costs: &costs,
+                    ..Model::default()
+                },
+                16,
+                15,
+            )
+            .unwrap();
+            cfg.copy_guard = true;
+            cfg.family_mtp = true;
+            cfg.max_copy = 15;
+            cfg.timed = true;
+            cfg.root_copies = false;
+            cfg.context_copies = false;
+            cfg.node_probabilities = false;
+            cfg.lone_cost_tile = 0;
+            match kind {
+                0 => cfg.copy_guard = false,
+                1 => cfg.max_copy = 0,
+                2 => cfg.timed = false,
+                3 => cfg.root_copies = true,
+                4 => cfg.context_copies = true,
+                5 => cfg.node_probabilities = true,
+                6 => cfg.lone_cost_tile = 2,
+                7 => {}
+                _ => unreachable!(),
+            }
+            let mut target = Fake::new();
+            let mut clock = FixedClock::default();
+            let mut e = Engine::init(&cfg, &mut target, &mut clock);
+            e.alone = kind != 7;
+            let mut s = Box::new(Stream::init(Spec {
+                drafts: true,
+                ..Spec::new("scope", &[1, 2, 3], 16)
+            }));
+            assert!(!lone_copy::enabled(&e, &s));
+            let copy = windows::Copy {
+                tokens: &[4, 5, 6],
+                recalled: false,
+            };
+            let ptr: *mut Stream<'_> = &mut *s;
+            assert_eq!(lone_copy::rows(&mut e, ptr, copy, true).unwrap(), 3);
+            lone_copy::time(&mut e, ptr, Kind::Copy, 4, None).unwrap();
+            assert!(s.depth.is_none() && !s.prices_seeded);
+            assert_eq!(s.copied_landed, [-1.0, -1.0]);
+        }
+    }
+
+    /// Mirrors `copy_scope_test.zig:80` test "lone copy price: a pipelined model
+    /// head is windowed while copies-only decode keeps its old exclusion".
+    #[test]
+    fn a_pipelined_model_head_is_windowed_while_copies_only_decode_keeps_its_old_exclusion() {
+        let costs = startup_costs();
+        for head in [false, true] {
+            for pipelined in [false, true] {
+                let cfg = Config::new(
+                    &Model {
+                        exact_width: 16,
+                        copy_guard: true,
+                        mtp: head,
+                        speculate: head,
+                        gpu_tokens: pipelined,
+                        window_costs: &costs,
+                        ..Model::default()
+                    },
+                    16,
+                    15,
+                )
+                .unwrap();
+                let mut target = Fake::new();
+                let mut clock = FixedClock::default();
+                let e = Engine::init(&cfg, &mut target, &mut clock);
+                let mut s = Box::new(Stream::init(Spec {
+                    drafts: true,
+                    ..Spec::new("windowed", &[1, 2, 3], 16)
+                }));
+                assert_eq!(lone_copy::enabled(&e, &s), head || !pipelined);
+                s.drafts = false;
+                assert!(!lone_copy::enabled(&e, &s));
+            }
+        }
     }
 }
