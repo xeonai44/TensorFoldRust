@@ -1,15 +1,23 @@
-//! Qwen3 dense host side: config, head declaration, reranker scoring and host checks.
+//! Qwen3 dense host side: config, head declaration, reranker scoring, host
+//! checks and the CUDA/Metal host geometry, scratch, admission and packing
+//! rules.
 //!
 //! Port of `zig/src/families/qwen3` (host package; GPU/HIP/CUDA/Metal
 //! execution is not ported).
 
 pub mod checks;
 pub mod config;
+pub mod cuda_engine;
+pub mod cuda_gemm;
+pub mod cuda_lm;
+pub mod cuda_native;
 pub mod cuda_plan;
+pub mod cuda_store;
 pub mod engine;
 pub mod head;
 pub mod lane;
 pub mod metal;
+pub mod metal_config;
 pub mod model;
 pub mod names;
 pub mod score;

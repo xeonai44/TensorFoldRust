@@ -21,6 +21,7 @@ pub mod config_bolt;
 pub mod limits;
 pub mod config_types;
 pub mod hip_admit;
+pub mod hip_embedding;
 pub mod hip_forward;
 pub mod hip_model;
 pub mod hip_pages;
