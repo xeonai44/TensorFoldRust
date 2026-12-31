@@ -135,6 +135,9 @@ pub mod cuda_expert_pack;
 pub mod cuda_pocket;
 pub mod cuda_prefix;
 pub mod cuda_exl3_admit;
+pub mod vulkan_plan;
+pub mod vulkan_state;
+pub mod vulkan_weights;
 
 #[cfg(test)]
 mod cuda_modelopt_moe_test;
