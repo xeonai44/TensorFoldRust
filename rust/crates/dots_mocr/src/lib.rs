@@ -5,7 +5,8 @@
 //! Port of `zig/src/families/dots_mocr/` host modules (config, image, weights,
 //! hip_plan, ocr, and the pure byte formulas of hip_text/hip_vision/hip_graph). The
 //! image tower contract is in `tensorfold-uocr::dots_tower`. Device kernels, HIP
-//! engine/backend and live checkpoint directory walks are not part of this slice.
+//! engine/backend are not part of this slice; `weights::inspect` walks existing
+//! checkpoint directories' headers only.
 
 pub mod config;
 pub mod cuda_tower;

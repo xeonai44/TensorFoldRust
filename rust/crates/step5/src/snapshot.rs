@@ -50,6 +50,116 @@ pub fn cache_bytes(c: &Config, capacity: usize) -> usize {
     total
 }
 
+/// The scratch buffer names in upstream's `fields` order (`state.zig:109`).
+pub const FIELDS: [&str; 36] = [
+    "ids",
+    "resid",
+    "x",
+    "q",
+    "qn",
+    "k",
+    "v",
+    "g",
+    "o",
+    "y",
+    "shared",
+    "gate",
+    "up",
+    "act",
+    "eg",
+    "eu",
+    "ea",
+    "ey",
+    "logits32",
+    "pick",
+    "wts",
+    "iq",
+    "iqn",
+    "ik",
+    "iz",
+    "iw",
+    "scores",
+    "sel",
+    "xs",
+    "sums",
+    "offsets",
+    "order",
+    "cat",
+    "hid",
+    "chain",
+    "logits_all",
+];
+
+/// Bytes of each scratch buffer for `rows` rows at once, in [`FIELDS`] order.
+/// Upstream: `state.zig:112  fn sizes`.
+#[must_use]
+pub fn sizes(c: &Config, capacity: usize, rows: usize) -> [usize; 36] {
+    let r = rows;
+    let prompt = rows > WINDOW_ROWS;
+    let h = c.hidden as usize;
+    let slots = r * c.topk as usize;
+    let qw = r * c.heads as usize * c.head_dim as usize * 2;
+    let ix = r * c.index_heads as usize * c.proxy as usize * 2;
+    let kv = r * c.kv_width() as usize * 2;
+    let inter = r * c.intermediate as usize * 2;
+    let moe = slots * c.moe_intermediate as usize * 2;
+    let proxy = r * c.proxy as usize * 2;
+    let head = r * c.heads as usize * 2;
+    [
+        r * 4,
+        r * h * 4,
+        r * h * 2,
+        qw,
+        qw,
+        kv,
+        kv,
+        head,
+        qw,
+        r * h * 2,
+        r * h * 2,
+        inter,
+        inter,
+        inter,
+        moe,
+        moe,
+        moe,
+        slots * h * 2,
+        r * c.experts as usize * 4,
+        slots * 4,
+        slots * 4,
+        ix,
+        ix,
+        proxy,
+        proxy,
+        r * c.index_heads as usize * 4,
+        r.min(SCORE_ROWS) * c.kv_heads as usize * regions(c, capacity) * 4,
+        r * c.kv_heads as usize * c.index_topk as usize * 4,
+        if prompt { slots * h * 2 } else { 16 },
+        if prompt {
+            (r * c.intermediate as usize / 64).max(slots * h / 128) * 4
+        } else {
+            16
+        },
+        c.experts as usize * 4,
+        slots * 4,
+        r * h * 2 * 2,
+        r * h * 4,
+        h * 4,
+        r.min(WINDOW_ROWS) * c.vocab as usize * 2,
+    ]
+}
+
+/// Bytes a scratch for `rows` rows holds, its router buffers included.
+/// Upstream: `state.zig:137  pub fn scratchBytes`.
+#[must_use]
+pub fn scratch_bytes(c: &Config, capacity: usize, rows: usize) -> usize {
+    let mut total = 7 * (c.experts as usize * WINDOW_ROWS * 4 + 4096);
+    for n in sizes(c, capacity, rows) {
+        total += n;
+    }
+    total
+}
+
 /// A cache's layout facts the snapshot reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CacheLayout {
@@ -288,5 +398,35 @@ mod tests {
         assert_eq!(cache.values(&c, 0), sliding_ring(&c) * 768 * 2);
         assert_eq!(cache.keys(3), 3 * sliding_ring(&c) * 768 * 2 * 2);
         assert!(cache_bytes(&c, 4096) > cache.values(&c, 3));
+    }
+
+    /// Port-added: the scratch field order, per-row sizes and total bytes of
+    /// `state.zig:109-141` (upstream has no walks in `state.zig`).
+    #[test]
+    fn scratch_sizes_follow_the_field_order_and_prompt_path() {
+        let c = Config::default();
+        assert_eq!(FIELDS.len(), 36);
+        assert_eq!(FIELDS[0], "ids");
+        assert_eq!(FIELDS[35], "logits_all");
+        let decode = sizes(&c, 4096, WINDOW_ROWS);
+        assert_eq!(decode[0], WINDOW_ROWS * 4);
+        assert_eq!(decode[3], WINDOW_ROWS * 64 * 192 * 2);
+        assert_eq!(decode[28], 16);
+        assert_eq!(decode[29], 16);
+        assert_eq!(decode[30], 352 * 4);
+        assert_eq!(decode[35], WINDOW_ROWS * 128_896 * 2);
+        let prompt = sizes(&c, 4096, PROMPT_ROWS);
+        let slots = PROMPT_ROWS * 8;
+        assert_eq!(prompt[28], slots * 4096 * 2);
+        assert_eq!(prompt[29], (slots * 4096 / 128).max(PROMPT_ROWS * 13_824 / 64) * 4);
+        assert_eq!(prompt[35], 16 * 128_896 * 2);
+        assert_eq!(
+            scratch_bytes(&c, 4096, WINDOW_ROWS),
+            7 * (352 * WINDOW_ROWS * 4 + 4096) + decode.iter().sum::<usize>()
+        );
+        assert_eq!(
+            scratch_bytes(&c, 4096, PROMPT_ROWS),
+            7 * (352 * WINDOW_ROWS * 4 + 4096) + prompt.iter().sum::<usize>()
+        );
     }
 }
