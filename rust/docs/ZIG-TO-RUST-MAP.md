@@ -13361,3 +13361,18 @@ Local verification (not the full workspace gate): `cargo test -p tensorfold-gemm
 ## Gate follow-up to the three-thousand-four-hundred-and-seventieth tranche
 
 T2143–T2144 were gated on `port-batch-212` together with the merged CUDA startup log/watch work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). The merge kept all Gemma4/MiniMax module declarations with no duplicates. Test log: 274 `test result:` lines, zero `FAILED`, summed 12040 passed / 0 failed / 19 ignored.
+
+## T2145–T2146 (three-thousand-four-hundred-and-seventy-first tranche): GLM weights_fix fp32 narrowing gap and env-default walks
+
+| Upstream Zig | Lines / walks | Rust module | Tests / notes |
+|---|---|---|---|
+| `families/glm/weights_fix.zig:58` (`narrow`), `:123` (`bf16Exact`), `:132` walk; transform narrowing at `:58-63` | 140; 1 embedded walk (plus 11-line production fix in `weights_fix.rs`) | `crates/glm/src/weights_fix_narrow.rs` (`pub mod weights_fix_narrow;`, 4 tests) + minimal `weights_fix.rs` call | Mirrors upstream in-place exact fp32→bf16 narrow and `InexactBf16` refusal; 4 tests = upstream test, narrow-selection predicate, end-to-end `Transform` HcPack and RouterPack byte-equality/refusal walks; fixes exposed production gap where `transform` lacked narrowing. |
+| `families/glm/env_defaults_test.zig:17`, `:23` | 29; 2 walks | `crates/glm/src/env_defaults_test.rs` (`#[cfg(test)] mod env_defaults_test;`, 2 tests) | Mirrors both walks over `cuda_ranks::Settings::read`: `TF_GLM_PREFILL_REDUCE` unset => split/no ring; `TF_GLM_DENSE_BITS` unset/0 => 16, 5 => exact `BadSetting` message. |
+| Audit (target families: qwen27, ernie55, ling, spark25, sensenova, glm, glm_ax, glm_dsa, glm_ocr, deepseekv41) | `zig/src` 6,537 files / 1,245,475 lines / 1,636 test files / 14,161 declarations; `families/glm` 258 / 52,495 / 49 / 582 | `crates/glm` 136 files / 56,420 lines / 479 tests → 138 / 56,695 / 485 | Other audited families already mirrored (see ADR-517 counts) or excluded device/GPU/CUDA/Metal/HIP/runtime/network/codec/mmap/NVMe/session/ambient/tokenizer/device-loader blockers; 2 new files + additive `lib.rs` + minimal `weights_fix.rs`; no fixtures (`cmp` not applicable); no production `unsafe` added; no new deps. |
+
+Local verification (not the full workspace gate): `cargo test -p tensorfold-glm --lib` = 485 passed / 0 failed / 0 ignored (baseline 479; +6 = 4 `weights_fix_narrow` + 2 `env_defaults_test`); strict `cargo clippy -p tensorfold-glm --all-targets -- -D warnings` clean; targeted reruns after rustfmt clean. ADR-517.
+
+
+## Gate follow-up to the three-thousand-four-hundred-and-seventy-first tranche
+
+T2145–T2146 were gated on `port-batch-213` together with the merged Gemma4/MiniMax work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 274 `test result:` lines, zero `FAILED`, summed 12046 passed / 0 failed / 19 ignored.
