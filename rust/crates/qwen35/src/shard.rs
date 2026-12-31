@@ -33,8 +33,7 @@ impl Shard {
         let header_len = tensorfold_safetensors::header_size(
             u64::from_le_bytes(map[..8].try_into().expect("8 bytes")),
             len as u64,
-        )
-        .map_err(|_| Error::BadSafetensors)?;
+        )?;
         let json =
             std::str::from_utf8(&map[8..][..header_len]).map_err(|_| Error::BadSafetensors)?;
         // the unsupported layouts are left out of the index, not refused
@@ -45,8 +44,7 @@ impl Shard {
                 prefixes: &[],
                 unsupported: Unsupported::Omit,
             },
-        )
-        .map_err(|_| Error::BadSafetensors)?
+        )?
         .into_iter()
         .collect();
         Ok(Shard {

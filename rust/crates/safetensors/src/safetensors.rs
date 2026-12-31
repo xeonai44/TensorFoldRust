@@ -129,9 +129,11 @@ pub type Header = std::collections::HashMap<String, Entry>;
 /// # Errors
 /// As [`parse_header_options`].
 pub fn parse_header(header: &str, data_len: usize) -> Result<Header, Error> {
-    Ok(parse_header_options(header, data_len, ParseOptions::default())?
-        .into_iter()
-        .collect())
+    Ok(
+        parse_header_options(header, data_len, ParseOptions::default())?
+            .into_iter()
+            .collect(),
+    )
 }
 
 /// Whether an unsupported dtype or rank is refused or left out
@@ -177,11 +179,10 @@ pub fn parse_header_options(
             continue;
         }
         let o = spec.as_object().ok_or(Error::BadSafetensors)?;
-        let Some(dtype) = o
-            .get("dtype")
-            .and_then(Value::as_str)
-            .and_then(DType::parse)
-        else {
+        let Some(dtype_name) = o.get("dtype").and_then(Value::as_str) else {
+            return Err(Error::BadSafetensors);
+        };
+        let Some(dtype) = DType::parse(dtype_name) else {
             if options.unsupported == Unsupported::Omit {
                 continue;
             }
@@ -295,10 +296,12 @@ impl Metadata {
         let size = file.metadata().map_err(|_| Error::Io)?.len();
         let file_size = usize::try_from(size).map_err(|_| Error::BadSafetensors)?;
         let mut prefix = [0u8; 8];
-        file.read_exact(&mut prefix).map_err(|_| Error::BadSafetensors)?;
+        file.read_exact(&mut prefix)
+            .map_err(|_| Error::BadSafetensors)?;
         let header_len = header_size(u64::from_le_bytes(prefix), size)?;
         let mut text = vec![0u8; header_len];
-        file.read_exact(&mut text).map_err(|_| Error::BadSafetensors)?;
+        file.read_exact(&mut text)
+            .map_err(|_| Error::BadSafetensors)?;
         let text = std::str::from_utf8(&text).map_err(|_| Error::NotUtf8)?;
         let names = parse_header(text, file_size - 8 - header_len)?;
         // the length the ranges were checked against must still hold once the
@@ -620,6 +623,19 @@ mod tests {
         )
         .unwrap();
         assert!(filtered.is_empty());
+        // a non-string dtype is malformed, not an unnamed layout to omit
+        let non_string = r#"{"x": {"dtype": 4}}"#;
+        assert!(matches!(
+            parse_header_options(
+                non_string,
+                0,
+                ParseOptions {
+                    prefixes: &[],
+                    unsupported: Unsupported::Omit,
+                }
+            ),
+            Err(Error::BadSafetensors)
+        ));
         // two tensors over one byte refuse
         let overlap = r#"{"a": {"dtype": "U8", "shape": [4], "data_offsets": [0, 4]},
  "b": {"dtype": "U8", "shape": [4], "data_offsets": [2, 6]}}"#;
@@ -659,13 +675,19 @@ mod tests {
         assert!(matches!(Metadata::read(&path), Err(Error::BadSafetensors)));
         fs::write(
             &path,
-            image(r#"{"x":{"dtype":"U8","shape":[9],"data_offsets":[0,9]}}"#, &[0u8; 8]),
+            image(
+                r#"{"x":{"dtype":"U8","shape":[9],"data_offsets":[0,9]}}"#,
+                &[0u8; 8],
+            ),
         )
         .unwrap();
         assert!(matches!(Metadata::read(&path), Err(Error::BadSafetensors)));
         let overlap = r#"{"x":{"dtype":"U8","shape":[8],"data_offsets":[0,8]},"y":{"dtype":"U8","shape":[8],"data_offsets":[4,12]}}"#;
         fs::write(&path, image(overlap, &[0u8; 12])).unwrap();
-        assert!(matches!(Metadata::read(&path), Err(Error::OverlappingTensors)));
+        assert!(matches!(
+            Metadata::read(&path),
+            Err(Error::OverlappingTensors)
+        ));
         fs::remove_dir_all(&dir).unwrap();
     }
 }
