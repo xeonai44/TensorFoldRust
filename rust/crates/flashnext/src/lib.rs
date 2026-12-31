@@ -148,6 +148,7 @@ pub mod pack_route;
 pub mod pack_source_binding;
 pub mod pack_widen;
 pub mod prefill;
+pub mod prefill_driver;
 #[cfg(test)]
 mod prefill_host_walks;
 #[cfg(target_os = "macos")]
