@@ -14,14 +14,18 @@ pub mod fast_bpe;
 pub mod fast_bpe_parallel;
 pub mod fast_split;
 pub mod identity;
+pub mod masked_host;
 pub mod memo;
 pub mod model;
+pub mod nfkd_data;
 pub mod regex;
 pub mod steps;
 pub mod tiktoken;
 pub mod trie;
 pub mod unicode;
 pub mod unicode_data;
+pub mod unicode_normalize;
+pub mod unicode_normalize_data;
 
 use std::path::{Path, PathBuf};
 
