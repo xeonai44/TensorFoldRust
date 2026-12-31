@@ -17,7 +17,6 @@ use crate::affine::Spec;
 pub enum Error {
     NotQuantized,
     UnexpectedTensor,
-    Group128NotPacked,
     MixedAffine,
     UnsupportedLaneWidth,
     DenseRouterNotBf16,
@@ -36,7 +35,6 @@ impl std::fmt::Display for Error {
         let text = match self {
             Error::NotQuantized => "the linear is not quantized",
             Error::UnexpectedTensor => "unexpected tensor",
-            Error::Group128NotPacked => "the pack never carries group 128",
             Error::MixedAffine => "the members carry mixed affine specs",
             Error::UnsupportedLaneWidth => "unsupported lane width",
             Error::DenseRouterNotBf16 => "the dense router is not bf16",
@@ -93,10 +91,6 @@ pub fn qlinear<'a>(
     }
     if s.dtype != DType::BF16 || s.shape.len() != 2 || b.dtype != DType::BF16 || b.shape.len() != 2 {
         return Err(Error::UnexpectedTensor);
-    }
-    if spec.group == 128 {
-        // the pack never carries group 128; the halve-to-64 widen is unimplemented
-        return Err(Error::Group128NotPacked);
     }
     let rows = w.shape[0];
     let kw = w.shape[1];
@@ -477,35 +471,64 @@ fn concat_part(members: &[Q<'_>], part: Part) -> Vec<u8> {
     out
 }
 
-/// One lane projection's two pack tensors: `.wq` tiled, `.sbt` group-major
-/// pairs (decode.py's lane pipeline; upstream pack.zig:123  putLane).
+/// One lane projection's two pack tensors: `.wq` tiled (or MLX's layout
+/// untiled), `.sbt` group-major pairs, and the `.runs`/`.members` tables when
+/// the stack is not one uniform 6/32 tiled run. Delegates to the ported
+/// `pack_lane::put_lane` so mixed widths split into runs and a group of 128
+/// is read as 64 (upstream pack.zig:123 putLane / pack_lane.zig:135 putLane).
 fn put_lane(
     out: &mut crate::pack_io::Out,
     name: &str,
     members: &[Q<'_>],
 ) -> Result<(), Error> {
-    let fused = crate::pack_widen::fuse_q(members).map_err(map_widen)?;
-    let q = fused.as_q();
-    let rows = q.rows;
-    let spec = q.spec;
-    let nt: usize = if spec.bits == 4 && rows % 64 == 0 {
-        64
-    } else if rows % 32 == 0 {
-        32
-    } else {
-        return Err(Error::UnsupportedLaneWidth);
-    };
-    let w = spec.group * spec.bits as usize / 32;
-    let wq = tile_weight(&fused.w, rows, q.kw, nt, w);
-    let sbt = pack_scales(std::slice::from_ref(&q));
-    out.put(&format!("{name}.wq"), "U32", &[rows, q.kw], wq);
-    out.put(
-        &format!("{name}.sbt"),
-        "BF16",
-        &[q.s.len() / q.rows / 2, rows, 2],
-        sbt,
-    );
-    Ok(())
+    use crate::pack_lane::{PackError, PutError, RunError};
+    use tensorfold_safetensors::Tensor;
+
+    let w_shapes: Vec<[usize; 2]> = members.iter().map(|m| [m.rows, m.kw]).collect();
+    let t_shapes: Vec<[usize; 2]> = members
+        .iter()
+        .map(|m| [m.rows, m.k / m.spec.group])
+        .collect();
+    let list: Vec<crate::pack_lane::Q<'_>> = members
+        .iter()
+        .enumerate()
+        .map(|(i, m)| crate::pack_lane::Q {
+            w: Tensor {
+                dtype: tensorfold_safetensors::DType::U32,
+                shape: &w_shapes[i],
+                data: m.w,
+            },
+            s: Tensor {
+                dtype: tensorfold_safetensors::DType::BF16,
+                shape: &t_shapes[i],
+                data: m.s,
+            },
+            b: Tensor {
+                dtype: tensorfold_safetensors::DType::BF16,
+                shape: &t_shapes[i],
+                data: m.b,
+            },
+            rows: m.rows,
+            k: m.k,
+            kw: m.kw,
+            spec: m.spec,
+        })
+        .collect();
+    crate::pack_lane::put_lane(out, name, &list).map_err(|e| match e {
+        PutError::Pack(PackError::LaneRowsNotFours) => Error::UnsupportedLaneWidth,
+        PutError::Run(
+            RunError::EmptyLaneStack
+            | RunError::TooManyLaneMembers
+            | RunError::TooManyLaneRuns,
+        ) => Error::MixedAffine,
+        PutError::Widen(crate::pack_widen::Error::UnexpectedTensor) => Error::UnexpectedTensor,
+        PutError::Widen(
+            crate::pack_widen::Error::NarrowsBits
+            | crate::pack_widen::Error::GroupDoesNotDivide
+            | crate::pack_widen::Error::UnsupportedQuantization
+            | crate::pack_widen::Error::InexactRegroup,
+        ) => Error::MixedAffine,
+    })
 }
 
 /// The down projection and the inject rows as one matrix: one width as
@@ -1434,5 +1457,113 @@ mod tests {
         // bf16 to f32: the top half
         assert_eq!(1.0, bf16_to_f32(0x3F80));
         assert_eq!(f32::INFINITY, bf16_to_f32(0x7F80));
+    }
+
+    fn lane_q(q: crate::pack_lane::Q<'static>) -> Q<'static> {
+        Q {
+            w: q.w.data,
+            s: q.s.data,
+            b: q.b.data,
+            rows: q.rows,
+            k: q.k,
+            kw: q.kw,
+            spec: q.spec,
+        }
+    }
+
+    /// A group-128 quantized linear is accepted at its declared width; the
+    /// stale `Group128NotPacked` refusal is gone (upstream pack.zig:43
+    /// qlinearAt has no group-128 branch).
+    #[test]
+    fn qlinear_reads_a_group_128_linear_at_its_declared_width() {
+        let dir = std::env::temp_dir().join(format!("flash-pack-g128-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 2 rows, K = 256, 8-bit group 128: 64 words a row, 2 groups a row
+        let rows = 2usize;
+        let k = 256usize;
+        let words: Vec<u8> = (0..rows * 64)
+            .flat_map(|i| (i as u32).to_le_bytes())
+            .collect();
+        let table: Vec<u8> = (0..rows * 2)
+            .flat_map(|i| (0x3F80u16 + i as u16).to_le_bytes())
+            .collect();
+        let header = format!(
+            "{{\"w.weight\":{{\"dtype\":\"U32\",\"shape\":[{rows},64],\"data_offsets\":[0,{}]}},\
+             \"w.scales\":{{\"dtype\":\"BF16\",\"shape\":[{rows},2],\"data_offsets\":[{},{}]}},\
+             \"w.biases\":{{\"dtype\":\"BF16\",\"shape\":[{rows},2],\"data_offsets\":[{},{}]}}}}",
+            words.len(),
+            words.len(),
+            words.len() + table.len(),
+            words.len() + table.len(),
+            words.len() + 2 * table.len(),
+        );
+        let mut padded = header;
+        while (8 + padded.len()) % 4 != 0 {
+            padded.push(' ');
+        }
+        let mut image = Vec::new();
+        image.extend_from_slice(&(padded.len() as u64).to_le_bytes());
+        image.extend_from_slice(padded.as_bytes());
+        image.extend_from_slice(&words);
+        image.extend_from_slice(&table);
+        image.extend_from_slice(&table);
+        std::fs::write(dir.join("model.safetensors"), &image).unwrap();
+
+        let fixture = include_str!("../fixtures/config.json")
+            .replace("\"group_size\": 32", "\"group_size\": 128")
+            .replace("\"bits\": 6", "\"bits\": 8");
+        let cfg = crate::config::parse(fixture.as_bytes()).unwrap();
+        assert_eq!((8, 128), (cfg.global_affine.bits, cfg.global_affine.group));
+        let ck = Checkpoint::open(&dir).unwrap();
+        let q = qlinear(&ck, &cfg, "w").unwrap();
+        assert_eq!((2usize, 256usize, 64usize), (q.rows, k, q.kw));
+        assert_eq!((8u8, 128usize), (q.spec.bits, q.spec.group));
+        assert_eq!(words.len(), q.w.len());
+        assert_eq!(table.len(), q.s.len());
+        assert_eq!(table.len(), q.b.len());
+
+        // a scale table that disagrees with K / group is still refused
+        let bad = include_str!("../fixtures/config.json")
+            .replace("\"group_size\": 32", "\"group_size\": 64")
+            .replace("\"bits\": 6", "\"bits\": 8");
+        let bad_cfg = crate::config::parse(bad.as_bytes()).unwrap();
+        assert!(matches!(
+            qlinear(&ck, &bad_cfg, "w"),
+            Err(Error::UnexpectedTensor)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The pack's lane writer regroups a group-128 member to the lane's 64
+    /// and writes the `.runs` table naming the width, mirroring upstream
+    /// `pack_lane_test.zig:79` (the 6/64 + 6/128 one-run regroup).
+    #[test]
+    fn put_lane_regroups_group_128_and_writes_the_runs_table() {
+        let a = lane_q(crate::pack_lane::synthetic(4, 32, 256, 6, 64));
+        let b = lane_q(crate::pack_lane::synthetic(5, 32, 256, 6, 128));
+        let mut out = crate::pack_io::Out::init();
+        put_lane(&mut out, "L3.att.proj", &[a, b]).unwrap();
+        let at = |name: &str| out.names.iter().position(|n| n == name).unwrap();
+        assert_eq!(3, out.names.len());
+        let sbt = at("L3.att.proj.sbt");
+        assert_eq!(&[4usize, 64, 2], out.shapes[sbt].as_slice());
+        let runs: Vec<u32> = out.blobs[at("L3.att.proj.runs")]
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(vec![6, 64, 64], runs);
+        assert!(out.names.iter().all(|n| !n.ends_with(".members")));
+        assert!(out.names.iter().all(|n| !n.ends_with(".r0.wq")));
+
+        // a uniform 6/32 tiled lane keeps its plain names and writes no table
+        let plain = [
+            lane_q(crate::pack_lane::synthetic(6, 32, 256, 6, 32)),
+            lane_q(crate::pack_lane::synthetic(7, 32, 256, 6, 32)),
+        ];
+        let mut out = crate::pack_io::Out::init();
+        put_lane(&mut out, "L7.att.proj", &plain).unwrap();
+        assert_eq!(vec!["L7.att.proj.wq", "L7.att.proj.sbt"], out.names);
+        assert_eq!(&[8usize, 64, 2], out.shapes[1].as_slice());
     }
 }
