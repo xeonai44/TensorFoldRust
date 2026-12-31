@@ -8,12 +8,9 @@
 
 pub mod backend_host;
 pub mod config;
-<<<<<<< HEAD
+pub mod cuda_host;
 pub mod cuda_snap;
 pub mod cuda_weights;
-=======
-pub mod cuda_host;
->>>>>>> main
 pub mod greedy;
 pub mod image;
 pub mod image_fill;
