@@ -76,6 +76,7 @@ pub mod looped_memory;
 pub mod looped_schedule;
 pub mod cuda_dspine_config;
 pub mod cuda_explain;
+pub mod explain;
 pub mod cuda_attention;
 pub mod cuda_bytehinge;
 pub mod hip_costs;
@@ -137,6 +138,8 @@ pub mod cuda_exl3_admit;
 
 #[cfg(test)]
 mod cuda_modelopt_moe_test;
+#[cfg(test)]
+mod explain_test;
 #[cfg(test)]
 mod mesh_decl_test;
 #[cfg(test)]
