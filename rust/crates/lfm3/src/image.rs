@@ -185,6 +185,32 @@ pub fn processor(bytes: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The checkpoint folder's `processor_config.json`, checked against the one
+/// image processor the tower implements. At most 4 MiB is read.
+///
+/// Upstream: `image.zig:99  pub fn loadProcessor`.
+///
+/// Labelled adaptation: filesystem errors and the 4 MiB read limit map to
+/// [`Error::Io`] (the same mapping as `Config::load`); upstream reports
+/// `FileNotFound`/`StreamTooLong`.
+///
+/// # Errors
+/// [`Error::Io`] when the file is missing, unreadable or over 4 MiB;
+/// [`Error::BadLfm3Processor`] when the file is not the tower's processor.
+pub fn load_processor(dir: &std::path::Path) -> Result<(), Error> {
+    const LIMIT: u64 = 4 << 20;
+    let path = dir.join("processor_config.json");
+    let metadata = std::fs::metadata(&path).map_err(|_| Error::Io)?;
+    if metadata.len() > LIMIT {
+        return Err(Error::Io);
+    }
+    let bytes = std::fs::read(&path).map_err(|_| Error::Io)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(Error::Io);
+    }
+    processor(&bytes)
+}
+
 /// Upstream: `image.zig:100  pub fn prepare`.
 pub fn prepare(bytes: &[u8], max_tokens: u32) -> Result<Prepared, Error> {
     let rgb = picture::decode(bytes).map_err(Error::Picture)?;
@@ -318,14 +344,41 @@ mod tests {
 }"#;
 
     /// Mirrors admission_test.zig:46 "LFM3 processor file: the official settings open, a
-    /// missing or unreadable file stops the open" (the JSON checks; the filesystem read
-    /// wrapper is not ported).
+    /// missing or unreadable file stops the open" over the real folder read
+    /// (`load_processor`) and the JSON validator. Labelled: filesystem errors
+    /// map to `Error::Io` as in `Config::load` (upstream `FileNotFound`).
     #[test]
     fn processor_file_settings_open_and_unreadable_json_refuses() {
-        processor(PROCESSOR_JSON.as_bytes()).unwrap();
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tensorfold-lfm3-processor-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("processor_config.json");
+
+        std::fs::write(&path, PROCESSOR_JSON).unwrap();
+        load_processor(&dir).unwrap();
+        assert_eq!(processor(PROCESSOR_JSON.as_bytes()), Ok(()));
+
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(load_processor(&dir), Err(Error::Io));
+        assert_eq!(load_processor(&dir.join("missing")), Err(Error::Io));
+
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(processor(b"{"), Err(Error::BadLfm3Processor));
+        assert_eq!(load_processor(&dir), Err(Error::BadLfm3Processor));
+        // over the 4 MiB read limit
+        std::fs::write(&path, vec![b' '; (4 << 20) + 1]).unwrap();
+        assert_eq!(load_processor(&dir), Err(Error::Io));
+
         assert_eq!(processor(b"[]"), Err(Error::BadLfm3Processor));
         assert_eq!(processor(b"{}"), Err(Error::BadLfm3Processor));
-        assert!(processor(b"{").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Mirrors admission_test.zig:54 "LFM3 processor file: any setting that is not the
@@ -561,6 +614,42 @@ mod tests {
             assert_eq!(out[row * PATCH_WIDTH + 512], 1.0);
             assert_eq!(out[row * PATCH_WIDTH + 1024], -1.0);
         }
+    }
+
+    /// Mirrors image.zig:175 "LFM3 rejects image metadata that disagrees with
+    /// its grid, budget or placeholder spans".
+    #[test]
+    fn rejects_image_metadata_disagreeing_with_grid_budget_or_spans() {
+        let pixels = vec![0f32; 256 * PATCH_WIDTH];
+        let mut inputs = [
+            Input {
+                pixels: &pixels,
+                gh: 16,
+                gw: 16,
+                tokens: 64,
+                at: 0,
+            },
+            Input {
+                pixels: &pixels,
+                gh: 16,
+                gw: 16,
+                tokens: 64,
+                at: 64,
+            },
+        ];
+        validate(&inputs, 128, 128, 2).unwrap();
+        inputs[0].tokens = 65;
+        assert_eq!(
+            validate(&inputs, 129, 129, 2),
+            Err(Error::BadLfm3ImageShape)
+        );
+        inputs[0].tokens = 64;
+        inputs[1].at = 0;
+        assert_eq!(validate(&inputs, 128, 128, 2), Err(Error::BadLfm3ImageSpans));
+        inputs[1].at = 64;
+        assert_eq!(validate(&inputs, 127, 128, 2), Err(Error::BadLfm3ImageSpans));
+        assert_eq!(validate(&inputs, 128, 127, 2), Err(Error::ImageTooLarge));
+        assert_eq!(validate(&inputs, 128, 128, 1), Err(Error::TooManyImages));
     }
 
     /// Mirrors image.zig:196 "LFM3 image patches match the processor float32 pixel
