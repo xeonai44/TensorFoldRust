@@ -81,6 +81,11 @@ pub struct Options {
     pub limit: i64,
     /// Index scratch budget (`block.zig:114  index_budget`).
     pub index_budget: i64,
+    /// Rows a prefill segment holds at most (`block.zig:78  prefill_rows`,
+    /// default 2048).
+    pub prefill_rows: i64,
+    /// TF_DSV41_PF_4K (`block.zig:80  pf4k`, default off).
+    pub pf4k: bool,
     pub l2pf_budget: u64,
     pub l2pf_chunk: i64,
     pub l2pf_pace_gbps: f64,
@@ -96,6 +101,8 @@ impl Default for Options {
             rank: 0,
             limit: 4096,
             index_budget: 256 << 20,
+            prefill_rows: 2048,
+            pf4k: false,
             l2pf_budget: 12 << 20,
             l2pf_chunk: 32768,
             l2pf_pace_gbps: 150.0,

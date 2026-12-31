@@ -54,6 +54,14 @@ pub const SELECT: &str = include_str!("../../../kernels/metal/prefill/fn_select.
 
 pub const GDN: &str = include_str!("../../../kernels/metal/decode/fn_gdn.metal");
 
+/// The hyper-connection stream RMS (upstream `ks.core_stream_rinv`), shared
+/// by the rows-hc source.
+pub const STREAM_RINV: &str = include_str!("../../../kernels/metal/core/stream_rinv.metal");
+
+/// The rows-mode hyper-connection kernels (upstream
+/// `ks.flashnext_rows_hc = core_stream_rinv ++ decode/fn_rows_hc.metal`).
+pub const FN_ROWS_HC: &str = include_str!("../../../kernels/metal/decode/fn_rows_hc.metal");
+
 /// The prompt chunks' tensor-unit kernels (upstream's `ks.flashnext_attn`,
 /// `ks.flashnext_qmm6` and `ks.flashnext_prompt`).
 pub const ATTN: &str = include_str!("../../../kernels/metal/prefill/fn_attn.metal");

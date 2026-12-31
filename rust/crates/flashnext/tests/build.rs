@@ -642,8 +642,12 @@ fn the_uniform_four_bit_mlx_pack_declares_its_parts() {
     let mlx_bytes = std::fs::read(out.join("pack_mlx.safetensors")).unwrap();
     let mlx = tensorfold_safetensors::SafeTensors::parse(&mlx_bytes).unwrap();
     let parts: Vec<u32> = mlx.get("L0.gdn.in.parts").unwrap().data.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
-    assert_eq!(vec![4, 64, 4, 64, 4, 64, 4, 64], parts);
-    assert_eq!(8, mlx.get("L0.gdn.in.mw").unwrap().shape[1]);
+    assert_eq!(
+        vec![128, 4, 64, 64, 4, 64, 32, 4, 64, 32, 4, 64],
+        parts
+    );
+    assert_eq!(vec![2048], mlx.get("L0.gdn.in.mw").unwrap().shape);
+    assert_eq!(256, mlx.get("L0.gdn.in.ms").unwrap().data.len() / 2);
     let decode_bytes = std::fs::read(out.join("pack.safetensors")).unwrap();
     let decode = tensorfold_safetensors::SafeTensors::parse(&decode_bytes).unwrap();
     let widths: Vec<u32> = decode.get("L0.ahc.widths").unwrap().data.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
@@ -664,8 +668,11 @@ fn the_mixed_four_bit_mlx_pack_widens_to_the_common_group() {
     let bytes = std::fs::read(out.join("pack_mlx.safetensors")).unwrap();
     let mlx = tensorfold_safetensors::SafeTensors::parse(&bytes).unwrap();
     let parts: Vec<u32> = mlx.get("L0.gdn.in.parts").unwrap().data.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
-    assert_eq!(vec![4, 32, 4, 32, 4, 32, 4, 32], parts);
-    assert_eq!(2, mlx.get("L0.gdn.in.ms").unwrap().shape[1]);
+    assert_eq!(
+        vec![128, 4, 64, 64, 4, 32, 32, 4, 64, 32, 4, 64],
+        parts
+    );
+    assert_eq!(vec![320], mlx.get("L0.gdn.in.ms").unwrap().shape);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
