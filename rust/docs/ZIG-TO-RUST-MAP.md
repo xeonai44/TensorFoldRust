@@ -13127,4 +13127,4 @@ Local verification (not the full workspace gate): `cargo test -p tensorfold-hy4f
 
 ## Gate follow-up to the three-thousand-four-hundred-and-fifty-seventh tranche
 
-T2103–T2104 were gated on `port-batch-199` together with the merged core quant work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 271 `test result:` lines, zero `FAILED`, summed 11884 passed / 0 failed / 19 ignored.
+T2103–T2104 were gated on `port-batch-199` together with the merged core quant work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 272 `test result:` lines, zero `FAILED`, summed 11885 passed / 0 failed / 19 ignored.
