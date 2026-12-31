@@ -2,6 +2,9 @@
 
 pub mod budget;
 pub mod config;
+pub mod cuda_kernels;
+pub mod cuda_native;
+pub mod cuda_sampler;
 pub mod cuda_shard;
 pub mod dflash2_config;
 pub mod dspark;
