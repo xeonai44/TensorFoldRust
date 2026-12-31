@@ -278,6 +278,34 @@ pub trait Backend {
     /// `clear_proposals`.
     fn clear_proposals(&mut self, _s: *mut Stream<'_>) {}
 
+    /// The proposal routing service this backend carries, when any
+    /// (upstream's `Backend.proposal_head`). The copy is the service's
+    /// pointer, as upstream keeps it.
+    fn proposal_head(&self) -> Option<crate::proposal_head::Service<'static>> {
+        None
+    }
+
+    /// Whether the proposal head routes requests (its mode is not legacy)
+    /// (backend.zig:229 `proposals`).
+    fn proposals(&self) -> bool {
+        self.proposal_head()
+            .is_some_and(|s| s.mode != crate::proposal_head::Mode::Legacy)
+    }
+
+    /// Route drafts through the proposal head when the backend carries one,
+    /// else the legacy callback (backend.zig:237 `draftIn`).
+    ///
+    /// # Errors
+    /// The backend's or proposal head's refusal.
+    fn draft_in(&mut self, requests: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+        if let Some(service) = self.proposal_head() {
+            let mut routed = requests.to_vec();
+            crate::proposal_head::draft(&service, self, &mut routed)
+        } else {
+            self.draft(requests)
+        }
+    }
+
     /// Whether the backend reports prefill fill counts, so progress can be
     /// honest (optional). Upstream: the vtable's `reports_fill`.
     fn reports_fill(&self) -> bool {

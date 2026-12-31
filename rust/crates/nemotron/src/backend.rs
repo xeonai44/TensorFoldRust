@@ -139,6 +139,40 @@ pub struct Metal<'m> {
     pub last_ms: f64,
 }
 
+/// The round loop's setup facts from the host-side fields alone.
+///
+/// Labelled host adaptation: upstream's `zero_budget_test.zig:102` builds a
+/// `Metal` with `undefined` buffers and reads `facts`; factoring the pure
+/// field reads out lets the host walk run without device allocations.
+/// Upstream: `backend.zig:151  pub fn facts`.
+pub(crate) fn facts_from<'a>(
+    drafting: bool,
+    costs: &'a Costs,
+    o: &Options,
+) -> tensorfold_lanes::config::Model<'a> {
+    tensorfold_lanes::config::Model {
+        exact_width: if drafting { MAX_WINDOW as u32 } else { 1 },
+        gpu_tokens: true,
+        mtp: drafting,
+        allocate_shared_drafts: drafting,
+        limit_shared_drafts: drafting,
+        speculate: drafting,
+        speculate_early: false,
+        draft_prior: &crate::config::DRAFT_PRIOR,
+        drafts: 4,
+        window_costs: &costs.window[..costs.windows.min(MAX_WINDOW)],
+        mtp_step_ms: costs.head_ms,
+        hidden_rows: true,
+        plain_share: true,
+        batch_rows: o.batch_rows as u32,
+        max_streams: o.streams as u32,
+        shared_costs: &costs.shared[..costs.shareds],
+        head_trees: drafting,
+        lane_costs: &costs.window[..costs.windows],
+        ..tensorfold_lanes::config::Model::default()
+    }
+}
+
 impl<'m> Metal<'m> {
     /// The model (upstream's `m.` reads through the pointer; the owner
     /// holds it for the backend's lifetime).
@@ -217,26 +251,9 @@ impl<'m> Metal<'m> {
 
     /// The facts the round loop reads at setup (Python's NemotronH
     /// attributes), with this engine's own timings (upstream
-    /// backend.zig:128 facts).
+    /// backend.zig:151 facts).
     pub fn facts(&self) -> tensorfold_lanes::config::Model<'_> {
-        let drafting = self.head.is_some();
-        tensorfold_lanes::config::Model {
-            exact_width: if drafting { MAX_WINDOW as u32 } else { 1 },
-            gpu_tokens: true,
-            mtp: drafting,
-            speculate: drafting,
-            speculate_early: false,
-            drafts: 4,
-            window_costs: &self.costs.window[..self.costs.windows.min(MAX_WINDOW)],
-            mtp_step_ms: self.costs.head_ms,
-            hidden_rows: true,
-            batch_rows: self.o.batch_rows as u32,
-            max_streams: self.o.streams as u32,
-            shared_costs: &self.costs.shared[..self.costs.shareds],
-            head_trees: drafting,
-            lane_costs: &self.costs.window[..self.costs.windows],
-            ..tensorfold_lanes::config::Model::default()
-        }
+        facts_from(self.head.is_some(), &self.costs, &self.o)
     }
 
     /// The pass over the backend's scratch (upstream backend.zig:149
