@@ -12,6 +12,7 @@ serde_json.workspace = true
 tensorfold-core = { path = "../core" }
 tensorfold-engine = { path = "../engine" }
 tensorfold-safetensors = { path = "../safetensors" }
+tensorfold-lanes = { path = "../lanes" }
 # metal_control.zig imports ../flashnext/geometry_source.zig
 tensorfold-flashnext = { path = "../flashnext" }
 # metal_storage.zig over the port's own Metal crate

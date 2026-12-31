@@ -10,6 +10,7 @@ pub mod cuda_attention;
 pub mod cuda_experts;
 pub mod cuda_storage;
 pub mod cuda_tfq6_pack;
+pub mod device_fixture;
 pub mod device_weights;
 pub mod draw_inputs;
 pub mod fields;
@@ -68,6 +69,8 @@ pub mod qsa_select_contract;
 pub mod quant;
 pub mod qwen4;
 pub mod reader;
+#[cfg(test)]
+mod reader_fixture;
 pub mod vulkan_gdn;
 pub mod vulkan_hc;
 pub mod vulkan_ple;

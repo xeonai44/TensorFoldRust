@@ -7,6 +7,17 @@ const CHECKED_CONFIG: &str = include_str!("../fixtures/config.json");
 const CHECKED_INDEX: &str = include_str!("../fixtures/index.json");
 const QWEN4_35B_CONFIG: &str = include_str!("../fixtures/qwen4_35b_4bit_config.json");
 const QWEN4_35B_INDEX: &str = include_str!("../fixtures/qwen4_35b_4bit_index.json");
+const QWEN4_35B_8BIT_CONFIG: &str = include_str!("../fixtures/qwen4_35b_8bit_config.json");
+const QWEN4_35B_8BIT_INDEX: &str = include_str!("../fixtures/qwen4_35b_8bit_index.json");
+const QWEN4_35B_8BIT_CONFIG_SHA: &str = "a84b6e964281f06a112de6b7be4ac6d78a411fe13a7d31de7e114b0003f01f2a";
+const QWEN4_35B_8BIT_INDEX_SHA: &str = "692c0f8ec32a1f116c870bea15c98b15946b97ca008e8a7cb96efa250c039c15";
+const QWEN4_35B_CONFIG_SHA: &str = "437067504388d4462cf21df0ca2f9efea7109512146956791e0e3feeab4f50db";
+const QWEN4_35B_INDEX_SHA: &str = "4bad7e8963ea62c61c6ac3d0d09c8368fbdb61a73e12d995fb76a29ae6b5712d";
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// Upstream config.zig:377 — transformers' qwen4_moe is qwen4_exp renamed.
 #[test]
@@ -51,6 +62,34 @@ fn qwen4_35b_pinned_metadata_admits() {
     assert_eq!(tensorfold_flashnext::shape::Id::Qwen4_35b, shape.id);
     assert_eq!(8_192, shape.wide());
     assert_eq!(30, shape.linear_layers());
+}
+
+/// Upstream load_admission_test.zig:209 — the pinned Qwen4-35B-A3B-8bit
+/// metadata is byte-identical to its public revision (the two fixtures were
+/// copied byte-identically from upstream and `cmp`-verified), and its
+/// metadata still admits as text-only.
+#[test]
+fn the_pinned_qwen4_35b_8bit_metadata_is_byte_identical_and_admits() {
+    assert_eq!(QWEN4_35B_8BIT_CONFIG_SHA, sha256_hex(QWEN4_35B_8BIT_CONFIG.as_bytes()));
+    assert_eq!(QWEN4_35B_8BIT_INDEX_SHA, sha256_hex(QWEN4_35B_8BIT_INDEX.as_bytes()));
+    let cfg = config::parse(QWEN4_35B_8BIT_CONFIG.as_bytes()).unwrap();
+    assert_eq!((8, 64), (cfg.global_affine.bits, cfg.global_affine.group));
+    let inventory = index::admit(QWEN4_35B_8BIT_INDEX.as_bytes(), &cfg).unwrap();
+    assert_eq!(12, inventory.shards);
+    assert!(!inventory.bare_text); // the 8-bit index keeps its tensors under language_model.*
+    assert!(!inventory.has_mtp);
+    let shape = tensorfold_flashnext::shape::match_config(&cfg).unwrap();
+    assert_eq!(tensorfold_flashnext::shape::Id::Qwen4_35b, shape.id);
+    assert_eq!(8_192, shape.wide());
+    assert_eq!(30, shape.linear_layers());
+}
+
+/// Upstream load_admission_test.zig:214 — the pinned Qwen4-35B-A3B-4bit
+/// metadata is byte-identical to its public revision.
+#[test]
+fn the_pinned_qwen4_35b_4bit_metadata_is_byte_identical_to_its_public_revision() {
+    assert_eq!(QWEN4_35B_CONFIG_SHA, sha256_hex(QWEN4_35B_CONFIG.as_bytes()));
+    assert_eq!(QWEN4_35B_INDEX_SHA, sha256_hex(QWEN4_35B_INDEX.as_bytes()));
 }
 
 /// Upstream load_admission_test.zig:219 — FSR options refuse by name for
