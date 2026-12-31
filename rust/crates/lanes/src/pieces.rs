@@ -184,7 +184,7 @@ pub fn finish_streams<'a>(
     if reqs.is_empty() {
         return Ok(0);
     }
-    if let Err(err) = e.backend.draft(&reqs) {
+    if let Err(err) = e.backend.draft_in(&reqs) {
         for &i in &joins {
             errs[i] = Some(err.clone());
         }
@@ -255,13 +255,18 @@ fn joined<'a>(e: &mut Engine<'a>, s: *mut Stream<'a>) -> Result<(), Error> {
         ..DraftRequest::new(s, &[], (prompt_len - 1) as u64, position, d)
     };
     let requests = root_copy::prepare(e, &[base])?;
-    e.backend.draft(&requests[0..1])?;
-    // Safety: the stream's held-draft state.
+    e.backend.draft_in(&requests[0..1])?;
+    // Safety: the stream's held-draft state and routed depth.
+    let held_depth = if e.backend.proposals() {
+        unsafe { (*s).proposal_depth.unwrap_or(d) }
+    } else {
+        d
+    };
     unsafe {
         let x = &mut *s;
         x.drop_held();
         x.next = Some(Held {
-            count: d,
+            count: held_depth,
             ..Held::default()
         });
     }
@@ -286,11 +291,17 @@ fn joined<'a>(e: &mut Engine<'a>, s: *mut Stream<'a>) -> Result<(), Error> {
 fn joined_drafted<'a>(e: &mut Engine<'a>, r: &DraftRequest<'_, 'a>) -> Result<(), Error> {
     let s = r.stream;
     // Safety: the request's stream pointer.
+    let held_depth = if e.backend.proposals() {
+        // Safety: the request's stream pointer.
+        unsafe { (*s).proposal_depth.unwrap_or(r.depth) }
+    } else {
+        r.depth
+    };
     let (pending, id) = unsafe {
         let x = &mut *s;
         x.drop_held();
         x.next = Some(Held {
-            count: r.depth,
+            count: held_depth,
             ..Held::default()
         });
         (x.pending, x.id)

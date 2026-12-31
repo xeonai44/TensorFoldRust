@@ -2043,6 +2043,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tensorfold-core",
+ "tensorfold-cuda",
  "tensorfold-dflash",
  "tensorfold-fabric",
  "tensorfold-flashnext",
@@ -2388,6 +2389,7 @@ dependencies = [
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
+ "tensorfold-sensenova",
 ]
 
 [[package]]
@@ -2413,9 +2415,11 @@ dependencies = [
  "criterion",
  "memmap2",
  "serde_json",
+ "tensorfold-cluster",
  "tensorfold-core",
  "tensorfold-cuda",
  "tensorfold-engine",
+ "tensorfold-fabric",
  "tensorfold-hip",
  "tensorfold-lanes",
  "tensorfold-living",
@@ -2435,6 +2439,7 @@ dependencies = [
  "tensorfold-cuda",
  "tensorfold-engine",
  "tensorfold-flashnext",
+ "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
  "tensorfold-vulkan",
@@ -2454,6 +2459,7 @@ name = "tensorfold-ricursive"
 version = "0.1.0-phase0"
 dependencies = [
  "serde_json",
+ "tensorfold-lanes",
 ]
 
 [[package]]

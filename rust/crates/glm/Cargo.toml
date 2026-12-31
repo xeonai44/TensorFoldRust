@@ -19,6 +19,8 @@ tensorfold-fabric = { path = "../fabric" }
 # the checksummed snapshot envelope (snapshot_file.zig's own)
 tensorfold-core = { path = "../core" }
 tensorfold-safetensors = { path = "../safetensors" }
+# cuda_pdl's launch config/bind read the shared CUDA host launch surface
+tensorfold-cuda = { path = "../cuda" }
 # the Living Weights family/layout types the GLM pocket host half writes
 tensorfold-living = { path = "../living" }
 memmap2.workspace = true

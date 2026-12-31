@@ -701,6 +701,10 @@ impl<B: Backend + ?Sized> Backend for Recorded<'_, B> {
         self.inner.clear_proposals(s);
     }
 
+    fn proposal_head(&self) -> Option<crate::proposal_head::Service<'static>> {
+        self.inner.proposal_head()
+    }
+
     fn unspeculate(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
         if self.inner.has_unspeculate() {
             self.inner.unspeculate(s)

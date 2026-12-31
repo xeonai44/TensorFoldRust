@@ -63,7 +63,7 @@ impl Plan {
     pub fn init(p: &Params, inputs: &[Input<'_>]) -> Result<Plan, PlanError> {
         if inputs.is_empty()
             || p.slots == 0
-            || p.slots > 64
+            || p.slots > 128
             || inputs.len() > p.slots as usize
             || p.rows == 0
             || p.rows > 128
@@ -74,7 +74,7 @@ impl Plan {
         }
         let mut rows = 0usize;
         let mut retained = 0usize;
-        let mut destinations: u64 = 0;
+        let mut destinations: u128 = 0;
         for input in inputs {
             if input.window.taps != p.taps
                 || input.state_slot >= p.slots
@@ -82,12 +82,15 @@ impl Plan {
             {
                 return Err(PlanError::BadGdnPlan);
             }
-            let bit = 1u64 << input.next_slot;
+            let bit = 1u128 << input.next_slot;
             if destinations & bit != 0 {
                 return Err(PlanError::OverlappingGdnCommit);
             }
             destinations |= bit;
-            input.window.keep(input.path).map_err(|_| PlanError::BadPath)?;
+            input
+                .window
+                .keep(input.path)
+                .map_err(|_| PlanError::BadPath)?;
             rows = rows
                 .checked_add(input.window.parents.len())
                 .ok_or(PlanError::BadGdnPlan)?;
@@ -149,13 +152,18 @@ impl Plan {
 }
 
 /// The pool's plan check (upstream gdn_pool.zig:7  validatePlan).
-pub fn validate_plan(shape: &Shape, slots: usize, capacity: usize, plan: &Plan) -> Result<(), PlanError> {
+pub fn validate_plan(
+    shape: &Shape,
+    slots: usize,
+    capacity: usize,
+    plan: &Plan,
+) -> Result<(), PlanError> {
     let rows = plan.parents.len();
     let taps = shape.c.conv_kernel;
     if rows == 0
         || rows > capacity
         || slots == 0
-        || slots > 64
+        || slots > 128
         || plan.windows.len() != rows * taps
         || plan.row_slots.len() != rows
         || plan.segments.is_empty()
@@ -166,7 +174,7 @@ pub fn validate_plan(shape: &Shape, slots: usize, capacity: usize, plan: &Plan) 
     }
     let mut first = 0usize;
     let mut kept = 0usize;
-    let mut destinations: u64 = 0;
+    let mut destinations: u128 = 0;
     for (segment, keep) in plan.segments.iter().zip(plan.keeps.iter()) {
         if segment.first != first as u32
             || segment.rows == 0
@@ -181,7 +189,7 @@ pub fn validate_plan(shape: &Shape, slots: usize, capacity: usize, plan: &Plan) 
         {
             return Err(PlanError::BadGdnPoolPlan);
         }
-        let bit = 1u64 << segment.next_slot;
+        let bit = 1u128 << segment.next_slot;
         if destinations & bit != 0 {
             return Err(PlanError::BadGdnPoolPlan);
         }
@@ -195,7 +203,10 @@ pub fn validate_plan(shape: &Shape, slots: usize, capacity: usize, plan: &Plan) 
             {
                 return Err(PlanError::BadGdnPoolPlan);
             }
-            for (tap, &source) in plan.windows[row * taps..row * taps + taps].iter().enumerate() {
+            for (tap, &source) in plan.windows[row * taps..row * taps + taps]
+                .iter()
+                .enumerate()
+            {
                 let behind = taps - 1 - tap;
                 let mut ancestor: i32 = local as i32;
                 let mut hops = 0usize;
@@ -232,6 +243,24 @@ pub fn validate_plan(shape: &Shape, slots: usize, capacity: usize, plan: &Plan) 
     Ok(())
 }
 
+/// Only one-row windows advanced by a verify need rollback words, indexed by
+/// their original slot.
+///
+/// Upstream: `gdn_pool.zig:45  pub fn beforeSlots`.
+#[must_use]
+pub fn before_slots(plan: &Plan, advance: bool) -> usize {
+    if !advance {
+        return 0;
+    }
+    let mut slots = 0usize;
+    for segment in &plan.segments {
+        if segment.rows == 1 {
+            slots = slots.max(segment.state_slot as usize + 1);
+        }
+    }
+    slots
+}
+
 /// The pool's byte budgets (upstream gdn_pool.zig:36  Budget).
 #[derive(Clone, Debug)]
 pub struct Budget {
@@ -252,11 +281,16 @@ pub struct Budget {
 }
 
 impl Budget {
-    pub fn init(shape: Shape, layers: usize, slots: usize, rows: usize) -> Result<Budget, PlanError> {
+    pub fn init(
+        shape: Shape,
+        layers: usize,
+        slots: usize,
+        rows: usize,
+    ) -> Result<Budget, PlanError> {
         if layers == 0
             || layers > shape.c.layers
             || slots == 0
-            || slots > 64
+            || slots > 128
             || rows == 0
             || rows > MAX_ROWS
         {
@@ -278,9 +312,7 @@ impl Budget {
             state: count(shape.state, layer_slots, 4)?,
             history: count(shape.conv, layer_slots, 2)?,
             projections: count(shape.qkv, layer_rows, 2)?,
-            scratch: snapshot
-                .checked_add(outputs)
-                .ok_or(PlanError::BadGdnPool)?,
+            scratch: snapshot.checked_add(outputs).ok_or(PlanError::BadGdnPool)?,
             shape,
             layers,
             slots,
@@ -364,12 +396,20 @@ mod tests {
 
     fn params(rows: usize, slots: usize) -> Params {
         let shape = Shape::init(config()).unwrap();
-        native(&shape.params(rows, slots, WeightKinds {
-            conv: crate::gdn_contract::Storage::Bf16,
-            a_log: crate::gdn_contract::Storage::F32,
-            dt: crate::gdn_contract::Storage::Bf16,
-            norm: crate::gdn_contract::Storage::F32,
-        }).unwrap())
+        native(
+            &shape
+                .params(
+                    rows,
+                    slots,
+                    WeightKinds {
+                        conv: crate::gdn_contract::Storage::Bf16,
+                        a_log: crate::gdn_contract::Storage::F32,
+                        dt: crate::gdn_contract::Storage::Bf16,
+                        norm: crate::gdn_contract::Storage::F32,
+                    },
+                )
+                .unwrap(),
+        )
     }
 
     /// Unequal windows flatten conv rows without shifting history or local
@@ -382,8 +422,18 @@ mod tests {
         let plan = Plan::init(
             &params(8, 4),
             &[
-                Input { window: &w0, state_slot: 2, next_slot: 0, path: &[0, 2, 4] },
-                Input { window: &w1, state_slot: 3, next_slot: 1, path: &[0, 1] },
+                Input {
+                    window: &w0,
+                    state_slot: 2,
+                    next_slot: 0,
+                    path: &[0, 2, 4],
+                },
+                Input {
+                    window: &w1,
+                    state_slot: 3,
+                    next_slot: 1,
+                    path: &[0, 1],
+                },
             ],
         )
         .unwrap();
@@ -392,10 +442,7 @@ mod tests {
         assert_eq!(&[2u32, 8, 9, 10], &plan.windows[28..32]);
         assert_eq!(&[0u32, 2, 4, 5, 6], &plan.kept_rows[..]);
         assert_eq!(5, plan.segments[1].first);
-        assert_eq!(
-            &[2u32, 2, 2, 2, 2, 3, 3, 3],
-            &plan.row_slots[..]
-        );
+        assert_eq!(&[2u32, 2, 2, 2, 2, 3, 3, 3], &plan.row_slots[..]);
         let _ = shape;
     }
 
@@ -406,14 +453,29 @@ mod tests {
         let w = Window::init(20, &[-1, 0], 4, 128).unwrap();
         let plan = Plan::init(
             &params(2, 2),
-            &[Input { window: &w, state_slot: 1, next_slot: 0, path: &[] }],
+            &[Input {
+                window: &w,
+                state_slot: 1,
+                next_slot: 0,
+                path: &[],
+            }],
         )
         .unwrap();
         assert_eq!(0, plan.kept_rows.len());
         assert_eq!(0, plan.keeps[0].rows);
         let inputs = [
-            Input { window: &w, state_slot: 0, next_slot: 1, path: &[0] },
-            Input { window: &w, state_slot: 1, next_slot: 1, path: &[0] },
+            Input {
+                window: &w,
+                state_slot: 0,
+                next_slot: 1,
+                path: &[0],
+            },
+            Input {
+                window: &w,
+                state_slot: 1,
+                next_slot: 1,
+                path: &[0],
+            },
         ];
         assert!(matches!(
             Plan::init(&params(4, 2), &inputs),
@@ -426,10 +488,26 @@ mod tests {
     #[test]
     fn the_bad_paths_refuse() {
         let w = Window::init(20, &[-1, 0, 0], 4, 128).unwrap();
-        let bad = [Input { window: &w, state_slot: 0, next_slot: 1, path: &[0, 1, 2] }];
-        assert!(matches!(Plan::init(&params(3, 2), &bad), Err(PlanError::BadPath)));
-        let good = [Input { window: &w, state_slot: 0, next_slot: 1, path: &[0, 2] }];
-        assert!(matches!(Plan::init(&params(2, 2), &good), Err(PlanError::BadGdnPlan)));
+        let bad = [Input {
+            window: &w,
+            state_slot: 0,
+            next_slot: 1,
+            path: &[0, 1, 2],
+        }];
+        assert!(matches!(
+            Plan::init(&params(3, 2), &bad),
+            Err(PlanError::BadPath)
+        ));
+        let good = [Input {
+            window: &w,
+            state_slot: 0,
+            next_slot: 1,
+            path: &[0, 2],
+        }];
+        assert!(matches!(
+            Plan::init(&params(2, 2), &good),
+            Err(PlanError::BadGdnPlan)
+        ));
     }
 
     /// Snapshot scratch scales with the aggregate round instead of layers
@@ -447,7 +525,10 @@ mod tests {
         assert!(one.log_bytes() < 31 * 1024 * 1024);
         assert_eq!(786432 * 4, four.state_offset(0, 1).unwrap());
         assert_eq!(48 * 786432 * 4 * 4, four.state);
-        assert!(matches!(four.state_offset(48, 0), Err(PlanError::BadGdnPoolIndex)));
+        assert!(matches!(
+            four.state_offset(48, 0),
+            Err(PlanError::BadGdnPoolIndex)
+        ));
         assert!(matches!(
             Budget::init(shape.clone(), 48, 4, MAX_ROWS + 1),
             Err(PlanError::BadGdnPool)
@@ -482,7 +563,12 @@ mod tests {
         let shape = Shape::init(config()).unwrap();
         let plan = Plan::init(
             &params(2, 8),
-            &[Input { window: &w, state_slot: 4, next_slot: 5, path: &[0, 1] }],
+            &[Input {
+                window: &w,
+                state_slot: 4,
+                next_slot: 5,
+                path: &[0, 1],
+            }],
         )
         .unwrap();
         assert!(validate_plan(&shape, 8, 32, &plan).is_ok());
@@ -501,8 +587,18 @@ mod tests {
         let mut plan = Plan::init(
             &params(6, 2),
             &[
-                Input { window: &w, state_slot: 0, next_slot: 0, path: &[0, 2] },
-                Input { window: &w, state_slot: 1, next_slot: 1, path: &[0, 1] },
+                Input {
+                    window: &w,
+                    state_slot: 0,
+                    next_slot: 0,
+                    path: &[0, 2],
+                },
+                Input {
+                    window: &w,
+                    state_slot: 1,
+                    next_slot: 1,
+                    path: &[0, 1],
+                },
             ],
         )
         .unwrap();
@@ -518,5 +614,113 @@ mod tests {
             validate_plan(&shape, 2, 32, &plan),
             Err(PlanError::BadGdnPoolPlan)
         ));
+    }
+
+    /// Mirrors `gdn_pool.zig:45`: a verify's rollback words cover one-row
+    /// windows only, indexed by their original slot, and none when not
+    /// advancing.
+    #[test]
+    fn before_slots_advance_one_row_windows_only() {
+        let single = Window::init(0, &[-1], 4, 128).unwrap();
+        let pair = Window::init(0, &[-1, 0], 4, 128).unwrap();
+        let plan = Plan::init(
+            &params(4, 8),
+            &[
+                Input {
+                    window: &single,
+                    state_slot: 5,
+                    next_slot: 1,
+                    path: &[0],
+                },
+                Input {
+                    window: &pair,
+                    state_slot: 3,
+                    next_slot: 2,
+                    path: &[0, 1],
+                },
+                Input {
+                    window: &single,
+                    state_slot: 2,
+                    next_slot: 3,
+                    path: &[],
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(6, before_slots(&plan, true));
+        assert_eq!(0, before_slots(&plan, false));
+        let only_wide = Plan::init(
+            &params(2, 4),
+            &[Input {
+                window: &pair,
+                state_slot: 3,
+                next_slot: 0,
+                path: &[0, 1],
+            }],
+        )
+        .unwrap();
+        assert_eq!(0, before_slots(&only_wide, true));
+    }
+
+    /// Mirrors upstream `gdn_plan.zig:25`/`gdn_pool.zig:10`: up to 128 slots
+    /// are admitted, and destination masks cover high slots without wrapping.
+    #[test]
+    fn one_hundred_twenty_eight_slots_admit_and_validate() {
+        let w = Window::init(0, &[-1, 0], 4, 128).unwrap();
+        let shape = Shape::init(config()).unwrap();
+        let native_kinds = WeightKinds {
+            conv: crate::gdn_contract::Storage::Bf16,
+            a_log: crate::gdn_contract::Storage::F32,
+            dt: crate::gdn_contract::Storage::Bf16,
+            norm: crate::gdn_contract::Storage::F32,
+        };
+        assert!(shape.params(2, 129, native_kinds).is_err());
+        let p = params(2, 128);
+        let plan = Plan::init(
+            &p,
+            &[Input {
+                window: &w,
+                state_slot: 126,
+                next_slot: 127,
+                path: &[0, 1],
+            }],
+        )
+        .unwrap();
+        assert!(validate_plan(&shape, 128, 32, &plan).is_ok());
+        assert!(matches!(
+            validate_plan(&shape, 127, 32, &plan),
+            Err(PlanError::BadGdnPoolPlan)
+        ));
+        // duplicate destination at slot 70 still refuses (bit 70 is outside u64)
+        let p70 = params(4, 128);
+        let inputs = [
+            Input {
+                window: &w,
+                state_slot: 70,
+                next_slot: 70,
+                path: &[0],
+            },
+            Input {
+                window: &w,
+                state_slot: 71,
+                next_slot: 70,
+                path: &[0],
+            },
+        ];
+        assert!(matches!(
+            Plan::init(&p70, &inputs),
+            Err(PlanError::OverlappingGdnCommit)
+        ));
+        let ok70 = [Input {
+            window: &w,
+            state_slot: 70,
+            next_slot: 70,
+            path: &[0, 1],
+        }];
+        let plan70 = Plan::init(&p70, &ok70);
+        assert!(plan70.is_err()); // rows mismatch: one window of two rows vs p.rows=4
+        let p2 = params(2, 128);
+        let plan70 = Plan::init(&p2, &ok70).unwrap();
+        assert!(validate_plan(&shape, 128, 32, &plan70).is_ok());
     }
 }

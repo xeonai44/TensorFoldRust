@@ -2,11 +2,11 @@
 //! and keeps preparation claims explicit.
 //!
 //! Port of `zig/src/families/dflash/operators.zig` (99 lines). The `Ops`
-//! vtable is the device adapter boundary and stays documented as a gap (no
-//! Metal backend in this crate); the data records and their host checks are
-//! ported in full.
+//! vtable becomes an object-safe trait ([`Ops`]); the crate keeps no Metal
+//! backend, so implementors (host fakes in tests, device adapters elsewhere)
+//! supply the buffers and arithmetic while this module owns the records.
 
-use tensorfold_core::dflash_checkpoint::{DType, Tensor};
+use tensorfold_core::dflash_checkpoint::{DType, Linear, Tensor};
 
 use crate::config::Config;
 
@@ -72,9 +72,7 @@ impl Preparation {
     /// [`Error::DraftPreparationUnqualified`].
     pub fn check(&self) -> Result<()> {
         let zero_sha = self.source_sha256.iter().all(|b| *b == 0);
-        if self.mode == Mode::PreparedQ4Reference
-            && (!self.quantization_verified || zero_sha)
-        {
+        if self.mode == Mode::PreparedQ4Reference && (!self.quantization_verified || zero_sha) {
             return Err(Error::DraftPreparationUnqualified);
         }
         if self.mode == Mode::PythonQ4G64
@@ -238,6 +236,65 @@ pub struct Attention<'a> {
     pub block: u32,
 }
 
+/// The adapter's protocol (upstream `operators.zig:53  pub const Ops` and
+/// its `VTable`; the port's trait). Readback owns its arrays beyond frame
+/// release; top-k token ids include any head-subset remapping.
+#[allow(clippy::too_many_arguments)] // upstream's own vtable shape
+pub trait Ops {
+    fn begin(&mut self) -> Result<u64>;
+    fn release(&mut self, frame: u64);
+    fn project(&mut self, frame: u64, x: View, weight: Tensor<'_>, mode: Mode) -> Result<View>;
+    fn norm(&mut self, frame: u64, x: View, p: Norm<'_>) -> Result<View>;
+    fn embed(&mut self, frame: u64, weight: Linear<'_>, ids: &[u32]) -> Result<View>;
+    fn conv(&mut self, frame: u64, x: View, p: Conv<'_>) -> Result<View>;
+    fn rope(&mut self, frame: u64, x: View, p: Rotary<'_>) -> Result<View>;
+    fn attention(&mut self, frame: u64, a: Attention<'_>) -> Result<View>;
+    fn swiglu(&mut self, frame: u64, gate: View, up: View) -> Result<View>;
+    fn mask_rows(&mut self, frame: u64, x: View, first: u32, count: u32) -> Result<View>;
+    /// The draft head is the target's own repacked LM head, so it takes no binding.
+    fn head(&mut self, frame: u64, x: View) -> Result<Head>;
+    fn lattice(&mut self, frame: u64, head: Head, projected: View, c: &Config) -> Result<Lattice>;
+    /// A batched pass's head: one top-k and one wait, then each stream's
+    /// block of rows past its anchor.
+    fn lattices(
+        &mut self,
+        frame: u64,
+        head: Head,
+        projected: View,
+        c: &Config,
+        block: u32,
+        out: &mut [Lattice],
+    ) -> Result<()>;
+    fn context_begin(&mut self, p: Context) -> Result<u64>;
+    fn context_append(
+        &mut self,
+        frame: u64,
+        transaction: u64,
+        layer: u32,
+        keys: View,
+        values: View,
+        positions: &[u64],
+    ) -> Result<()>;
+    fn context_commit(&mut self, transaction: u64, frame: u64, next: Context) -> Result<()>;
+    /// `context_commit` without finishing the frame: the frame's later ops
+    /// read the appended rows behind their fences.
+    fn context_stage(&mut self, transaction: u64, frame: u64, next: Context) -> Result<()>;
+    fn context_abort(&mut self, transaction: u64);
+    /// A batched pass's stream `stream`.
+    fn stream_append(
+        &mut self,
+        frame: u64,
+        stream: u32,
+        layer: u32,
+        keys: View,
+        values: View,
+        positions: &[u64],
+    ) -> Result<()>;
+    /// `x + y`, row for row: a DFlash v1 layer's residuals (DFlash2 adds
+    /// them inside its conv). `None` is the optional vtable slot's absence.
+    fn add(&mut self, frame: u64, x: View, y: View) -> Option<Result<View>>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,10 +333,7 @@ mod tests {
             dtype: DType::BF16,
         };
         v.check(8, 5120, DType::BF16).unwrap();
-        assert_eq!(
-            Err(Error::DraftOperatorShape),
-            v.check(8, 5120, DType::F32)
-        );
+        assert_eq!(Err(Error::DraftOperatorShape), v.check(8, 5120, DType::F32));
         assert_eq!(
             Err(Error::DraftOperatorShape),
             v.check(8, 25600, DType::BF16)
