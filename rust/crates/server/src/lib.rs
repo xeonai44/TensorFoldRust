@@ -616,3 +616,5 @@ pub mod process_resident;
 pub mod rank_secret_config_probe;
 #[cfg(test)]
 mod late_system_test;
+#[cfg(test)]
+mod harmony_host_test;
