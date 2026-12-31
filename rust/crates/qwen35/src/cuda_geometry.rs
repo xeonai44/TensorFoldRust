@@ -12,9 +12,7 @@ use tensorfold_core::{qwen35_layers, qwen35_rules};
 
 use crate::cuda_modelopt;
 use crate::cuda_rope;
-use crate::cuda_sm110::{
-    Arith, Geometry, Kind, Kinds, Rope, Slot, Widths, DK, HEAD_DIM,
-};
+use crate::cuda_sm110::{Arith, DK, Geometry, HEAD_DIM, Kind, Kinds, Rope, Slot, Widths};
 use crate::loop_config;
 
 pub const MAX_LAYERS: usize = 128;
@@ -81,10 +79,7 @@ fn is_exl3(root: &Map<String, Value>) -> bool {
 /// throughout), others 4; groups of 64.
 ///
 /// Upstream: `cuda_geometry.zig:267  fn expertBits`.
-fn expert_bits(
-    q: &Map<String, Value>,
-    layers: usize,
-) -> Result<(u8, usize), crate::Error> {
+fn expert_bits(q: &Map<String, Value>, layers: usize) -> Result<(u8, usize), crate::Error> {
     let mut bits: Option<usize> = None;
     let mut count = 0usize;
     let mut seen = vec![false; 3 * MAX_LAYERS];
@@ -112,9 +107,8 @@ fn expert_bits(
             let mut slot = None;
             for i in 0..layers {
                 for (pi, projection) in ["gate", "up", "down"].iter().enumerate() {
-                    let key = format!(
-                        "language_model.model.layers.{i}.mlp.switch_mlp.{projection}_proj"
-                    );
+                    let key =
+                        format!("language_model.model.layers.{i}.mlp.switch_mlp.{projection}_proj");
                     if key == *name {
                         slot = Some(3 * i + pi);
                     }
@@ -155,8 +149,8 @@ fn widths(
         root: root.clone(),
         quantization: q.clone(),
     };
-    let Some(table) = mlx_widths::detect(&source)
-        .map_err(|_| crate::Error::UnsupportedQwenQuantization)?
+    let Some(table) =
+        mlx_widths::detect(&source).map_err(|_| crate::Error::UnsupportedQwenQuantization)?
     else {
         return Err(crate::Error::UnsupportedQwenQuantization);
     };
@@ -171,11 +165,7 @@ fn widths(
     };
     let mut out = Widths::default();
     out.embed = look("embed_tokens")?;
-    out.head = if g.tied {
-        out.embed
-    } else {
-        look("lm_head")?
-    };
+    out.head = if g.tied { out.embed } else { look("lm_head")? };
     for (i, row) in out.proj.iter_mut().enumerate().take(g.layers) {
         for slot in [
             Slot::Gate,
@@ -247,8 +237,7 @@ pub fn supported(g: &Geometry, rows: usize, prompt: bool, partial_rows: usize) -
 /// # Errors
 /// The named config, geometry, quantization and rotary refusals.
 pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
-    let doc: Value =
-        serde_json::from_slice(bytes).map_err(|_| crate::Error::BadQwenConfig)?;
+    let doc: Value = serde_json::from_slice(bytes).map_err(|_| crate::Error::BadQwenConfig)?;
     let root = object_value(&doc)?;
     let type_value = root
         .get("model_type")
@@ -263,10 +252,7 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
         "qwen3_5_moe" => true,
         _ => return Err(crate::Error::UnsupportedQwenConfig),
     };
-    let t = object_value(
-        root.get("text_config")
-            .ok_or(crate::Error::BadQwenConfig)?,
-    )?;
+    let t = object_value(root.get("text_config").ok_or(crate::Error::BadQwenConfig)?)?;
     expect_str(
         t,
         "model_type",
@@ -295,8 +281,7 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
 
     let qv = root.get("quantization");
     let exl3 = qv.is_none() && is_exl3(root);
-    let modelopt =
-        !exl3 && qv.is_none() && root.get("quantization_config").is_some();
+    let modelopt = !exl3 && qv.is_none() && root.get("quantization_config").is_some();
     let bf16 = !modelopt && !exl3 && qv.is_none();
     if (bf16 && moe) || (loop_model && !bf16) {
         return Err(crate::Error::UnsupportedQwenQuantization);
@@ -344,11 +329,7 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
         }
         g.intermediate -= g.pocket;
     }
-    if g.layers > MAX_LAYERS
-        || g.hidden % 256 != 0
-        || g.hidden > 8192
-        || g.intermediate % 64 != 0
-    {
+    if g.layers > MAX_LAYERS || g.hidden % 256 != 0 || g.hidden > 8192 || g.intermediate % 64 != 0 {
         return Err(crate::Error::UnsupportedQwenGeometry);
     }
     if moe {
@@ -374,10 +355,7 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
             g.expert_bits = bits;
         }
     }
-    if g.v_heads % g.k_heads != 0
-        || g.q_heads % g.kv_heads != 0
-        || g.q_heads > MAX_QUERY_HEADS
-    {
+    if g.v_heads % g.k_heads != 0 || g.q_heads % g.kv_heads != 0 || g.q_heads > MAX_QUERY_HEADS {
         return Err(crate::Error::UnsupportedQwenGeometry);
     }
     let mut full = [false; MAX_LAYERS];
@@ -402,8 +380,7 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
         if g.pocket != 0 {
             return Err(crate::Error::UnsupportedLearningFormat);
         }
-        let lp = loop_config::parse(root, g.layers)
-            .map_err(|_| crate::Error::BadLoopConfig)?;
+        let lp = loop_config::parse(root, g.layers).map_err(|_| crate::Error::BadLoopConfig)?;
         g.loop_ = Some(lp);
         g.arith = Arith::SenseNova;
         if let Some(m) = lp.mhc {
@@ -434,8 +411,7 @@ pub fn parse(bytes: &[u8]) -> Result<Geometry, crate::Error> {
         g.kinds = if bf16 {
             cuda_modelopt::plain(&g)?
         } else {
-            let text = std::str::from_utf8(bytes)
-                .map_err(|_| crate::Error::BadQwenConfig)?;
+            let text = std::str::from_utf8(bytes).map_err(|_| crate::Error::BadQwenConfig)?;
             cuda_modelopt::kinds(text, &g)?
         };
         g.bits.embed = 16;
@@ -486,8 +462,7 @@ pub fn read(dir: &std::path::Path) -> Result<Geometry, crate::Error> {
     if g.kinds.ct {
         g.kinds = cuda_modelopt::ct_kinds(dir, &g)?;
     }
-    let selectable =
-        !g.exlr8 && !g.moe() && !g.exl3 && (!g.kinds.modelopt || g.bf16);
+    let selectable = !g.exlr8 && !g.moe() && !g.exl3 && (!g.kinds.modelopt || g.bf16);
     if selectable && tensorfold_cuda::tfq5_moe::has_dense(dir) {
         g.tfq5 = true;
         g.bf16 = false;
@@ -589,9 +564,8 @@ mod tests {
             parse(odd.as_bytes()).map(|_| ())
         );
         assert_eq!(4, g.expert_bits);
-        let mut q = String::from(
-            "\"quantization\":{\"group_size\":64,\"bits\":4,\"mode\":\"affine\"",
-        );
+        let mut q =
+            String::from("\"quantization\":{\"group_size\":64,\"bits\":4,\"mode\":\"affine\"");
         for i in 0..4 {
             q.push_str(&format!(
                 ",\"language_model.model.layers.{i}.mlp.gate\":{{\"group_size\":64,\"bits\":8}}"
@@ -792,5 +766,164 @@ mod tests {
         assert_eq!(g.kinds.of(1, Slot::Q), Kind::Fp8c);
         assert_eq!(g.kinds.of(1, Slot::K), Kind::Bf16);
         let _ = std::fs::remove_dir_all(&ct);
+    }
+
+    const ADMISSION_BF16_TEXT: &str = "\"text_config\":{\"model_type\":\"qwen3_5_text\",\"attention_bias\":false,\"attn_output_gate\":true,\"hidden_act\":\"silu\",\n \"head_dim\":256,\"linear_key_head_dim\":128,\"linear_value_head_dim\":128,\"linear_conv_kernel_dim\":4,\n \"hidden_size\":4096,\"intermediate_size\":12288,\"num_hidden_layers\":4,\"vocab_size\":248320,\n \"linear_num_key_heads\":16,\"linear_num_value_heads\":32,\"num_attention_heads\":16,\"num_key_value_heads\":4,\n \"rms_norm_eps\":1e-06,\"max_position_embeddings\":262144,\n \"layer_types\":[\"linear_attention\",\"linear_attention\",\"linear_attention\",\"full_attention\"],\n \"rope_parameters\":{\"mrope_interleaved\":true,\"mrope_section\":[11,11,10],\"rope_type\":\"default\",\n \"rope_theta\":10000000,\"partial_rotary_factor\":0.25}TAIL}\n";
+
+    fn admission_bf16_config(extra: &str, tied: bool, tail: &str) -> Vec<u8> {
+        let t = ADMISSION_BF16_TEXT.replace("TAIL", tail);
+        format!("{{\"model_type\":\"qwen3_5\",{extra}\"tie_word_embeddings\":{tied},{t}}}")
+            .into_bytes()
+    }
+
+    /// Mirrors `cuda_bf16_admission_test.zig:22  test "a plain BF16 config parses as bf16 with every used module and the head bf16"`.
+    #[test]
+    fn plain_bf16_config_parses_as_bf16_with_every_used_module_and_head() {
+        let c = admission_bf16_config("", false, "");
+        let g = parse(&c).unwrap();
+        assert!(g.bf16 && !g.exl3 && g.kinds.modelopt && !g.kinds.ct);
+        assert_eq!(g.kinds.head, Kind::Bf16);
+        assert_eq!(g.bits.embed, 16);
+        for i in 0..g.layers {
+            let linear = g.linear[i];
+            for s in [Slot::Gate, Slot::Up, Slot::Down] {
+                assert_eq!(g.kinds.of(i, s), Kind::Bf16);
+            }
+            for s in [Slot::Qkv, Slot::Z, Slot::A, Slot::B, Slot::Out] {
+                assert_eq!(
+                    g.kinds.of(i, s),
+                    if linear { Kind::Bf16 } else { Kind::Affine }
+                );
+            }
+            for s in [Slot::Q, Slot::K, Slot::V, Slot::O] {
+                assert_eq!(
+                    g.kinds.of(i, s),
+                    if linear { Kind::Affine } else { Kind::Bf16 }
+                );
+            }
+        }
+    }
+
+    /// Mirrors `cuda_bf16_admission_test.zig:39  test "a tied plain BF16 config (LightOnOCR-3 0.8B/4B) parses with its head bf16, packed from the embedding"`.
+    #[test]
+    fn tied_plain_bf16_config_parses_with_bf16_head() {
+        let c = admission_bf16_config("", true, "");
+        let g = parse(&c).unwrap();
+        assert!(g.bf16 && g.tied && g.kinds.modelopt);
+        assert_eq!(g.kinds.head, Kind::Bf16);
+    }
+
+    /// Mirrors `cuda_bf16_admission_test.zig:47  test "a plain BF16 config is refused with a learned pocket (a MoE one: cuda_exl3_admission_test)"`.
+    #[test]
+    fn plain_bf16_config_refused_with_learned_pocket() {
+        let c = admission_bf16_config("", false, ",\"tensorfold_learned_neurons\":64");
+        assert_eq!(
+            parse(&c).map(|_| ()),
+            Err(crate::Error::UnsupportedLearningFormat)
+        );
+    }
+
+    const ADMISSION_EXL3_MOE_TEXT: &str = "\"text_config\":{\"model_type\":\"qwen3_5_moe_text\",\"attention_bias\":false,\"attn_output_gate\":true,\"hidden_act\":\"silu\",\n \"head_dim\":256,\"linear_key_head_dim\":128,\"linear_value_head_dim\":128,\"linear_conv_kernel_dim\":4,\n \"hidden_size\":2048,\"moe_intermediate_size\":512,\"shared_expert_intermediate_size\":512,\"num_experts\":256,\n \"num_experts_per_tok\":8,\"num_hidden_layers\":4,\"vocab_size\":248320,\"linear_num_key_heads\":16,\n \"linear_num_value_heads\":32,\"num_attention_heads\":16,\"num_key_value_heads\":2,\"rms_norm_eps\":1e-06,\n \"max_position_embeddings\":262144,\n \"layer_types\":[\"linear_attention\",\"linear_attention\",\"linear_attention\",\"full_attention\"],\n \"rope_parameters\":{\"rope_type\":\"default\",\"rope_theta\":10000000,\"partial_rotary_factor\":0.25}}\n";
+
+    fn admission_exl3_config(quant: &str) -> Vec<u8> {
+        format!(
+            "{{\"model_type\":\"qwen3_5_moe\",{quant}\"tie_word_embeddings\":false,{ADMISSION_EXL3_MOE_TEXT}}}"
+        )
+        .into_bytes()
+    }
+
+    /// Mirrors `cuda_exl3_admission_test.zig:20  test "quant_method exl3 is admitted without an MLX quantization table"`.
+    #[test]
+    fn exl3_quant_method_is_admitted_without_mlx_table() {
+        let c = admission_exl3_config(
+            "\"quantization_config\":{\"quant_method\":\"exl3\",\"bits\":4.0},",
+        );
+        let g = parse(&c).unwrap();
+        assert!(g.exl3);
+        assert_eq!(g.experts, 256);
+    }
+
+    /// Mirrors `cuda_exl3_admission_test.zig:28  test "a config with neither an MLX table nor quant_method exl3 is refused"`.
+    #[test]
+    fn config_without_mlx_table_or_exl3_is_refused() {
+        for q in ["", "\"quantization_config\":{\"quant_method\":\"gptq\"},"] {
+            let c = admission_exl3_config(q);
+            assert_eq!(
+                parse(&c).map(|_| ()),
+                Err(crate::Error::UnsupportedQwenQuantization)
+            );
+        }
+    }
+
+    /// Mirrors `cuda_exl3_admission_test.zig:47  test "a dense EXL3 config (Qwen3.8-27B's layout) is admitted, with no experts"`.
+    #[test]
+    fn dense_exl3_config_is_admitted_with_no_experts() {
+        let dense_text = "\"text_config\":{\"model_type\":\"qwen3_5_text\",\"attention_bias\":false,\"attn_output_gate\":true,\"hidden_act\":\"silu\",\n \"head_dim\":256,\"linear_key_head_dim\":128,\"linear_value_head_dim\":128,\"linear_conv_kernel_dim\":4,\n \"hidden_size\":5120,\"intermediate_size\":17408,\"num_hidden_layers\":4,\"vocab_size\":248320,\n \"linear_num_key_heads\":16,\"linear_num_value_heads\":48,\"num_attention_heads\":24,\"num_key_value_heads\":4,\n \"rms_norm_eps\":1e-06,\"max_position_embeddings\":262144,\n \"layer_types\":[\"linear_attention\",\"linear_attention\",\"linear_attention\",\"full_attention\"],\n \"rope_parameters\":{\"rope_type\":\"default\",\"rope_theta\":10000000,\"partial_rotary_factor\":0.25}}\n";
+        let text = format!(
+            "{{\"model_type\":\"qwen3_5\",\"quantization_config\":{{\"quant_method\":\"exl3\",\"bits\":4.0}},\"tie_word_embeddings\":false,{dense_text}}}"
+        );
+        let g = parse(text.as_bytes()).unwrap();
+        assert!(g.exl3);
+        assert!(!g.moe());
+        assert_eq!(g.intermediate, 17408);
+    }
+
+    const ADMISSION_QUANT_FIXTURE: &str = "{\"model_type\":\"qwen3_5_moe\",\"quantization\":{\"group_size\":64,\"bits\":4,\"mode\":\"affine\"},\"tie_word_embeddings\":false,\n \"text_config\":{\"model_type\":\"qwen3_5_moe_text\",\"attention_bias\":false,\"attn_output_gate\":true,\"hidden_act\":\"silu\",\n \"head_dim\":256,\"linear_key_head_dim\":128,\"linear_value_head_dim\":128,\"linear_conv_kernel_dim\":4,\n \"hidden_size\":2048,\"moe_intermediate_size\":512,\"shared_expert_intermediate_size\":512,\"num_experts\":256,\n \"num_experts_per_tok\":8,\"num_hidden_layers\":4,\"vocab_size\":248320,\"linear_num_key_heads\":16,\n \"linear_num_value_heads\":32,\"num_attention_heads\":16,\"num_key_value_heads\":2,\"rms_norm_eps\":1e-06,\n \"max_position_embeddings\":262144,\n \"layer_types\":[\"linear_attention\",\"linear_attention\",\"linear_attention\",\"full_attention\"],\n \"rope_parameters\":{\"rope_type\":\"default\",\"rope_theta\":10000000,\"partial_rotary_factor\":0.25}}}\n";
+
+    fn admission_quant_config(mode: &str, replacement: Option<&str>) -> Vec<u8> {
+        let mut q =
+            String::from("\"quantization\":{\"group_size\":64,\"bits\":4,\"mode\":\"affine\"");
+        for i in 0..4 {
+            for (pi, name) in ["gate", "up", "down"].into_iter().enumerate() {
+                let key = if i == 3 && pi == 2 {
+                    replacement.map(str::to_owned).unwrap_or_else(|| {
+                        format!("language_model.model.layers.{i}.mlp.switch_mlp.{name}_proj")
+                    })
+                } else {
+                    format!("language_model.model.layers.{i}.mlp.switch_mlp.{name}_proj")
+                };
+                q.push_str(&format!(
+                    ",\"{key}\":{{\"group_size\":64,\"bits\":3,\"mode\":\"{mode}\"}}"
+                ));
+            }
+        }
+        q.push('}');
+        ADMISSION_QUANT_FIXTURE
+            .replace(
+                "\"quantization\":{\"group_size\":64,\"bits\":4,\"mode\":\"affine\"}",
+                &q,
+            )
+            .into_bytes()
+    }
+
+    /// Mirrors `cuda_quant_admission_test.zig:29  test "a routed override in another mode is refused before loading"`.
+    #[test]
+    fn routed_override_in_another_mode_is_refused() {
+        let valid = admission_quant_config("affine", None);
+        assert_eq!(parse(&valid).unwrap().expert_bits, 3);
+        let bad = admission_quant_config("symmetric", None);
+        assert_eq!(
+            parse(&bad).map(|_| ()),
+            Err(crate::Error::UnsupportedQwenQuantization)
+        );
+    }
+
+    /// Mirrors `cuda_quant_admission_test.zig:37  test "a misspelt or out-of-range routed key cannot stand in for an expected one"`.
+    #[test]
+    fn misspelt_or_out_of_range_routed_key_is_refused() {
+        for key in [
+            "language_model.model.layers.3.mlp.switch_mlp.typo_proj",
+            "language_model.model.layers.4.mlp.switch_mlp.down_proj",
+            "language_model.model.layers.03.mlp.switch_mlp.down_proj",
+            "other.model.layers.3.mlp.switch_mlp.down_proj",
+            "language_model.model.layers.-1.mlp.switch_mlp.down_proj",
+        ] {
+            let bad = admission_quant_config("affine", Some(key));
+            assert_eq!(
+                parse(&bad).map(|_| ()),
+                Err(crate::Error::UnsupportedQwenQuantization),
+                "{key}"
+            );
+        }
     }
 }

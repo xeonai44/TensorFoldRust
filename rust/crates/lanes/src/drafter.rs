@@ -184,7 +184,10 @@ pub trait Drafter {
     fn facts(&self) -> Facts<'_>;
 
     /// The proposal head, when the drafter has one (drafter.zig:60).
-    fn proposal_head(&self) -> Option<&Service<'_>> {
+    /// The port's service carries a `'static` artifact lifetime: the
+    /// validated model artifact outlives every queued use (proposal_head.zig:
+    /// 43 "keep at a stable address... outlives every queued use").
+    fn proposal_head(&self) -> Option<&Service<'static>> {
         None
     }
 
@@ -243,6 +246,18 @@ pub trait Drafter {
 
     /// Clear a stream's proposals (drafter.zig:76).
     fn clear_proposals(&mut self, _s: *mut Stream<'_>) {}
+
+    /// Whether the optional planned hold entry stands (upstream
+    /// `vtable.hold_planned != null`).
+    fn has_hold_planned(&self) -> bool {
+        false
+    }
+
+    /// Whether the optional clear-proposals entry stands (upstream
+    /// `vtable.clear_proposals != null`).
+    fn has_clear_proposals(&self) -> bool {
+        false
+    }
 
     /// Each stream's first held drafts; an error if fewer
     /// (drafter.zig:78).
@@ -305,7 +320,7 @@ mod tests {
                 ..Facts::default()
             }
         }
-        fn proposal_head(&self) -> Option<&Service<'_>> {
+        fn proposal_head(&self) -> Option<&Service<'static>> {
             self.service.as_ref()
         }
         fn open(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {

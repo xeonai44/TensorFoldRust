@@ -203,8 +203,13 @@ pub mod xpu_host;
 /// The Intel GPU family root (upstream families/nemotron/xpu.zig).
 pub mod xpu;
 /// The Metal family root index (upstream families/nemotron/nemotron.zig).
+#[cfg(all(test, target_os = "macos"))]
+pub mod zero_budget_test;
 pub mod nemotron;
 /// Prompt chunks' routed-expert gather selection (upstream prefill_w.zig).
 pub mod prefill_w;
 /// Stepped prompt passes: cuts, absorb and cancel (upstream prefill_steps.zig).
 pub mod prefill_steps;
+/// Pipelined prompt flights: cuts, one-chunk lookahead, landing and forget
+/// (upstream prompt_flight.zig).
+pub mod prompt_flight;

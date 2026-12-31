@@ -161,7 +161,7 @@ impl Shape {
         if rows == 0
             || rows > 128
             || slots == 0
-            || slots > 64
+            || slots > 128
             || !self.c.eps.is_finite()
             || self.c.eps <= 0.0
         {
@@ -295,10 +295,26 @@ mod tests {
     fn the_storage_kinds_pin() {
         for flags in 0..16u32 {
             let k = WeightKinds {
-                conv: if flags & 1 != 0 { Storage::F32 } else { Storage::Bf16 },
-                a_log: if (flags >> 1) & 1 != 0 { Storage::F32 } else { Storage::Bf16 },
-                dt: if (flags >> 2) & 1 != 0 { Storage::F32 } else { Storage::Bf16 },
-                norm: if (flags >> 3) & 1 != 0 { Storage::F32 } else { Storage::Bf16 },
+                conv: if flags & 1 != 0 {
+                    Storage::F32
+                } else {
+                    Storage::Bf16
+                },
+                a_log: if (flags >> 1) & 1 != 0 {
+                    Storage::F32
+                } else {
+                    Storage::Bf16
+                },
+                dt: if (flags >> 2) & 1 != 0 {
+                    Storage::F32
+                } else {
+                    Storage::Bf16
+                },
+                norm: if (flags >> 3) & 1 != 0 {
+                    Storage::F32
+                } else {
+                    Storage::Bf16
+                },
             };
             assert_eq!(flags, k.flags());
         }
@@ -340,12 +356,25 @@ mod tests {
         c.v_heads = 47;
         assert!(matches!(Shape::init(c), Err(Error::UnsupportedGdnShape)));
         let shape = Shape::init(config()).unwrap();
-        assert!(matches!(shape.params(0, 4, NATIVE), Err(Error::BadGdnDispatch)));
-        assert!(matches!(shape.params(8, 65, NATIVE), Err(Error::BadGdnDispatch)));
+        assert!(matches!(
+            shape.params(0, 4, NATIVE),
+            Err(Error::BadGdnDispatch)
+        ));
+        assert!(matches!(
+            shape.params(8, 129, NATIVE),
+            Err(Error::BadGdnDispatch)
+        ));
+        assert!(shape.params(8, 128, NATIVE).is_ok());
         let mut p = shape.params(8, 4, NATIVE).unwrap();
         p.dk = 64;
-        assert!(matches!(Bytes::init(&shape, &p, NATIVE), Err(Error::BadGdnDispatch)));
-        assert!(matches!(count_bytes(usize::MAX, 2, 4), Err(Error::Overflow)));
+        assert!(matches!(
+            Bytes::init(&shape, &p, NATIVE),
+            Err(Error::BadGdnDispatch)
+        ));
+        assert!(matches!(
+            count_bytes(usize::MAX, 2, 4),
+            Err(Error::Overflow)
+        ));
     }
 
     /// Native byte spans accept BF16 alignment and reject unsafe range
@@ -353,9 +382,21 @@ mod tests {
     #[test]
     fn the_span_checks_pin() {
         assert!(check_span(1024, 2, 1022, 512, 2).is_ok());
-        assert!(matches!(check_span(1024, 2, 1022, 512, 4), Err(Error::BadGdnBuffer)));
-        assert!(matches!(check_span(1024, 1025, 0, 0, 2), Err(Error::BadGdnBuffer)));
-        assert!(matches!(check_span(1024, 0, 1025, 512, 2), Err(Error::BadGdnBuffer)));
-        assert!(matches!(check_span(1024, 0, 512, 1024, 2), Err(Error::BadGdnBuffer)));
+        assert!(matches!(
+            check_span(1024, 2, 1022, 512, 4),
+            Err(Error::BadGdnBuffer)
+        ));
+        assert!(matches!(
+            check_span(1024, 1025, 0, 0, 2),
+            Err(Error::BadGdnBuffer)
+        ));
+        assert!(matches!(
+            check_span(1024, 0, 1025, 512, 2),
+            Err(Error::BadGdnBuffer)
+        ));
+        assert!(matches!(
+            check_span(1024, 0, 512, 1024, 2),
+            Err(Error::BadGdnBuffer)
+        ));
     }
 }

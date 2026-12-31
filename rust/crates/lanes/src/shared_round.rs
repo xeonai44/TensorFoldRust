@@ -125,6 +125,7 @@ fn run_priced<'a>(
             p.context_copy,
             p.copy_trusted,
             p.tried,
+            p.graft_recalled,
             p.lanes,
             sampled_s,
             rows_lp_s,

@@ -45,6 +45,9 @@ pub mod pocket_shrink;
 pub mod pocket_vacancy;
 pub mod pocket_values;
 pub mod probe;
+pub mod restart_fixture;
+#[cfg(test)]
+mod fixed_shards_test;
 pub mod router;
 pub mod shards;
 pub mod slide_registry;

@@ -123,6 +123,9 @@ where
     let arena = e.arena();
     // Safety: the stream pointer, under the crate invariants.
     let stream = unsafe { &mut *s };
+    if e.backend.proposals() && stream.proposal_depth == Some(0) {
+        stream.drop_held();
+    }
     let mut p = Plan {
         stream: s,
         position: stream.cache_len,
@@ -222,7 +225,8 @@ where
             }
         }
     }
-    if e.cfg.fill_lanes > 0
+    if !p.context_copy
+        && e.cfg.fill_lanes > 0
         && stream.drafts
         && p.kind != Kind::Forced
         && (p.parents.is_none() || p.lanes.is_some())
@@ -250,6 +254,52 @@ where
     Ok(p)
 }
 
+/// The longest suffix a graft candidate's weight counts, for the context's
+/// matches and Recall's alike (windows.zig:195 `longest_graft`).
+const LONGEST_GRAFT: usize = 16;
+
+/// Graft candidates: the context's while its rows land, then Recall's while
+/// its do (both on a probe round); own first (windows.zig:178 `candidates`).
+pub(crate) fn candidates(
+    e: &Engine<'_>,
+    s: *mut Stream<'_>,
+    room: usize,
+    probe_round: bool,
+) -> Vec<fill::Proposal> {
+    // Safety: the stream pointer, per the crate invariants; the recall reader
+    // is the stream's own slot (mutating it does not touch the stream).
+    let stream = unsafe { &*s };
+    let live = stream.graft_hit >= e.cfg.fill_floor || probe_round;
+    let own: Vec<fill::Proposal> = if !live {
+        Vec::new()
+    } else {
+        fill::suffix_candidates(
+            &stream.context,
+            LONGEST_GRAFT,
+            e.cfg.fill_match as usize,
+            room,
+            8,
+        )
+    };
+    let Some(r) = stream.recall else {
+        return own;
+    };
+    if stream.recall_hit < e.cfg.fill_floor && !probe_round {
+        return own;
+    }
+    // Safety: the stream's Recall reader, live with the stream and not
+    // aliased during this call.
+    let recalled = unsafe {
+        (&mut *r).candidates(
+            &stream.context,
+            room,
+            2.max(8usize.saturating_sub(own.len())),
+            LONGEST_GRAFT as u32,
+        )
+    };
+    fill::merge(&own, &recalled)
+}
+
 /// Suffix-match branches grafted onto the planned drafts, up to cfg.fill_lanes
 /// rows. Upstream: `windows.zig:86  fn fillLanes`.
 fn fill_lanes<'e, 's>(
@@ -258,17 +308,18 @@ fn fill_lanes<'e, 's>(
     p: &mut Plan<'s>,
 ) -> Result<(), Error> {
     let arena = e.arena();
-    // Safety: the stream pointer, per the crate invariants.
-    let stream = unsafe { &mut *s };
     let first = p.count();
+    // Safety: the stream pointer, per the crate invariants.
     let room = (e.cfg.fill_lanes as usize)
         .saturating_sub(1 + first)
-        .min(stream.graft_room.map(|g| g as usize).unwrap_or(usize::MAX));
+        .min(unsafe { (*s).graft_room.map(|g| g as usize).unwrap_or(usize::MAX) });
     if room == 0 {
         return Ok(());
     }
-    let found = fill::suffix_candidates(&stream.context, 16, e.cfg.fill_match as usize, room, 8);
-    if found.is_empty() || (stream.graft_hit < e.cfg.fill_floor && stream.rounds % 8 != 0) {
+    // Safety: the stream pointer.
+    let probe_round = unsafe { (*s).rounds % 8 == 0 };
+    let found = candidates(e, s, room, probe_round);
+    if found.is_empty() {
         return Ok(());
     }
     // The trunk's lanes: the drafts in order for a chain, a tree's rank-0 path from
@@ -330,6 +381,7 @@ fn fill_lanes<'e, 's>(
     }
     p.parents = Some(arena.alloc_slice_copy(&parents));
     p.branch_from = (1 + first) as u32;
+    p.graft_recalled = arena.alloc_slice_copy(&b.recalled);
     if p.kind == Kind::None {
         p.kind = Kind::Fill;
     }
@@ -859,23 +911,12 @@ pub fn allocate(e: &mut Engine<'_>, plans: &mut [Plan<'_>]) -> Result<(), Error>
                 }
             }
         }
-        if chances.is_empty() || c == chances.len() as u32 {
+        if p.kind == Kind::Forced || p.count() == 0 || c == p.count() as u32 {
             continue;
         }
-        if c == 0 {
-            p.kind = Kind::None;
-            p.held = 0;
-            p.tokens = &[];
-            p.parents = None;
-        } else if let Some(parents) = p.parents {
-            let tree = accept::sanitize_tree(p.tokens, parents, c as usize);
-            p.tokens = arena.alloc_slice_copy(&tree.tokens);
-            p.parents = Some(arena.alloc_slice_copy(&tree.parents));
-        } else if p.held > 0 {
-            p.held = c;
-        } else {
-            p.tokens = &p.tokens[..c as usize];
-        }
+        // cut.prefix keeps the held prefix, host drafts and graft metadata in
+        // one row numbering (windows.zig:351 -> window_cut.zig:4).
+        crate::window_cut::prefix(arena, p, c);
     }
     if plans.len() == 1 && !plans[0].deferred_copy.is_empty() {
         let copy = plans[0].deferred_copy;
