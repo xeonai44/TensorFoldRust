@@ -654,6 +654,166 @@ mod tests {
         assert!(!router_group_rot(&table(&[("TF_DSV41_KV_NORM_STORE", "1")])).expect("separate"));
     }
 
+    /// Mirrors `pfovl_test.zig:22 test "TF_DSV41_PF_OVERLAP: unset / 0 / 1
+    /// off, 2-8 row pieces, anything else refused"` and `:151 test
+    /// "TF_DSV41_PF_OVERLAP_SITE: unset / 0 off, 1 on, anything else
+    /// refused"` (the knob reader halves of both walks).
+    #[test]
+    fn pf_overlap_and_site_knob_walks_match_pfovl_test() {
+        assert_eq!(pf_overlap(&table(&[])), Ok(0));
+        for (raw, want) in [("0", 0), ("1", 0), ("2", 2), ("4", 4), ("8", 8)] {
+            assert_eq!(
+                pf_overlap(&table(&[("TF_DSV41_PF_OVERLAP", raw)])),
+                Ok(want),
+                "{raw}"
+            );
+        }
+        for raw in ["9", "-1", "on"] {
+            assert_eq!(
+                pf_overlap(&table(&[("TF_DSV41_PF_OVERLAP", raw)])),
+                Err(Error::InvalidEnvironment),
+                "{raw}"
+            );
+        }
+        assert_eq!(pf_overlap_site(&table(&[])), Ok(false));
+        assert_eq!(
+            pf_overlap_site(&table(&[("TF_DSV41_PF_OVERLAP_SITE", "1")])),
+            Ok(true)
+        );
+        assert_eq!(
+            pf_overlap_site(&table(&[("TF_DSV41_PF_OVERLAP_SITE", "0")])),
+            Ok(false)
+        );
+        for raw in ["2", "on", "-1"] {
+            assert_eq!(
+                pf_overlap_site(&table(&[("TF_DSV41_PF_OVERLAP_SITE", raw)])),
+                Err(Error::InvalidEnvironment),
+                "{raw}"
+            );
+        }
+        // TF_DSV41_MHC_SITE_ROWS reader (`pfovl_test.zig:176`): 0 or 256-4096
+        // in multiples of 16; 128, 520, 8192 and non-numbers refused.
+        assert_eq!(mhc_site_rows(&table(&[])), Ok(0));
+        assert_eq!(
+            mhc_site_rows(&table(&[("TF_DSV41_MHC_SITE_ROWS", "512")])),
+            Ok(512)
+        );
+        for raw in ["128", "520", "8192", "x"] {
+            assert_eq!(
+                mhc_site_rows(&table(&[("TF_DSV41_MHC_SITE_ROWS", raw)])),
+                Err(Error::InvalidEnvironment),
+                "{raw}"
+            );
+        }
+    }
+
+    /// Mirrors the knob reader walk of `pftbo_test.zig:23 test
+    /// "TF_DSV41_PF_TBO and _GM_SMS: 0 / 1; 0 or 8-48 SMs, 0 (every SM) by
+    /// default; the pair split"` (pair_split itself is in `block_prefill`).
+    #[test]
+    fn pf_tbo_and_gm_sms_knob_walks_match_pftbo_test() {
+        assert_eq!(pf_tbo(&table(&[])), Ok(false));
+        assert_eq!(pf_tbo_gm_sms(&table(&[])), Ok(TBO_GM_SMS));
+        let pairs = [
+            ("TF_DSV41_PF_TBO", "1"),
+            ("TF_DSV41_PF_TBO_GM_SMS", "36"),
+        ];
+        assert_eq!(pf_tbo(&table(&pairs)), Ok(true));
+        assert_eq!(pf_tbo_gm_sms(&table(&pairs)), Ok(36));
+        let bad = [
+            ("TF_DSV41_PF_TBO", "2"),
+            ("TF_DSV41_PF_TBO_GM_SMS", "4"),
+        ];
+        assert_eq!(pf_tbo(&table(&bad)), Err(Error::InvalidEnvironment));
+        assert_eq!(
+            pf_tbo_gm_sms(&table(&bad)),
+            Err(Error::InvalidEnvironment)
+        );
+        assert_eq!(
+            pf_tbo_gm_sms(&table(&[("TF_DSV41_PF_TBO_GM_SMS", "0")])),
+            Ok(0)
+        );
+        for raw in ["1", "7", "49"] {
+            assert_eq!(
+                pf_tbo_gm_sms(&table(&[("TF_DSV41_PF_TBO_GM_SMS", raw)])),
+                Err(Error::InvalidEnvironment),
+                "{raw}"
+            );
+        }
+    }
+
+    /// Mirrors `pf4k_test.zig:22 test "TF_DSV41_PF_4K: 0 / 1 only, refused
+    /// without TF_DSV41_PF_4K_MEMORY_OK=1, 4,096-row segments (an explicit
+    /// other size refused)"` and the `TF_DSV41_GM_GU2` reader assertions of
+    /// `:332 test "TF_DSV41_GM_GU2: 0 / 1, ..."`.
+    #[test]
+    fn pf4k_and_gm_gu2_knob_walks_match_pf4k_test() {
+        let ok = ("TF_DSV41_PF_4K_MEMORY_OK", "1");
+        let on = ("TF_DSV41_PF_4K", "1");
+        assert_eq!(pf4k(&table(&[])), Ok(false));
+        assert_eq!(prefill_rows(&table(&[])), Ok(None));
+        assert_eq!(
+            pf4k(&table(&[("TF_DSV41_PF_4K", "0")])),
+            Ok(false)
+        );
+        assert_eq!(
+            pf4k(&table(&[("TF_DSV41_PF_4K", "2")])),
+            Err(Error::InvalidEnvironment)
+        );
+        assert_eq!(
+            pf4k(&table(&[on])),
+            Err(Error::InvalidEnvironment)
+        );
+        assert_eq!(
+            prefill_rows(&table(&[on])),
+            Err(Error::InvalidEnvironment)
+        );
+        assert_eq!(
+            pf4k(&table(&[on, ("TF_DSV41_PF_4K_MEMORY_OK", "0")])),
+            Err(Error::InvalidEnvironment)
+        );
+        assert_eq!(pf4k(&table(&[on, ok])), Ok(true));
+        assert_eq!(
+            prefill_rows(&table(&[on, ok])),
+            Ok(Some(4096))
+        );
+        let both = [
+            on,
+            ok,
+            ("TF_DSV41_PREFILL_CHUNK", "4096"),
+            ("TF_DSV41_PREFILL_ROWS", "4096"),
+        ];
+        assert_eq!(prefill_rows(&table(&both)), Ok(Some(4096)));
+        // the default words (2,048 both) with 4K on are refused, not 2,048
+        // under a 4K label; an explicit other size is refused too
+        assert_eq!(
+            prefill_rows(&table(&[on, ok, ("TF_DSV41_PREFILL_CHUNK", "2048")])),
+            Err(Error::InvalidEnvironment)
+        );
+        assert_eq!(
+            prefill_rows(&table(&[on, ok, ("TF_DSV41_PREFILL_ROWS", "2048")])),
+            Err(Error::InvalidEnvironment)
+        );
+        assert_eq!(
+            prefill_rows(&table(&[on, ok, ("TF_DSV41_PREFILL_ROWS", "4112")])),
+            Err(Error::InvalidEnvironment)
+        );
+        // without 4K the 2,048 limit stands
+        assert_eq!(
+            prefill_rows(&table(&[("TF_DSV41_PREFILL_CHUNK", "4096")])),
+            Err(Error::InvalidEnvironment)
+        );
+        assert_eq!(gm_gu2(&table(&[])), Ok(false));
+        assert_eq!(
+            gm_gu2(&table(&[("TF_DSV41_GM_GU2", "1")])),
+            Ok(true)
+        );
+        assert_eq!(
+            gm_gu2(&table(&[("TF_DSV41_GM_GU2", "2")])),
+            Err(Error::InvalidEnvironment)
+        );
+    }
+
     /// Mirrors `serve_knobs_test.zig:276 test "float linear projections are
     /// opt-in"`.
     #[test]
