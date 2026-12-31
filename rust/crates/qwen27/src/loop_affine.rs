@@ -136,6 +136,42 @@ mod tests {
         ));
     }
 
+    /// Mirrors loop_affine.zig:234: admit resolves and admits SenseNova-Loop
+    /// MLX-affine g64 4/5/6/8-bit configs.
+    #[test]
+    fn admit_resolves_and_admits_sensenova_loop_mlx_affine_g64_widths() {
+        let lt = "\"linear_attention\",\"linear_attention\",\"linear_attention\",\"full_attention\",";
+        let lt_last = "\"linear_attention\",\"linear_attention\",\"linear_attention\",\"full_attention\"";
+        for bits in [4u8, 5, 6, 8] {
+            let json = format!(
+                r#"{{"model_type":"sensenova_loop","loop_settings":{{"counts":[2],"end":28,"eval_count":2,"start":4}},
+"mhc":{{"end":28,"fixed_identity":false,"iterations":20,"pre_scale":1.0,"start":4,"streams":2}},
+"tie_word_embeddings":false,"text_config":{{"model_type":"qwen3_5_text","hidden_size":4096,
+"intermediate_size":12288,"num_hidden_layers":32,"num_attention_heads":16,"num_key_value_heads":4,
+"head_dim":256,"vocab_size":248320,"linear_num_key_heads":16,"linear_num_value_heads":32,
+"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,
+"full_attention_interval":4,"max_position_embeddings":524288,"tie_word_embeddings":false,
+"eos_token_id":248044,"layer_types":[{lt}{lt}{lt}{lt}{lt}{lt}{lt}{lt_last}],"rope_parameters":{{
+"mrope_interleaved":true,"mrope_section":[11,11,10],"partial_rotary_factor":0.25,
+"rope_theta":10000000,"rope_type":"yarn","factor":2.0,"original_max_position_embeddings":262144}}}},
+"quantization":{{"bits":{bits},"group_size":64,"mode":"affine"}}}}"#
+            );
+            let c = crate::config::parse(json.as_bytes(), None).unwrap();
+            assert!(c.looped);
+            assert_eq!(32, c.physical_layers());
+            assert_eq!(56, c.layers);
+            let ws = crate::widths::Widths::resolve_model(&json, c.clone()).unwrap();
+            assert_eq!(crate::widths::Kind::Affine, ws.head.kind);
+            assert_eq!(bits, ws.head.bits);
+            let mut why = crate::widths::Why::default();
+            let chip = crate::widths::Chip {
+                tensor_units: true,
+                ..crate::widths::Chip::default()
+            };
+            crate::widths::admit(&ws, &c, chip, &mut why).unwrap();
+        }
+    }
+
     /// Port-added: the skipped-tensor spellings and repacked leaf rules.
     #[test]
     fn port_added_skipped_names_and_leaf_rules() {
