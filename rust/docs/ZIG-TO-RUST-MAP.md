@@ -13371,3 +13371,8 @@ T2143–T2144 were gated on `port-batch-212` together with the merged CUDA start
 | Audit (target families: qwen27, ernie55, ling, spark25, sensenova, glm, glm_ax, glm_dsa, glm_ocr, deepseekv41) | `zig/src` 6,537 files / 1,245,475 lines / 1,636 test files / 14,161 declarations; `families/glm` 258 / 52,495 / 49 / 582 | `crates/glm` 136 files / 56,420 lines / 479 tests → 138 / 56,695 / 485 | Other audited families already mirrored (see ADR-517 counts) or excluded device/GPU/CUDA/Metal/HIP/runtime/network/codec/mmap/NVMe/session/ambient/tokenizer/device-loader blockers; 2 new files + additive `lib.rs` + minimal `weights_fix.rs`; no fixtures (`cmp` not applicable); no production `unsafe` added; no new deps. |
 
 Local verification (not the full workspace gate): `cargo test -p tensorfold-glm --lib` = 485 passed / 0 failed / 0 ignored (baseline 479; +6 = 4 `weights_fix_narrow` + 2 `env_defaults_test`); strict `cargo clippy -p tensorfold-glm --all-targets -- -D warnings` clean; targeted reruns after rustfmt clean. ADR-517.
+
+
+## Gate follow-up to the three-thousand-four-hundred-and-seventy-first tranche
+
+T2145–T2146 were gated on `port-batch-213` together with the merged Gemma4/MiniMax work with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 274 `test result:` lines, zero `FAILED`, summed 12046 passed / 0 failed / 19 ignored.
