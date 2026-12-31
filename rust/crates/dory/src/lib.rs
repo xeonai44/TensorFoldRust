@@ -1,7 +1,12 @@
 //! Dory: the host side (port of `zig/src/families/dory`).
 
 pub mod config;
+pub mod cuda_backend;
+pub mod cuda_disk;
+pub mod cuda_model;
+pub mod cuda_native;
 pub mod cuda_pages;
+pub mod cuda_snap;
 pub mod memory;
 pub mod names;
 /// The float64 forward the kernels and the CUDA model are checked against.

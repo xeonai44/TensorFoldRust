@@ -1997,8 +1997,10 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2",
+ "tensorfold-cluster",
  "tensorfold-core",
  "tensorfold-cuda",
+ "tensorfold-fabric",
  "tensorfold-hip",
  "tensorfold-lanes",
  "tensorfold-living",
@@ -2390,6 +2392,7 @@ dependencies = [
  "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
+ "tensorfold-sensenova",
 ]
 
 [[package]]
@@ -2415,9 +2418,11 @@ dependencies = [
  "criterion",
  "memmap2",
  "serde_json",
+ "tensorfold-cluster",
  "tensorfold-core",
  "tensorfold-cuda",
  "tensorfold-engine",
+ "tensorfold-fabric",
  "tensorfold-hip",
  "tensorfold-lanes",
  "tensorfold-living",
@@ -2437,6 +2442,7 @@ dependencies = [
  "tensorfold-cuda",
  "tensorfold-engine",
  "tensorfold-flashnext",
+ "tensorfold-lanes",
  "tensorfold-metal",
  "tensorfold-safetensors",
  "tensorfold-vulkan",

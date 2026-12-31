@@ -17,12 +17,15 @@ pub mod backend;
 pub mod config;
 pub mod config_checks;
 pub mod cpu_kernels;
+pub mod cuda_host_embed;
 pub mod cuda_mtp_contract;
+pub mod cuda_weights;
 pub mod cuda_request_starts;
 pub mod cuda_slide;
 pub mod cuda_launch_trace;
 pub mod cuda_draft_trace;
 pub mod cuda_mtp_absorb;
+pub mod cuda_draft_absorb;
 pub mod cuda_mtp_dense;
 pub mod cuda_mtp_dense_file;
 pub mod cuda_mtp_weights;
@@ -42,6 +45,8 @@ pub mod cuda_geometry;
 pub mod cuda_rope;
 pub mod cuda_drafter;
 pub mod cuda_draft_config;
+pub mod cuda_draft_ql_span;
+pub mod cuda_draft_tree;
 pub mod cuda_drafter_open;
 pub mod cuda_mtp_memory;
 pub mod cuda_native_plan;
@@ -121,6 +126,10 @@ pub mod cuda_decide;
 pub mod cuda_round_timing;
 pub mod weights;
 
+#[cfg(test)]
+mod cuda_modelopt_moe_test;
+#[cfg(test)]
+mod mesh_decl_test;
 #[cfg(test)]
 mod pocket_shards_test;
 

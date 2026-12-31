@@ -58,6 +58,7 @@ pub mod cuda_modelopt_experts;
 pub mod cuda_modelopt_threads;
 pub mod cuda_projection_load;
 pub mod cuda_widths;
+pub mod cuda_zero_slice;
 pub mod cuda_window_graph;
 pub mod cuda_prompt_wt;
 pub mod cuda_head;
@@ -84,6 +85,7 @@ pub mod cuda_qmm;
 pub mod cuda_mtp_bytes;
 pub mod cuda_score;
 pub mod cuda_rank_media;
+pub mod cuda_rank_wire;
 pub mod cuda_dense_split;
 pub mod cuda_rank_memory;
 pub mod cuda_rank_verify;
@@ -97,6 +99,7 @@ pub mod tp_source;
 pub mod verdict;
 pub mod xpu_shape;
 pub mod cuda_draft_affine;
+pub mod cuda_draft_draw;
 pub mod host_pages;
 pub mod host_pool;
 #[cfg(target_os = "macos")]
@@ -158,6 +161,7 @@ pub mod replay_hc_source;
 pub mod roles_gen;
 pub mod rotary_cache;
 pub mod rotary_config;
+pub mod round_times;
 #[cfg(target_os = "macos")]
 pub mod rotary_accuracy;
 #[cfg(target_os = "macos")]
