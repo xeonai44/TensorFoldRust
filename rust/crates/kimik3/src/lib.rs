@@ -5,6 +5,8 @@
 //! public surface, grown tranche by tranche.
 
 pub mod config;
+#[cfg(test)]
+mod config_test;
 pub mod experts;
 pub mod forward;
 pub mod layer;
