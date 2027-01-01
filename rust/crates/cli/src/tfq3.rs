@@ -1094,3 +1094,7 @@ fn cached_snapshot_rev(root: &Path, repo: &str, revision: Option<&str>) -> Optio
 #[cfg(test)]
 #[path = "tfq3_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tfq3_boundary_test.rs"]
+mod boundary_tests;
