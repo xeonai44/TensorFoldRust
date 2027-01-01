@@ -7404,6 +7404,7 @@ pub fn cuda() -> Vec<CudaRecord> {
         ..CudaRecord::default()
     },
     ]);
+    out.extend_from_slice(&super::registry_joins::cuda_after());
     out
 }
 
@@ -8907,7 +8908,9 @@ mod metal_tests {
     fn the_registered_cuda_table_is_whole() {
         assert_eq!(
             cuda().len(),
-            crate::contract::registry_family_records::flashnext_cuda_records::cuda().len() + 175
+            crate::contract::registry_family_records::flashnext_cuda_records::cuda().len()
+                + 175
+                + crate::contract::registry_joins::cuda_after().len()
         );
     }
 
