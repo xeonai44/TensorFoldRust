@@ -258,6 +258,9 @@ pub mod warm;
 pub mod startup;
 pub mod load_ledger;
 pub mod state;
+pub mod embedding_service;
+pub mod openai_fields;
+pub mod kimi_stream_adapter;
 
 pub use auth::Auth;
 pub use metrics::Metrics;
@@ -614,8 +617,22 @@ pub mod speech_register_log;
 pub mod std_options;
 pub mod process_resident;
 pub mod rank_secret_config_probe;
+pub mod deepseek_request;
+pub mod imprint_routes;
+pub mod kimi_prompt;
+pub mod kimi_reply;
+pub mod kimi_text;
+pub mod kimi_values;
+pub mod openai_prepare;
+pub mod peer_metrics;
+pub mod peer_stop;
+pub mod prompt_only_wait;
+pub mod reply_tool_tail;
+pub mod request_check;
 #[cfg(test)]
 mod late_system_test;
+#[cfg(test)]
+mod harmony_host_test;
 pub mod embedding_request;
 pub mod embedding_response;
 pub mod response_logprobs;
