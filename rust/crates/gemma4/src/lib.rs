@@ -19,6 +19,7 @@ pub mod cuda_dflash;
 pub mod cuda_disk;
 pub mod cuda_native;
 pub mod cuda_pages;
+pub mod cuda_shared;
 pub mod cuda_snap;
 pub mod cuda_solo;
 pub mod dflash_weights;
