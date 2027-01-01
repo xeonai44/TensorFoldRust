@@ -587,6 +587,68 @@ impl<'a> Stops<'a> {
     }
 }
 
+const HARMONY_FINAL: &str = "<|channel|>final<|message|>";
+const HARMONY_ANALYSIS: &str = "<|channel|>analysis<|message|>";
+const HARMONY_ENDS: [&str; 4] = ["<|return|>", "<|end|>", "<|call|>", "<|start|>"];
+
+fn cut_at<'a>(s: &'a str, marker: &str) -> &'a str {
+    match find(s, marker) {
+        Some(i) => &s[..i],
+        None => s,
+    }
+}
+
+/// Harmony's final content and optional analysis reasoning.
+///
+/// Upstream: `reply_text.zig:323  pub const Harmony`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Harmony<'a> {
+    pub content: &'a str,
+    pub reasoning: Option<&'a str>,
+}
+
+/// Harmony's final and analysis channels; other text passes unchanged.
+///
+/// Upstream: `reply_text.zig:326  pub fn parseHarmony`.
+pub fn parse_harmony(text: &str) -> Harmony<'_> {
+    if find(text, "<|channel|>").is_none() {
+        return Harmony {
+            content: text,
+            reasoning: None,
+        };
+    }
+    let mut reasoning = None;
+    if let Some(i) = find(text, HARMONY_ANALYSIS) {
+        let mut r = &text[i + HARMONY_ANALYSIS.len()..];
+        r = cut_at(r, HARMONY_FINAL);
+        for e in HARMONY_ENDS {
+            r = cut_at(r, e);
+        }
+        reasoning = Some(r);
+    }
+    let Some(f) = find(text, HARMONY_FINAL) else {
+        return Harmony {
+            content: "",
+            reasoning,
+        };
+    };
+    let mut content = &text[f + HARMONY_FINAL.len()..];
+    for e in HARMONY_ENDS {
+        content = cut_at(content, e);
+    }
+    Harmony { content, reasoning }
+}
+
+/// The part of partly decoded output that should stream.
+///
+/// Upstream: `reply_text.zig:342  pub fn streamingVisible`.
+pub fn streaming_visible(text: &str) -> &str {
+    if find(text, "<|channel|>").is_none() {
+        return text;
+    }
+    parse_harmony(text).content
+}
+
 /// The trailing tokens that are the model's own end tokens, off the reply.
 /// Upstream: `stripTrailing` (reply_text.zig:194).
 pub fn strip_trailing<'t>(tokens: &'t [u32], stops: &[u32]) -> &'t [u32] {
