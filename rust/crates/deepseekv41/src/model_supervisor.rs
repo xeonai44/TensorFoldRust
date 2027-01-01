@@ -205,6 +205,11 @@ impl<H: Host + 'static> Supervisor<H> {
     pub fn failed(&self) -> bool {
         self.state.failed.load(Ordering::Acquire)
     }
+
+    /// The configured stall timeout in nanoseconds (`0` disables it).
+    pub fn stall_ns(&self) -> u64 {
+        self.state.stall_ns
+    }
 }
 
 fn failure<H: Host>(state: &State<H>) -> Option<SupervisorError> {

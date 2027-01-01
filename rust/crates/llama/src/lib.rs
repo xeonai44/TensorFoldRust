@@ -12,3 +12,4 @@ pub mod residency;
 pub mod weights;
 pub mod contracts;
 pub mod snapshot;
+pub mod copy_request;
