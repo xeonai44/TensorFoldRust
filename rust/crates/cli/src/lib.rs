@@ -55,6 +55,9 @@ pub mod journal_show;
 pub mod pull_auth;
 pub mod pull_parts;
 pub mod pull_http;
+#[cfg(test)]
+pub mod pull_connect_host_test;
+pub mod pull_lookup_host;
 pub mod pull_tunnel;
 pub mod pull_windows;
 pub mod pull;
