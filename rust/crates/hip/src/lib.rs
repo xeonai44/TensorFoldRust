@@ -28,4 +28,5 @@ pub mod matrix_item;
 pub mod matrix_rows;
 pub mod affine;
 pub mod moe;
+pub mod moe_plan;
 pub mod mlx_entries;
