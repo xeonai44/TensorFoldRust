@@ -69,6 +69,9 @@ pub struct Weights {
     pub norm: Tensor<'static>,
     pub head: Linear<'static>,
     pub layers: Vec<Layer>,
+    /// `head` borrows the embedding's tensors, so their bytes count once
+    /// (upstream weights.zig:22).
+    pub tied: bool,
 }
 
 fn linear_bytes(p: &Linear<'_>) -> usize {
@@ -85,7 +88,7 @@ impl Weights {
     /// weights.zig:29  tensorBytes).
     pub fn tensor_bytes(&self) -> Result<usize, Error> {
         let mut total = linear_bytes(&self.embed)
-            .checked_add(linear_bytes(&self.head))
+            .checked_add(if self.tied { 0 } else { linear_bytes(&self.head) })
             .and_then(|t| t.checked_add(self.norm.data.len()))
             .ok_or(Error::ProjectionShape)?;
         for l in &self.layers {
@@ -237,11 +240,24 @@ pub fn load(
     for i in 0..c.layers {
         layers.push(b.layer(c, i)?);
     }
+    let stored = ck.get(&format!("{}lm_head.weight", b.prefix)).is_ok();
+    let head_module = crate::tied_head::module(c.tied_head, stored)
+        .map_err(|_| Error::TiedHeadInCheckpoint)?;
+    let embed = b.linear("model.embed_tokens", c.vocab, c.hidden)?;
+    // A tied head reads the embedding's own borrowed tensors; cloning the
+    // resolved Linear keeps the very same slices (no second lookup) and
+    // `tied` makes tensor_bytes count them once (weights.zig:22, :166-167).
+    let head = if c.tied_head {
+        embed.clone()
+    } else {
+        b.linear(head_module, c.vocab, c.hidden)?
+    };
     Ok(Weights {
         prefix,
         layers,
-        embed: b.linear("model.embed_tokens", c.vocab, c.hidden)?,
+        embed,
         norm: b.tensor("model.norm.weight", &[c.hidden])?,
-        head: b.linear("lm_head", c.vocab, c.hidden)?,
+        head,
+        tied: c.tied_head,
     })
 }
