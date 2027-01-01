@@ -82,6 +82,12 @@ mod prefill_chunks_test;
 mod attention_prep_fuse_test;
 #[cfg(test)]
 mod exl3_v3_test;
+#[cfg(test)]
+mod attn_oracle_test;
+#[cfg(test)]
+mod coupled_tree_walk;
+#[cfg(test)]
+mod plan_walks;
 pub mod loop_graphs;
 pub mod loop_engine;
 pub mod loop_backend;
