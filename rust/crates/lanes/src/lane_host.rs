@@ -2735,6 +2735,9 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
     // (upstream `launch`'s `h.core.fills()` adds the job to `h.filling`).
     let fills = h.core.lock().unwrap_or_else(|e| e.into_inner()).fills();
     if fills {
+        // Its kept state goes back to the store until its first call, so none
+        // is pinned meanwhile (`lane_job.zig:126  lending`).
+        crate::lane_host_kept_state::lending(h, &job);
         h.lock().filling.push(Arc::clone(&job));
         return true;
     }
