@@ -23,6 +23,41 @@ pub struct PullError {
     pub code: u8,
 }
 
+/// Which admission rule applies to a hub tree's config.
+///
+/// Upstream: `pull.zig:23  pub const Admission`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    Inference,
+    Conversion,
+}
+
+/// A ref publication or revocation refusal.
+///
+/// Upstream: `error.BadRevision` plus the directory's own I/O.
+#[derive(Debug)]
+pub enum RefsError {
+    BadRevision,
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for RefsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RefsError::BadRevision => f.write_str("BadRevision"),
+            RefsError::Io(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for RefsError {}
+
+impl From<std::io::Error> for RefsError {
+    fn from(e: std::io::Error) -> Self {
+        RefsError::Io(e)
+    }
+}
+
 /// Downloads `repo[@revision]` into the cache and prints where it landed.
 /// Upstream: `run`/`runWith` (pull.zig:22).
 pub fn run(out: &mut dyn Write, spec: &str) -> u8 {
@@ -39,7 +74,31 @@ pub fn run_with(
     cache_override: Option<&str>,
     spec: &str,
 ) -> u8 {
-    match try_run(out, env, cache_override, spec) {
+    run_with_admission(out, env, cache_override, spec, Admission::Inference)
+}
+
+/// Like [`run_with`] with an explicit config admission rule.
+/// Upstream: `pull.zig:56  pub fn runForConversion`.
+#[allow(dead_code)] // public lib API; the duplicate binary module has no conversion caller yet
+pub fn run_for_conversion(
+    out: &mut dyn Write,
+    env: Option<&EnvMap>,
+    cache_override: Option<&str>,
+    spec: &str,
+) -> u8 {
+    run_with_admission(out, env, cache_override, spec, Admission::Conversion)
+}
+
+/// [`run_with`] with the admission rule passed through to
+/// [`admit_config`] (upstream `runWith(a, io, out, err, env, override, spec, sizes)`).
+pub fn run_with_admission(
+    out: &mut dyn Write,
+    env: Option<&EnvMap>,
+    cache_override: Option<&str>,
+    spec: &str,
+    admission: Admission,
+) -> u8 {
+    match try_run(out, env, cache_override, spec, admission) {
         Ok(code) => code,
         Err(e) => {
             let _ = writeln!(out, "{}", e.message);
@@ -64,6 +123,7 @@ fn try_run(
     env: Option<&EnvMap>,
     cache_override: Option<&str>,
     spec: &str,
+    admission: Admission,
 ) -> Result<u8, PullError> {
     let (repo, revision) = match spec.find('@') {
         Some(i) => (&spec[..i], &spec[i + 1..]),
@@ -110,19 +170,10 @@ fn try_run(
         };
         let config_bytes = fetch_bytes(&endpoint, repo, &sha, "config.json")
             .map_err(|message| err(format!("{}: {}", repo, message)))?;
-        let config: serde_json::Value = serde_json::from_slice(&config_bytes)
-            .map_err(|_| err(format!("{}: config.json is not JSON; refusing", repo)))?;
-        let model_type = config
-            .get("model_type")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("unknown");
-        if let Some(family) = hub::family(model_type) {
-            let _ = writeln!(out, "{}: {} ({})", repo, family.title, family.model_type);
-        } else {
-            return Err(err(format!(
-                "{}: no registered Zig family serves model_type {}; the 0.6 line may: tensorfold@0.6",
-                repo, model_type
-            )));
+        let mut refused = Vec::new();
+        if !admit_config(out, &mut refused, repo, &config_bytes, admission) {
+            let message = String::from_utf8_lossy(&refused).trim_end().to_string();
+            return Err(err(message));
         }
     }
 
@@ -132,6 +183,9 @@ fn try_run(
     let blobs_dir = repo_dir.join("blobs");
     let snapshot_dir = repo_dir.join("snapshots").join(&sha);
     let refs_dir = repo_dir.join("refs");
+    // A failed same-revision repair must not create directories or leave its
+    // old completion marker behind (upstream pull.zig:158).
+    revoke_refs(&refs_dir, revision, &sha).map_err(refs_error)?;
     fs::create_dir_all(&blobs_dir)
         .map_err(|e| err(format!("cannot create {}: {}", blobs_dir.display(), e)))?;
     fs::create_dir_all(&snapshot_dir)
@@ -179,8 +233,7 @@ fn try_run(
     if !fetch_big(out, big, &blobs_dir, &snapshot_dir)? {
         return Ok(1);
     }
-    fs::write(refs_dir.join("main"), &sha)
-        .map_err(|e| err(format!("cannot write refs/main: {}", e)))?;
+    publish_refs(&refs_dir, revision, &sha).map_err(refs_error)?;
     let _ = writeln!(out, "stored {}@{} at {}", repo, sha, snapshot_dir.display());
     Ok(0)
 }
@@ -897,6 +950,120 @@ fn http_get_into(url: &str, sink: &mut dyn FnMut(&[u8]) -> Result<(), String>) -
     Ok(())
 }
 
+fn refs_error(e: RefsError) -> PullError {
+    err(format!("refs: {e}"))
+}
+
+/// Checks config and inference admission before any weight or snapshot
+/// mutation. Upstream: `pull.zig:207  pub fn admitConfig`.
+pub fn admit_config(
+    out: &mut dyn Write,
+    err_out: &mut dyn Write,
+    repo: &str,
+    config_bytes: &[u8],
+    admission: Admission,
+) -> bool {
+    let parsed = serde_json::from_slice::<serde_json::Value>(config_bytes)
+        .ok()
+        .filter(serde_json::Value::is_object);
+    let valid = parsed.is_some();
+    if !valid && admission == Admission::Conversion {
+        let _ = writeln!(err_out, "{repo}: config.json must be a JSON object; refusing");
+        return false;
+    }
+    let model_type = parsed
+        .as_ref()
+        .and_then(|v| v.get("model_type"))
+        .and_then(serde_json::Value::as_str)
+        .map(|m| {
+            tensorfold_core::checkpoint_config::canonical_model_type(m).to_string()
+        })
+        .unwrap_or_else(|| "unknown".to_string());
+    let drafter = parsed
+        .as_ref()
+        .is_some_and(|v| v.get("dflash_config").is_some());
+    if admission == Admission::Conversion {
+        let _ = writeln!(
+            out,
+            "{repo}: conversion source ({})",
+            safe_model_type(&model_type)
+        );
+        return true;
+    }
+    if drafter {
+        let _ = writeln!(
+            out,
+            "{repo}: DFlash2 drafter ({}), for serve --drafter",
+            safe_model_type(&model_type)
+        );
+        return true;
+    }
+    if let Some(family) = hub::family(&model_type) {
+        let _ = writeln!(
+            out,
+            "{repo}: {} ({})",
+            family.title,
+            safe_model_type(&model_type)
+        );
+        true
+    } else {
+        let _ = writeln!(
+            err_out,
+            "{repo}: no registered Zig family serves model_type {}; the 0.6 line may: tensorfold@0.6",
+            safe_model_type(&model_type)
+        );
+        false
+    }
+}
+
+/// Withdraws both aliases before repairing their shared snapshot, reading
+/// them before any mutation. Upstream: `pull.zig:243  pub fn revokeRefs`.
+///
+/// # Errors
+/// [`RefsError::BadRevision`] for a revision or sha the cache cannot name,
+/// or the refs directory's I/O.
+pub fn revoke_refs(refs: &Path, revision: &str, sha: &str) -> Result<(), RefsError> {
+    if !tensorfold_core::checkpoint_names::revision_ok(revision) || !hub::hex_sha(sha) {
+        return Err(RefsError::BadRevision);
+    }
+    let mut names: Vec<&str> = vec!["main"];
+    if revision != "main" {
+        names.push(revision);
+    }
+    let mut remove: Vec<(std::path::PathBuf, bool)> = Vec::new();
+    for name in names {
+        let path = refs.join(name);
+        match fs::read_to_string(&path) {
+            Ok(text) => remove.push((path, text.trim_matches([' ', '\r', '\n']) == sha)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(RefsError::Io(e)),
+        }
+    }
+    for (path, yes) in remove {
+        if yes {
+            fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Publishes the requested revision only after every snapshot file has passed
+/// the ordinary download checks. Upstream: `pull.zig:262  pub fn publishRefs`.
+///
+/// # Errors
+/// [`RefsError::BadRevision`] for an unsafe revision or sha, or the refs
+/// file's I/O.
+pub fn publish_refs(refs: &Path, revision: &str, sha: &str) -> Result<(), RefsError> {
+    if !tensorfold_core::checkpoint_names::revision_ok(revision) || !hub::hex_sha(sha) {
+        return Err(RefsError::BadRevision);
+    }
+    fs::write(refs.join(revision), sha)?;
+    if revision != "main" {
+        fs::write(refs.join("main"), sha)?;
+    }
+    Ok(())
+}
+
 /// Server-controlled model text made safe for output. Upstream:
 /// `safeModelType` (pull.zig:421), without the auth redaction (this CLI has no
 /// credential-bearing path yet).
@@ -1498,3 +1665,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "pull_conversion_test.rs"]
+mod conversion_tests;

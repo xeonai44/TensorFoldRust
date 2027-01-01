@@ -624,13 +624,19 @@ impl<'a> Engine<'a> {
             x.commit(&[value], rows)?;
             x.pending = Some(value);
         }
-        crate::trail::resolve(self)?;
         // Safety: the stream's finish flag.
         if unsafe { (*s).finished } {
-            crate::trail::finish(self, s)?;
+            // The host will not discard a finished stream if tracing fails:
+            // upstream's `defer e.release(s)` releases it on every return.
+            let traced = (|| {
+                crate::trail::resolve(self)?;
+                crate::trail::finish(self, s)?;
+                Ok(())
+            })();
             self.release(s);
-            return Ok(());
+            return traced;
         }
+        crate::trail::resolve(self)?;
         self.live.push(s);
         Ok(())
     }

@@ -61,6 +61,7 @@ pub mod cuda_widths;
 pub mod cuda_zero_slice;
 pub mod cuda_window_graph;
 pub mod cuda_prompt_wt;
+pub mod cuda_pocket_host;
 pub mod cuda_head;
 pub mod cuda_heads;
 pub mod cuda_pages;
