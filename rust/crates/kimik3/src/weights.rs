@@ -236,6 +236,40 @@ pub fn layer_specs(c: &Config, i: u32, out: &mut Vec<Spec>) {
             DType::Bf16,
             &[h, heads * c.v_dim],
         );
+        // K3.1's indexer: five BF16 tensors on every MLA layer
+        // (upstream weights.zig:79).
+        if let Some(d) = c.dsa {
+            spec(
+                out,
+                format!("{p}self_attn.indexer.wq_b.weight"),
+                DType::Bf16,
+                &[d.heads * d.dim, c.q_lora],
+            );
+            spec(
+                out,
+                format!("{p}self_attn.indexer.wk.weight"),
+                DType::Bf16,
+                &[d.dim, h],
+            );
+            spec(
+                out,
+                format!("{p}self_attn.indexer.k_norm.weight"),
+                DType::Bf16,
+                &[d.dim],
+            );
+            spec(
+                out,
+                format!("{p}self_attn.indexer.k_norm.bias"),
+                DType::Bf16,
+                &[d.dim],
+            );
+            spec(
+                out,
+                format!("{p}self_attn.indexer.weights_proj.weight"),
+                DType::Bf16,
+                &[d.heads, h],
+            );
+        }
     }
     if !c.is_moe(i) {
         for name in ["gate", "up"] {
