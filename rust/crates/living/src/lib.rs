@@ -39,6 +39,8 @@ pub mod pocket_selection;
 pub mod pocket_pack;
 pub mod pocket_place;
 pub mod pocket_prefix;
+#[cfg(test)]
+mod pocket_quiet_legacy_test;
 pub mod pocket_quiet;
 pub mod pocket_read;
 pub mod pocket_shrink;

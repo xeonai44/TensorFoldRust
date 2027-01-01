@@ -55,6 +55,9 @@ pub mod journal_show;
 pub mod pull_auth;
 pub mod pull_parts;
 pub mod pull_http;
+#[cfg(test)]
+pub mod pull_connect_host_test;
+pub mod pull_lookup_host;
 pub mod pull_tunnel;
 pub mod pull_windows;
 pub mod pull;
@@ -67,6 +70,8 @@ pub mod pull_cache_dir;
 pub mod pull_cache_host;
 pub mod pull_containment;
 pub mod pull_security_host;
+pub mod pull_meta;
+pub mod pull_parts_auth;
 pub mod rm;
 pub mod rm_plan;
 pub mod rm_remove;
@@ -80,3 +85,7 @@ pub mod cuda_options;
 pub mod cuda_families;
 pub mod llama_config;
 pub mod llama_host;
+
+pub mod cli_router;
+#[cfg(test)]
+mod serve_cli_host;

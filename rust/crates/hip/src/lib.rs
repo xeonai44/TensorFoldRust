@@ -1,6 +1,7 @@
 //! HIP/ROCm host pieces (port of `zig/src/hip`).
 
 pub mod agree;
+pub mod admission;
 pub mod args;
 pub mod attention_aotriton;
 pub mod blas;
@@ -13,7 +14,10 @@ pub mod moe_nemotron;
 pub mod serve_protocol;
 pub mod startup;
 pub mod stream_pick;
+pub mod stream_layout;
+pub mod stream_variant;
 pub mod graph_cache;
+pub mod launch_guards;
 pub mod launches;
 pub mod comm;
 pub mod policy;

@@ -52,6 +52,7 @@ pub mod cuda_rope;
 pub mod cuda_drafter;
 pub mod cuda_draft_config;
 pub mod cuda_draft_ql_span;
+pub mod cuda_draft_weights;
 pub mod cuda_draft_tree;
 pub mod cuda_drafter_open;
 pub mod cuda_mtp_memory;
@@ -141,6 +142,9 @@ pub mod cuda_exl3_admit;
 pub mod cuda_exl3_load;
 pub mod model_pack;
 pub mod paged_layout;
+pub mod vulkan_plan;
+pub mod vulkan_state;
+pub mod vulkan_weights;
 
 #[cfg(test)]
 mod cuda_modelopt_moe_test;
