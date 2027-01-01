@@ -559,6 +559,8 @@ pub mod cli_capabilities;
 pub mod cli_config;
 #[cfg(test)]
 pub mod benchmark_fake;
+#[cfg(test)]
+mod benchmark_group_test;
 pub mod benchmark_suite;
 pub mod benchmark_check;
 pub mod benchmark_receipt;

@@ -41,6 +41,8 @@ pub mod cuda_ledger;
 pub mod dfloat11_config;
 #[cfg(target_os = "macos")]
 pub mod checkpoint_coded;
+#[cfg(test)]
+mod checkpoint_coded_digest_test;
 pub mod dfloat11_fixtures;
 pub mod dfloat11;
 pub mod day0_admit;
@@ -129,6 +131,8 @@ pub mod gguf_test_fixture;
 pub mod gguf_value;
 pub mod gguf_views;
 pub mod glp_container;
+#[cfg(test)]
+mod glp_container_test;
 pub mod glp;
 pub mod freeset;
 pub mod gpu_memory;
