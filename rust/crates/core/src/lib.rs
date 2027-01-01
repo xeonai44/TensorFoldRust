@@ -18,6 +18,8 @@ pub mod atomic_file;
 pub mod audio;
 #[cfg(test)]
 mod audit_ckpt_regressions_test;
+#[cfg(test)]
+mod kv_groups_walks;
 pub mod wav;
 pub mod benchmark_info;
 #[cfg(target_os = "macos")]
