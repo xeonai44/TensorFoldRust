@@ -754,7 +754,7 @@ fn run_finals(h: &Arc<LaneHost>) {
 /// Queued replies ended with `STALE_MESSAGE` while the device lacks a put-back.
 ///
 /// Upstream: `lane_host_learn.zig:21  pub fn refuse`.
-fn learn_refuse(h: &Arc<LaneHost>) {
+pub(crate) fn learn_refuse(h: &Arc<LaneHost>) {
     loop {
         let job = {
             let mut shared = h.lock();
