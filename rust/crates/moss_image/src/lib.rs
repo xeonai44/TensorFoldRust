@@ -14,6 +14,7 @@ pub mod png;
 pub mod reference;
 pub mod schedule;
 pub mod serving;
+pub mod weights_plan;
 
 #[cfg(test)]
 pub(crate) mod tests {
