@@ -257,6 +257,22 @@ impl Manager {
         engine.memory(reset_peak)
     }
 
+    /// Copies the loaded benchmark inventory while unload is excluded; a
+    /// parked engine cannot attest a loaded world.
+    ///
+    /// Upstream: `idle_unload.zig:110  pub fn readBenchmark`.
+    pub fn read_benchmark(&self) -> tensorfold_core::benchmark_info::Snapshot {
+        let s = self.inner.lock();
+        if s.parked {
+            return tensorfold_core::benchmark_info::Snapshot::default();
+        }
+        let info = self.inner.host.info();
+        tensorfold_core::benchmark_info::Snapshot {
+            ranks: info.benchmark_ranks,
+            group: info.benchmark_group,
+        }
+    }
+
     /// The resident engine's info under the manager's lock; the reload swaps
     /// `srv.info` under the same lock.
     ///
