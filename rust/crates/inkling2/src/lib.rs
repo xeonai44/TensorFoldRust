@@ -88,6 +88,8 @@ mod attn_oracle_test;
 mod coupled_tree_walk;
 #[cfg(test)]
 mod plan_walks;
+#[cfg(test)]
+mod fp8_dense_config_walk;
 pub mod loop_graphs;
 pub mod loop_engine;
 pub mod loop_backend;
