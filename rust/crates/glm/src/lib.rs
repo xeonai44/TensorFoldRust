@@ -254,4 +254,6 @@ pub mod page_cache;
 pub mod weights_fix_narrow;
 #[cfg(test)]
 mod env_defaults_test;
+#[cfg(test)]
+mod host_walks;
 pub mod host_predicates;

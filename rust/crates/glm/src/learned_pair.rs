@@ -2,18 +2,33 @@
 //! committed or removed the shared index entry.
 //!
 //! Port of `zig/src/families/glm/learned_pair.zig` (117 lines) —
-//! upstream's three tests mirrored (the third's mkdir/ftruncate side
+//! upstream's four tests mirrored (the third's mkdir/ftruncate side
 //! over std::fs, learned_dirs' own total/removeOther underneath).
 
 use tensorfold_lanes::learned_dirs;
 use tensorfold_lanes::learned_disk::{Admission, Result_};
 
 /// Upstream: `State` (learned_pair.zig:4).
-#[derive(Default)]
 pub struct State {
     pub admission: Admission,
     pub cap: u64,
+    /// `--learn-reclaim-others`: sibling identities count against cap
+    /// (learned_pair.zig:8, default false: a rank prices its own directory).
+    pub reclaim_others: bool,
     pub pending: Option<Pending>,
+}
+
+impl Default for State {
+    /// Upstream's field defaults (learned_pair.zig:4-9): default admission,
+    /// an unlimited cap, siblings not charged and no pending reservation.
+    fn default() -> State {
+        State {
+            admission: Admission::default(),
+            cap: u64::MAX,
+            reclaim_others: false,
+            pending: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -56,7 +71,12 @@ impl State {
         let Some(floor_need) = self.admission.shortfall(dir, bytes) else {
             return u64::MAX;
         };
-        let used = match learned_dirs::total(learned_dirs::root_of(dir)) {
+        let used = if self.reclaim_others {
+            learned_dirs::total(learned_dirs::root_of(dir))
+        } else {
+            learned_dirs::bytes(dir)
+        };
+        let used = match used {
             Ok(u) => u,
             Err(_) => return u64::MAX,
         };
@@ -68,13 +88,17 @@ impl State {
     }
 
     /// Upstream: `reserve` (learned_pair.zig:15).
-    pub fn reserve(&mut self, dir: &str, key: u64, payload: u64, extra: u64) -> Result<(), PairError> {
+    pub fn reserve(
+        &mut self,
+        dir: &str,
+        key: u64,
+        payload: u64,
+        extra: u64,
+    ) -> Result<(), PairError> {
         if self.pending.is_some() {
             return Err(PairError::PeerDiskBusy);
         }
-        let bytes = payload
-            .checked_add(extra)
-            .ok_or(PairError::PeerDiskFull)?;
+        let bytes = payload.checked_add(extra).ok_or(PairError::PeerDiskFull)?;
         if self.need(dir, payload, extra) != 0 {
             return Err(PairError::PeerDiskFull);
         }
@@ -108,7 +132,8 @@ mod tests {
     /// writes and failure backs off until space changes`
     /// (learned_pair.zig:29).
     #[test]
-    fn a_peer_floor_or_in_flight_reservation_prevents_writes_and_failure_backs_off_until_space_changes() {
+    fn a_peer_floor_or_in_flight_reservation_prevents_writes_and_failure_backs_off_until_space_changes()
+     {
         use std::cell::Cell;
         use std::sync::atomic::{AtomicU64, Ordering};
         static FREE_BYTES: AtomicU64 = AtomicU64::new(109);
@@ -122,6 +147,7 @@ mod tests {
         let mut s = State {
             admission: Admission::with_readers(free, clock),
             cap: u64::MAX,
+            reclaim_others: true,
             pending: None,
         };
         s.admission.floor = 100;
@@ -145,7 +171,8 @@ mod tests {
     /// idempotently and each rank enforces its own cap`
     /// (learned_pair.zig:57).
     #[test]
-    fn lost_reservation_acknowledgement_rolls_back_idempotently_and_each_rank_enforces_its_own_cap() {
+    fn lost_reservation_acknowledgement_rolls_back_idempotently_and_each_rank_enforces_its_own_cap()
+    {
         fn free(_: &str) -> Option<u64> {
             Some(1 << 30)
         }
@@ -155,6 +182,7 @@ mod tests {
         let mut s = State {
             admission: Admission::with_readers(free, clock),
             cap: 9,
+            reclaim_others: true,
             pending: None,
         };
         s.admission.floor = 0;
@@ -201,18 +229,23 @@ mod tests {
         let mut rank0 = State {
             admission: Admission::with_readers(free, clock),
             cap: 200,
+            reclaim_others: true,
             pending: None,
         };
         rank0.admission.floor = 0;
         let mut rank1 = State {
             admission: Admission::with_readers(free, clock),
             cap: 100,
+            reclaim_others: true,
             pending: None,
         };
         rank1.admission.floor = 0;
         assert_eq!(0, rank0.need(&current, 8, 2));
         assert_eq!(6, rank1.need(&current, 8, 2));
-        assert_eq!(Err(PairError::PeerDiskFull), rank1.reserve(&current, 3, 8, 2));
+        assert_eq!(
+            Err(PairError::PeerDiskFull),
+            rank1.reserve(&current, 3, 8, 2)
+        );
         assert!(rank1.pending.is_none());
         learned_dirs::remove_other(&root, &current, 2).unwrap();
         rank1.reserve(&current, 3, 8, 2).unwrap();
