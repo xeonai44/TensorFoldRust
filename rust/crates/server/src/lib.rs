@@ -615,6 +615,8 @@ pub mod std_options;
 pub mod process_resident;
 pub mod rank_secret_config_probe;
 pub mod deepseek_request;
+pub mod imprint_routes;
+pub mod openai_prepare;
 pub mod peer_metrics;
 pub mod peer_stop;
 pub mod prompt_only_wait;
