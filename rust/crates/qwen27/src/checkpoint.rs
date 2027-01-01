@@ -21,6 +21,9 @@ pub enum Error {
     UndeclaredAffine,
     MissingAffine,
     BadAffine,
+    /// Upstream `tied_head.module` refusal: a tied config with its own
+    /// stored `lm_head` (tied_head.zig:9).
+    TiedHeadInCheckpoint,
 }
 
 impl std::fmt::Display for Error {
@@ -32,6 +35,7 @@ impl std::fmt::Display for Error {
             Error::UndeclaredAffine => "the affine metadata is undeclared",
             Error::MissingAffine => "the affine metadata is missing a tensor",
             Error::BadAffine => "the affine spec is invalid",
+            Error::TiedHeadInCheckpoint => "the tied head is also stored as lm_head",
         };
         write!(f, "{text}")
     }
