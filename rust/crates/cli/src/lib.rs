@@ -67,6 +67,8 @@ pub mod pull_cache_dir;
 pub mod pull_cache_host;
 pub mod pull_containment;
 pub mod pull_security_host;
+pub mod pull_meta;
+pub mod pull_parts_auth;
 pub mod rm;
 pub mod rm_plan;
 pub mod rm_remove;
