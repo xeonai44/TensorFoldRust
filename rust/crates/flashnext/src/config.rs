@@ -123,6 +123,9 @@ pub enum Error {
     NotFlashNext,
     LayerOutOfBounds,
     UnsupportedFlashPleRef,
+    MissingFlashTensor,
+    IncompleteFlashAffine,
+    UnsupportedQuantization,
     Affine(affine::Error),
 }
 
@@ -147,6 +150,9 @@ impl std::fmt::Display for Error {
             Error::NotFlashNext => "not flashnext",
             Error::LayerOutOfBounds => "the layer is out of bounds",
             Error::UnsupportedFlashPleRef => "the PLE reference is unsupported",
+            Error::MissingFlashTensor => "MissingFlashTensor",
+            Error::IncompleteFlashAffine => "IncompleteFlashAffine",
+            Error::UnsupportedQuantization => "UnsupportedQuantization",
             Error::Affine(e) => return write!(f, "{e}"),
         };
         write!(f, "{text}")
