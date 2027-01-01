@@ -258,6 +258,9 @@ pub mod warm;
 pub mod startup;
 pub mod load_ledger;
 pub mod state;
+pub mod embedding_service;
+pub mod openai_fields;
+pub mod kimi_stream_adapter;
 
 pub use auth::Auth;
 pub use metrics::Metrics;
