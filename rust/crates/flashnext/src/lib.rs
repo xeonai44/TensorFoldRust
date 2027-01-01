@@ -151,6 +151,8 @@ pub mod prefill;
 pub mod prefill_driver;
 #[cfg(test)]
 mod prefill_host_walks;
+#[cfg(test)]
+mod cleanup_host_walks;
 pub mod prefill_metal_host;
 #[cfg(target_os = "macos")]
 pub mod prompt;

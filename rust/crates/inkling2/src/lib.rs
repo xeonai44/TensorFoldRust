@@ -75,6 +75,10 @@ pub mod dspark_fold;
 pub mod dspark_head;
 #[cfg(test)]
 mod prefill_chunks_test;
+#[cfg(test)]
+mod attention_prep_fuse_test;
+#[cfg(test)]
+mod exl3_v3_test;
 pub mod loop_graphs;
 pub mod loop_engine;
 pub mod loop_backend;
