@@ -563,3 +563,7 @@ mod depth_rule_walks;
 mod fill_trim_walks;
 #[cfg(test)]
 mod stream_guard_walks;
+#[cfg(test)]
+mod cache_salt_disk_walks;
+#[cfg(test)]
+mod learned_index_orphan_walks;
