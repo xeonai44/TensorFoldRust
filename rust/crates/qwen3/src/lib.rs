@@ -15,6 +15,7 @@ pub mod cuda_plan;
 pub mod cuda_store;
 pub mod cuda_weights;
 pub mod engine;
+pub mod forward_host;
 pub mod head;
 pub mod lane;
 pub mod metal;
