@@ -614,5 +614,12 @@ pub mod speech_register_log;
 pub mod std_options;
 pub mod process_resident;
 pub mod rank_secret_config_probe;
+pub mod peer_metrics;
+pub mod peer_stop;
+pub mod prompt_only_wait;
+pub mod request_check;
 #[cfg(test)]
 mod late_system_test;
+pub mod embedding_request;
+pub mod embedding_response;
+pub mod response_logprobs;

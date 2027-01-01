@@ -9,9 +9,11 @@
 //! checkpoint directories' headers only.
 
 pub mod config;
+pub mod cuda_recipe;
 pub mod cuda_tower;
 pub mod error;
 pub mod hip_plan;
+pub mod hip_weights;
 pub mod image;
 pub mod ocr;
 pub mod weights;
