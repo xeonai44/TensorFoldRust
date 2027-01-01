@@ -654,3 +654,7 @@ mod toml_flat_walks;
 mod auth_scope_walks;
 #[cfg(test)]
 mod cache_salt_walks;
+#[cfg(test)]
+mod cache_flush_walks;
+#[cfg(test)]
+mod logprob_parts_walks;

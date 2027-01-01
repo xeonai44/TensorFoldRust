@@ -982,7 +982,13 @@ fn layout(
         };
         closed = finished || (seen && !split.answer.is_empty());
         reasoning_from = offset(visible, &split.reasoning).unwrap_or(0);
-        answer_at = offset(visible, &split.answer).unwrap_or(visible.len());
+        // the answer is the visible text's suffix; locating it by a generic
+        // search would find the reasoning when the two spell alike
+        answer_at = if visible.ends_with(&split.answer) {
+            visible.len() - split.answer.len()
+        } else {
+            offset(visible, &split.answer).unwrap_or(visible.len())
+        };
         if !split.answer.is_empty() && answer_at == visible.len() {
             let open_at = find_tag(visible, 0, m.open).unwrap_or(0);
             let stray = open_at - partial_tag(&visible[..open_at], m.open);
