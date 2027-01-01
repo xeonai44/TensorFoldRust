@@ -636,3 +636,9 @@ mod harmony_host_test;
 pub mod embedding_request;
 pub mod embedding_response;
 pub mod response_logprobs;
+#[cfg(test)]
+mod toml_flat_walks;
+#[cfg(test)]
+mod auth_scope_walks;
+#[cfg(test)]
+mod cache_salt_walks;

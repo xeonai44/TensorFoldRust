@@ -267,7 +267,7 @@ pub fn translate(body: &Value, count: bool) -> Result<Value, String> {
         }
         chat.insert("stream".into(), s.clone());
     }
-    for key in ["temperature", "top_p", "top_k"] {
+    for key in ["temperature", "top_p", "top_k", "cache_salt"] {
         if let Some(v) = body.get(key) {
             chat.insert(key.into(), v.clone());
         }
