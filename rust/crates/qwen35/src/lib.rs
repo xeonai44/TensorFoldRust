@@ -52,6 +52,7 @@ pub mod cuda_rope;
 pub mod cuda_drafter;
 pub mod cuda_draft_config;
 pub mod cuda_draft_ql_span;
+pub mod cuda_draft_weights;
 pub mod cuda_draft_tree;
 pub mod cuda_drafter_open;
 pub mod cuda_mtp_memory;
