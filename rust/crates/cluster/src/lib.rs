@@ -41,6 +41,8 @@ pub mod toy_cluster;
 pub mod transport;
 pub mod status;
 pub mod traffic;
+#[cfg(test)]
+mod traffic_walk;
 pub mod wire;
 pub mod node;
 pub mod roles;
