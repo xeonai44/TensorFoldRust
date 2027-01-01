@@ -23,7 +23,13 @@ const Q35_CONFIG: &str = include_str!("../fixtures/qwen4_35b_8bit_config.json");
 const Q35_INDEX: &str = include_str!("../fixtures/qwen4_35b_8bit_index.json");
 
 fn fixture(tag: &str, config_bytes: &str, index_bytes: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("flash-adm-{tag}-{}", std::process::id()));
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "flash-adm-{tag}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.json"), config_bytes).unwrap();
