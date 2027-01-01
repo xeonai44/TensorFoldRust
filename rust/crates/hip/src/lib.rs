@@ -17,6 +17,7 @@ pub mod stream_pick;
 pub mod stream_layout;
 pub mod stream_variant;
 pub mod graph_cache;
+pub mod launch_guards;
 pub mod launches;
 pub mod comm;
 pub mod policy;
