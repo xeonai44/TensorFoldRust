@@ -14,6 +14,8 @@ pub mod moe_nemotron;
 pub mod serve_protocol;
 pub mod startup;
 pub mod stream_pick;
+pub mod stream_layout;
+pub mod stream_variant;
 pub mod graph_cache;
 pub mod launches;
 pub mod comm;
