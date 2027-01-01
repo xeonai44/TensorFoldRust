@@ -187,12 +187,9 @@ pub mod env_startup_extra_host;
 mod logprob_lanes_test;
 #[cfg(test)]
 mod world3;
-<<<<<<< HEAD
 pub mod run_meta;
 pub mod session_options;
-=======
 #[cfg(test)]
 mod session_restore_identity_test;
 #[cfg(test)]
 mod session_residency_test;
->>>>>>> port-batch-301

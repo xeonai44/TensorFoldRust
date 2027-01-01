@@ -643,16 +643,14 @@ pub mod embedding_request;
 pub mod embedding_response;
 pub mod response_logprobs;
 #[cfg(test)]
-<<<<<<< HEAD
 mod multipart_walks;
 #[cfg(test)]
 mod query_walks;
 #[cfg(test)]
 mod tool_parse_walks;
-=======
+#[cfg(test)]
 mod toml_flat_walks;
 #[cfg(test)]
 mod auth_scope_walks;
 #[cfg(test)]
 mod cache_salt_walks;
->>>>>>> port-batch-302
