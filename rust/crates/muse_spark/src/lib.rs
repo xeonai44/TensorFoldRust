@@ -11,6 +11,7 @@ pub mod config;
 pub mod dflash2_config;
 pub mod engine;
 pub mod exl3;
+pub mod exl3_sizes;
 pub mod forward;
 pub mod kept;
 pub mod native;
