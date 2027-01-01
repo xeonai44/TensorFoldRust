@@ -81,6 +81,7 @@ pub mod lane_host;
 pub mod lane_stream;
 pub mod lane_host_grammar;
 pub mod lane_host_admit;
+pub mod lane_host_many;
 pub mod lane_host_decode_share;
 pub mod lane_host_end;
 pub mod lane_host_env;
@@ -219,6 +220,8 @@ pub(crate) mod lane_host_test_support;
 mod handover_engine_test;
 #[cfg(test)]
 mod rows_prefetch_stack_test;
+#[cfg(test)]
+mod lane_host_many_walks;
 pub mod prompt_learn;
 pub mod rows_ask;
 pub mod rows_cadence;
