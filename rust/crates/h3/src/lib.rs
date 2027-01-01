@@ -28,3 +28,10 @@ pub mod report;
 pub mod schedule;
 pub mod schedule_replace;
 pub mod read_ahead;
+
+#[cfg(test)]
+mod image_decoder_walks;
+#[cfg(test)]
+mod picture_reference_walks;
+#[cfg(test)]
+mod picture_vae_walks;
