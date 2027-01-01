@@ -145,6 +145,8 @@ pub mod paged_layout;
 pub mod vulkan_plan;
 pub mod vulkan_state;
 pub mod vulkan_weights;
+pub mod cuda_read_cost_host;
+pub mod cuda_warm_turns;
 
 #[cfg(test)]
 mod cuda_modelopt_moe_test;
