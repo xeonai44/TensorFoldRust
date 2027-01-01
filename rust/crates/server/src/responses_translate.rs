@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 /// Fields a chat completion reads as they are: OpenAI's and this server's
 /// own. Upstream: `passed` (responses_translate.zig:12).
-const PASSED: [&str; 15] = [
+const PASSED: [&str; 16] = [
     "model",
     "temperature",
     "top_p",
@@ -29,6 +29,7 @@ const PASSED: [&str; 15] = [
     "priority",
     "return_token_ids",
     "chat_template_kwargs",
+    "cache_salt",
 ];
 
 /// Fields a Responses request must not send. Upstream: `refused`
