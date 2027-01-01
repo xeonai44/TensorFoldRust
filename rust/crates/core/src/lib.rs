@@ -16,6 +16,8 @@ pub mod attention_range;
 pub mod attention_ref;
 pub mod atomic_file;
 pub mod audio;
+#[cfg(test)]
+mod audit_ckpt_regressions_test;
 pub mod wav;
 pub mod benchmark_info;
 #[cfg(target_os = "macos")]

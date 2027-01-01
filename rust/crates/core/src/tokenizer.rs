@@ -22,6 +22,7 @@ pub mod masked_host;
 pub mod memo;
 pub mod model;
 pub mod nfkd_data;
+pub mod open_fallback;
 pub mod regex;
 pub mod steps;
 pub mod tiktoken;
