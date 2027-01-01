@@ -237,3 +237,6 @@ pub(crate) fn engine_mach_now() -> u64 {
         0
     }
 }
+
+#[cfg(test)]
+mod prefill_eos_walk;
