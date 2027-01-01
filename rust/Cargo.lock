@@ -2218,6 +2218,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tensorfold-core",
+ "tensorfold-lanes",
 ]
 
 [[package]]
