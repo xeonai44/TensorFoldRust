@@ -21,6 +21,7 @@ pub mod estimate;
 pub mod exchange;
 pub mod fabric_link;
 pub mod fake_net;
+pub mod glm_pair_plan;
 pub mod loader;
 pub mod launch;
 pub mod membership;

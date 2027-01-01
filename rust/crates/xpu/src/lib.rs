@@ -34,5 +34,6 @@ pub mod prompt_tail;
 pub mod qwen27;
 pub mod qwen27_config;
 pub mod rope_table;
+pub mod safetensors;
 pub mod ze;
 
