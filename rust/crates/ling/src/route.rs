@@ -1,9 +1,7 @@
 //! Group-limited expert routing: keep_groups then top-k, as glue.select and
 //! ling_forward.py take it.
 //!
-//! Port of `zig/src/families/ling/route.zig` (485 lines). The upstream
-//! `Shape.of` helper and its fixture-driven test need the unported ling
-//! `config.zig` parser and are left out.
+//! Port of `zig/src/families/ling/route.zig` (485 lines).
 
 pub const MAX_EXPERTS: usize = 512;
 pub const MAX_GROUPS: u32 = 32;
@@ -41,6 +39,20 @@ pub struct Shape {
 }
 
 impl Shape {
+    /// The model's routing.
+    ///
+    /// Upstream: `route.zig:17  pub fn of`.
+    #[must_use]
+    pub fn of(c: &crate::config::Config) -> Shape {
+        Shape {
+            experts: c.experts,
+            topk: c.topk,
+            n_group: c.n_group,
+            topk_group: c.topk_group,
+            scale: c.routed_scale,
+        }
+    }
+
     #[must_use]
     pub fn with_scale(experts: u32, topk: u32, n_group: u32, topk_group: u32) -> Self {
         Shape {
