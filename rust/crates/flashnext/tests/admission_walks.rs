@@ -48,9 +48,9 @@ fn an_index_keeping_the_mtp_head_at_top_level_mtp_is_admitted_as_one_keeping_it_
     let dir2 = fixture("mtp-missing", CHECKED_CONFIG, &missing);
     match load_admission::check(dir2.to_str().unwrap()) {
         Err(load_admission::Error::Index(tensorfold_flashnext::index::IndexError::Config(
-            config::Error::MissingFlashField,
+            config::Error::MissingFlashTensor,
         ))) => {}
-        other => panic!("expected MissingFlashField, got {other:?}"),
+        other => panic!("expected MissingFlashTensor, got {other:?}"),
     }
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir2);
@@ -98,9 +98,9 @@ fn inspect_admits_the_pinned_4bit_35b_metadata_and_refuses_malformed_variants() 
         let t = fixture(&format!("4bit-bad{i}"), Q35_4BIT_CONFIG, bad);
         match inspect_err(&t) {
             load_admission::Error::Index(tensorfold_flashnext::index::IndexError::Config(
-                config::Error::MissingFlashField,
+                config::Error::MissingFlashTensor,
             )) => {}
-            other => panic!("variant {i}: expected MissingFlashField, got {other:?}"),
+            other => panic!("variant {i}: expected MissingFlashTensor, got {other:?}"),
         }
         let _ = std::fs::remove_dir_all(&t);
     }
@@ -164,9 +164,9 @@ fn a_35b_index_with_a_partial_mtp_head_is_refused_for_the_missing_tensors() {
     let dir = fixture("35b-partial-mtp", Q35_CONFIG, &partial);
     match inspect_err(&dir) {
         load_admission::Error::Index(tensorfold_flashnext::index::IndexError::Config(
-            config::Error::MissingFlashField,
+            config::Error::MissingFlashTensor,
         )) => {}
-        other => panic!("expected MissingFlashField, got {other:?}"),
+        other => panic!("expected MissingFlashTensor, got {other:?}"),
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
