@@ -82,6 +82,8 @@ mod prefill_chunks_test;
 mod attention_prep_fuse_test;
 #[cfg(test)]
 mod exl3_v3_test;
+#[cfg(test)]
+mod fp8_dense_config_walk;
 pub mod loop_graphs;
 pub mod loop_engine;
 pub mod loop_backend;
