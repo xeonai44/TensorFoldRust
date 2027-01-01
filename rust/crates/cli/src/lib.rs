@@ -30,6 +30,9 @@ pub mod tfq3;
 pub mod tfq3_validate;
 pub mod tfq3_cli_inspect;
 pub mod tfq3_encode_output;
+pub mod tfq3_encode_host;
+#[cfg(test)]
+pub mod tfq3_encode_host_test;
 pub mod pull_progress;
 pub mod qwen35_slope;
 pub mod qwen35_learn;
