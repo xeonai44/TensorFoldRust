@@ -522,20 +522,17 @@ fn preserved(
     to: u64,
 ) -> Result<(), Error> {
     let mut buf = vec![0u8; 64 << 10];
-    while state.positions[index] < to && state.bodies[index].buffered() > 0 {
-        let n = ((to - state.positions[index]) as usize).min(buf.len());
-        file.seek(SeekFrom::Start(state.positions[index]))?;
-        let mut got = 0usize;
-        while got < n {
-            match file.read(&mut buf[got..n])? {
-                0 => return Err(Error::ShortRange),
-                k => got += k,
-            }
+    let n = ((to - state.positions[index]) as usize).min(buf.len());
+    file.seek(SeekFrom::Start(state.positions[index]))?;
+    let mut got = 0usize;
+    while got < n {
+        match file.read(&mut buf[got..n])? {
+            0 => return Err(Error::ShortRange),
+            k => got += k,
         }
-        let chunk = buf[..n].to_vec();
-        advance(state, file, index, &chunk)?;
     }
-    Ok(())
+    let chunk = buf[..n].to_vec();
+    advance(state, file, index, &chunk)
 }
 
 fn bridge(
@@ -581,7 +578,7 @@ fn bridge(
             end = from;
         }
     }
-    while state.positions[index] < to && state.bodies[index].buffered() > 0 {
+    while state.positions[index] < to {
         preserved(state, file, index, to)?;
     }
     Ok(())

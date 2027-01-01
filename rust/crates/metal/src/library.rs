@@ -377,3 +377,18 @@ impl Device {
         self.0.as_ptr() as Id
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mirrors library.zig:48: MLX's language version follows the OS.
+    /// Labelled adaptation: the OS major comes from the port's `macos_major`
+    /// probe (`sw_vers`) instead of upstream `objc.osVersion().major`.
+    #[test]
+    fn mlxs_language_version_follows_the_os() {
+        assert_eq!(language_version(4, 0), mlx_language(26));
+        assert_eq!(language_version(3, 2), mlx_language(15));
+        assert!(macos_major() >= 11);
+    }
+}

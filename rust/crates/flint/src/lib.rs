@@ -10,4 +10,5 @@ pub mod budget;
 pub mod config;
 pub mod snapshot;
 pub mod state;
+pub mod taps;
 pub mod weights;
