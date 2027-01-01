@@ -9,6 +9,7 @@ pub mod cuda_kernels;
 pub mod cuda_native;
 pub mod cuda_sampler;
 pub mod cuda_shard;
+pub mod cuda_vision;
 pub mod dflash2_config;
 pub mod dspark;
 pub mod expert_choice;

@@ -66,7 +66,9 @@ pub mod pull_exlr8_plan;
 pub mod pull_runs;
 pub mod pull_tfq5;
 pub mod pull_route;
+pub mod pull_cache_dir;
 pub mod pull_cache_host;
+pub mod pull_containment;
 pub mod pull_security_host;
 pub mod rm;
 pub mod rm_plan;
@@ -81,3 +83,7 @@ pub mod cuda_options;
 pub mod cuda_families;
 pub mod llama_config;
 pub mod llama_host;
+
+pub mod cli_router;
+#[cfg(test)]
+mod serve_cli_host;
