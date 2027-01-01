@@ -636,3 +636,9 @@ mod harmony_host_test;
 pub mod embedding_request;
 pub mod embedding_response;
 pub mod response_logprobs;
+#[cfg(test)]
+mod auth_routes_test;
+#[cfg(test)]
+mod flag_deps_test;
+#[cfg(test)]
+mod limit_pins_test;
