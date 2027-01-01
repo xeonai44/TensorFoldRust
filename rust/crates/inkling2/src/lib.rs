@@ -97,3 +97,9 @@ pub mod host_gpu;
 pub mod host_profile;
 pub mod mini_attention_plan;
 pub mod stage_prof;
+#[cfg(test)]
+mod shared_kernels_test;
+#[cfg(test)]
+mod exl3_swiglu_rot_test;
+#[cfg(test)]
+mod dflash2_tree_gumbel_test;
