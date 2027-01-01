@@ -459,7 +459,7 @@ pub(crate) fn finish_job(
         crate::lane_host::take_stats(stream, &mut stats);
     }
     let stats = if started {
-        let stats = crate::lane_host::stats_with_prefill(stats, &j);
+        let stats = crate::lane_host::stats_with_prefill(stats, h, &j);
         h.recall_finished(&mut j, reason, stats)
     } else {
         stats
