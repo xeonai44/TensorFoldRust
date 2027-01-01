@@ -6,6 +6,7 @@
 
 pub mod chat;
 pub mod config;
+pub mod decoder_host;
 pub mod dots_tower;
 pub mod gate;
 pub mod generate;
@@ -14,6 +15,7 @@ pub mod prompt;
 pub mod prompt_plan;
 pub mod resize;
 pub mod serve;
+pub mod vision_host;
 
 /// The family root (upstream `uocr.zig`, 17 lines): module aggregation and its
 /// refAllDecls test. The device modules are listed as gaps in the crate docs.
