@@ -633,6 +633,10 @@ pub mod request_check;
 mod late_system_test;
 #[cfg(test)]
 mod harmony_host_test;
+#[cfg(test)]
+mod benchmark_group_extra;
+#[cfg(test)]
+mod benchmark_publication_host;
 pub mod embedding_request;
 pub mod embedding_response;
 pub mod response_logprobs;
