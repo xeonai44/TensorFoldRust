@@ -36,3 +36,9 @@ pub mod read_ahead;
 mod prompt_case_walks;
 #[cfg(test)]
 mod image_decoder_host_walks;
+#[cfg(test)]
+mod image_decoder_walks;
+#[cfg(test)]
+mod picture_reference_walks;
+#[cfg(test)]
+mod picture_vae_walks;
