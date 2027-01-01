@@ -19,6 +19,7 @@ pub mod decode;
 pub mod dev;
 pub mod device_id;
 pub mod dflash2;
+pub mod drafter_attention;
 pub mod drafter_tree;
 pub mod fp64_bias_audit;
 pub mod fp64_bias_oracle;
