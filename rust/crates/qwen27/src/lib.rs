@@ -79,6 +79,7 @@ pub mod host;
 pub mod model;
 pub mod forward;
 pub mod gpu_frame;
+pub mod gpu_frame_layout;
 pub mod glue_gpu;
 pub mod gpu_weights;
 pub mod round_plan;
