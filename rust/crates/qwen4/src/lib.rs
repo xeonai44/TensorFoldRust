@@ -13,6 +13,7 @@ pub mod cuda_tfq6_pack;
 pub mod device_fixture;
 pub mod device_weights;
 pub mod draw_inputs;
+pub mod engine_plan;
 pub mod fields;
 pub mod gdn_contract;
 pub mod gdn_control_source;
@@ -31,9 +32,11 @@ pub mod hc_layout;
 pub mod hc_native_contract;
 pub mod hc_pointwise_cuda_impl;
 pub mod input_embedding;
+pub mod lanes_host;
 pub mod moe_contract;
 pub mod native_admission;
 pub mod native_host;
+pub mod native_host_plan;
 pub mod moe_geometry;
 pub mod load_cache;
 pub mod metal_attention;
@@ -83,6 +86,7 @@ pub mod weights;
 pub mod exlr8_experts;
 pub mod exlr8_host_values;
 pub mod exlr8_pack;
+pub mod exlr8_release;
 pub mod exlr8_jobs_contract;
 pub mod exlr8_runtime;
 #[cfg(target_os = "macos")]
@@ -91,6 +95,8 @@ pub mod limits_sources;
 pub mod metal_exlr8;
 #[cfg(target_os = "macos")]
 pub mod metal_experts;
+#[cfg(target_os = "macos")]
+pub mod metal_source_inventory;
 #[cfg(target_os = "macos")]
 pub mod metal_hc;
 #[cfg(target_os = "macos")]

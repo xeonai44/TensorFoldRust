@@ -21,6 +21,7 @@ pub mod estimate;
 pub mod exchange;
 pub mod fabric_link;
 pub mod fake_net;
+pub mod glm_pair_plan;
 pub mod loader;
 pub mod launch;
 pub mod membership;
@@ -43,3 +44,6 @@ pub mod traffic;
 pub mod wire;
 pub mod node;
 pub mod roles;
+pub mod validate;
+#[cfg(test)]
+mod validate_test;
