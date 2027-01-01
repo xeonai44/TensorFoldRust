@@ -286,6 +286,8 @@ mod lora_merge_dir_test;
 mod lora_fold_test;
 #[cfg(test)]
 mod lora_vectors_test;
+#[cfg(test)]
+mod checkpoint_security_test;
 #[cfg(all(test, target_os = "macos"))]
 mod fsr_components_test;
 #[cfg(test)]
@@ -383,6 +385,7 @@ pub mod exl3_projection_decode;
 pub mod exl3_gate_up;
 #[cfg(target_os = "macos")]
 pub mod exl3_metal_load;
+pub mod harmony_text;
 #[cfg(target_os = "macos")]
 pub mod exl3_projection;
 #[cfg(target_os = "macos")]
