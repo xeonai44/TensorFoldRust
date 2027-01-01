@@ -138,9 +138,22 @@ fn try_run(
     let endpoint = env_value(env, "HF_ENDPOINT")
         .unwrap_or_else(|| "https://huggingface.co".into());
     let root = hub::cache_dir_with(env, cache_override);
+    // The cache folder exists before the lock is taken: a pull refuses a cache
+    // held by another mutation before any network request (pull.zig:80-85).
+    if let Err(e) = fs::create_dir_all(&root) {
+        return Err(err(format!(
+            "tensorfold pull: the model cache folder {} cannot be made ({e}); move that file or set HF_HUB_CACHE to a folder",
+            root.display()
+        )));
+    }
+    let _mutation = tensorfold_core::folder_lock::hold(&root, true).map_err(|e| {
+        err(format!(
+            "tensorfold pull: cache {} is busy or cannot be locked ({e:?}); retry after other pulls or removals finish",
+            root.display()
+        ))
+    })?;
 
-    let sha = resolve_revision(&endpoint, repo, revision)
-        .map_err(err)?;
+    let sha = resolve_revision(&endpoint, repo, revision).map_err(err)?;
     let entries = list_tree(&endpoint, repo, &sha).map_err(err)?;
     for entry in &entries {
         if !snapshot_path_ok(&entry.path) {
@@ -567,6 +580,15 @@ fn download_one(
         let n = reader.read(&mut chunk).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
+        }
+        // A hub body past the manifest size is refused before any byte of it is
+        // written (pull_file.zig:123: `if (bytes.len > e.size - offset) return error.SizeMismatch`).
+        if n as u64 > entry.size.saturating_sub(offset) {
+            return Err(format!(
+                "size mismatch: expected {} bytes, got more than {}",
+                entry.size,
+                entry.size.saturating_sub(offset)
+            ));
         }
         hasher.update(&chunk[..n]);
         if check_git {
