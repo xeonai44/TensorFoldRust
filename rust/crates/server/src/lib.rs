@@ -636,3 +636,9 @@ mod harmony_host_test;
 pub mod embedding_request;
 pub mod embedding_response;
 pub mod response_logprobs;
+#[cfg(test)]
+mod multipart_walks;
+#[cfg(test)]
+mod query_walks;
+#[cfg(test)]
+mod tool_parse_walks;
