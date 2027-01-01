@@ -134,6 +134,25 @@ impl Progress {
     pub fn active(&self) -> u32 {
         self.lock().active
     }
+
+    /// Begins a scope whose guard is deliberately discarded
+    /// (`model_health.zig:36  beginActivity` drops the returned `Scope`).
+    pub fn begin_detached(&self, phase: Phase) {
+        std::mem::forget(self.begin(phase));
+    }
+
+    /// Ends one active scope without holding its guard
+    /// (`model_health.zig:40  endActivity` builds a `Scope` from its owner
+    /// with the default previous phase, then calls `end`).
+    ///
+    /// # Panics
+    /// When no scope is active (upstream's `assert(p.active > 0)`).
+    pub fn end_detached(&self) {
+        let mut st = self.lock();
+        assert!(st.active > 0);
+        st.active -= 1;
+        st.phase = Phase::Round;
+    }
 }
 
 impl Scope<'_> {

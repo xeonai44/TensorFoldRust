@@ -86,6 +86,7 @@ pub mod weights;
 pub mod exlr8_experts;
 pub mod exlr8_host_values;
 pub mod exlr8_pack;
+pub mod exlr8_release;
 pub mod exlr8_jobs_contract;
 pub mod exlr8_runtime;
 #[cfg(target_os = "macos")]
@@ -94,6 +95,8 @@ pub mod limits_sources;
 pub mod metal_exlr8;
 #[cfg(target_os = "macos")]
 pub mod metal_experts;
+#[cfg(target_os = "macos")]
+pub mod metal_source_inventory;
 #[cfg(target_os = "macos")]
 pub mod metal_hc;
 #[cfg(target_os = "macos")]

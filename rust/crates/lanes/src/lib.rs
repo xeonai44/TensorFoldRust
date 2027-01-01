@@ -89,6 +89,8 @@ pub mod lane_host_load;
 pub mod lane_host_memory;
 pub mod lane_host_myelin;
 pub mod lane_prompt_only;
+pub mod lane_prompt_complete;
+pub mod lane_host_explore_host;
 pub mod lane_thread;
 pub mod lane_host_prefix;
 pub mod lane_host_score;
@@ -524,3 +526,9 @@ pub mod drafter_depth_sweep;
 pub mod draft_sources;
 pub mod prompt_cache_report;
 pub mod rows_startup_corpus;
+#[cfg(test)]
+mod fill_walks;
+#[cfg(test)]
+mod prompt_cache_newest_walks;
+#[cfg(test)]
+mod lane_host_admit_requeue_test;
