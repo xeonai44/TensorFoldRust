@@ -301,6 +301,10 @@ mod lora_gate_test;
 #[cfg(test)]
 mod lora_quantizer_test;
 #[cfg(test)]
+mod tfq_tp_test;
+#[cfg(test)]
+mod tfq3_arith_oracle_test;
+#[cfg(test)]
 pub mod runtime_lora_test;
 #[cfg(target_os = "macos")]
 pub mod segments;
@@ -458,6 +462,7 @@ pub use tokenizer::{Tokenizer, TokenizerError};
 pub mod proposal_vocab;
 pub mod proposal_legacy;
 pub mod tfq_tp_mixed;
+pub mod tfq_tp_shards;
 pub mod proposal_rows;
 pub mod proposal_row_storage;
 pub mod checkpoint_prefetch;
