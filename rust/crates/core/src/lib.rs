@@ -474,5 +474,7 @@ pub mod sparse_index;
 pub mod sparse_topology;
 pub mod state_walk;
 pub mod benchmark_group;
+#[cfg(test)]
+mod kv_tier_digest_walks;
 
 pub mod accel;
