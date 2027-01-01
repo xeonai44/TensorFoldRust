@@ -9,6 +9,10 @@
 //! every qualified model's tokenizer.json before the first engine lands; if any drift
 //! appears, the hand-rolled port becomes the fallback and the crate goes.
 
+pub mod engine;
+#[cfg(test)]
+mod engine_test;
+pub mod engine_norm_data;
 pub mod eos;
 pub mod fast_bpe;
 pub mod fast_bpe_parallel;
