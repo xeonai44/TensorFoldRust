@@ -11,6 +11,7 @@ pub mod loop_sig;
 pub mod rope;
 pub mod sm120_test_override;
 pub mod aot;
+pub mod aot_host;
 pub mod aot_pdl;
 pub mod carveout;
 pub mod carveout_lend;
