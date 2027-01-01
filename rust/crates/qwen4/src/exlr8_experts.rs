@@ -177,7 +177,7 @@ pub fn checked_unit<'a>(
     );
     let got = l
         .selected(doc, expert, proj, u)
-        .map_err(|_| fail(p, &name, "UnitReadFailed"))?;
+        .map_err(|e| fail(p, &name, &e.to_string()))?;
     let tensorfold_core::exlr8_layer::Unit::Trellis(half) = got else {
         return Err(fail(p, &name, "UndocumentedQwen4ExpertStore"));
     };

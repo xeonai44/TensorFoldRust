@@ -256,3 +256,4 @@ impl std::error::Error for Error {}
 
 #[cfg(target_os = "macos")]
 pub mod metal_witness;
+pub mod cuda_cache_host;
