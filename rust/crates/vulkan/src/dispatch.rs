@@ -49,6 +49,8 @@ pub enum Error {
     BadBindings,
     Aliased,
     DescriptorSetsBusy,
+    /// `attention.zig`'s ContextTooLong: the visible key prefix passes the model's cap.
+    ContextTooLong,
 }
 
 impl std::fmt::Display for Error {
