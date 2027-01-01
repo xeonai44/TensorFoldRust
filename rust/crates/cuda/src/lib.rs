@@ -86,3 +86,6 @@ pub use triton::{Kernel, Meta, Scratch};
 
 // Dim3 is the ABI's own (launch re-exports it)
 pub use abi::Dim3;
+
+#[cfg(test)]
+mod exl3_dense_walks;

@@ -193,3 +193,5 @@ pub mod session_options;
 mod session_restore_identity_test;
 #[cfg(test)]
 mod session_residency_test;
+#[cfg(test)]
+mod boundary_walks;
