@@ -268,6 +268,29 @@ pub fn parse_header_prefix(
     Ok(out)
 }
 
+/// Select multiple tensor namespaces in one header parse; an empty list admits
+/// every name. The parser, cap and overlap checks are the same as
+/// [`parse_header_options`].
+///
+/// Upstream: `safetensors.zig:78  pub fn parseHeaderPrefixes`.
+///
+/// # Errors
+/// As [`parse_header_options`].
+pub fn parse_header_prefixes(
+    header: &str,
+    data_len: usize,
+    prefixes: &[&str],
+) -> Result<Vec<(String, HeaderEntry)>, Error> {
+    parse_header_options(
+        header,
+        data_len,
+        ParseOptions {
+            prefixes,
+            unsupported: Unsupported::Refuse,
+        },
+    )
+}
+
 /// One shard's header read alone: its entries, the data region's start and the
 /// file's size.
 ///
