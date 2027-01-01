@@ -60,6 +60,7 @@ pub mod calls_check;
 pub mod gm2pf;
 pub mod layer_hash;
 pub mod ced;
+pub mod model_health;
 pub mod model_supervisor;
 pub mod round_progress;
 pub mod calib;
@@ -85,6 +86,7 @@ pub mod draft_joint;
 pub mod draft_lookup;
 pub mod round_prof;
 pub mod rowtab;
+pub mod run_roles;
 pub mod serve_line;
 pub mod world4;
 pub mod session_codec;
@@ -169,6 +171,12 @@ pub mod forward_prefill;
 pub mod metal_tree;
 pub mod metal_dspark_host;
 pub mod metal_prompt_scratch;
+pub mod triton_call;
+pub mod aot_host;
+pub mod prefill_heads_check;
+pub mod world3_emit_host;
 
 #[cfg(test)]
 mod logprob_lanes_test;
+#[cfg(test)]
+mod world3;
