@@ -658,3 +658,9 @@ mod cache_salt_walks;
 mod cache_flush_walks;
 #[cfg(test)]
 mod logprob_parts_walks;
+#[cfg(test)]
+mod auth_routes_test;
+#[cfg(test)]
+mod flag_deps_test;
+#[cfg(test)]
+mod limit_pins_test;

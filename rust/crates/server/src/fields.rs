@@ -8,7 +8,7 @@
 //! the number parsing (``parseNumbers``, ``pyIntText``, ``pyFloat``) lives
 //! beside its consumers (tool_params.rs carries `pyFloat`).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// The efforts a request may name. Upstream: `efforts` (fields.zig:9).
 pub const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -129,7 +129,10 @@ pub fn thinking_fields(body: &Value, levels: &[&str]) -> Result<Thinking, String
     let kwargs = raw.filter(|k| crate::pyrepr::truthy(k));
     let kw_object = kwargs.is_none_or(|k| k.is_object());
     let mut enable: Option<Value> = kwargs.and_then(|k| k.get("enable_thinking")).cloned();
-    let has_enable = kwargs.is_some_and(|k| k.as_object().is_some_and(|o| o.contains_key("enable_thinking")));
+    let has_enable = kwargs.is_some_and(|k| {
+        k.as_object()
+            .is_some_and(|o| o.contains_key("enable_thinking"))
+    });
     if kw_object && !has_enable {
         if let Some(sw) = thinking_switch(kwargs.and_then(|k| k.get("thinking"))) {
             enable = Some(Value::Bool(sw));
@@ -149,8 +152,7 @@ pub fn thinking_fields(body: &Value, levels: &[&str]) -> Result<Thinking, String
     if let Some(e) = effort {
         let Some(effort) = e.as_str().filter(|s| is_effort(s)) else {
             return Err(
-                "reasoning_effort must be none, minimal, low, medium, high, xhigh or max"
-                    .into(),
+                "reasoning_effort must be none, minimal, low, medium, high, xhigh or max".into(),
             );
         };
         out.effort = Some(coerce_effort(effort, levels).to_string());
@@ -261,7 +263,11 @@ pub fn py_int_text(text: &str) -> Option<String> {
     if trimmed.is_empty() {
         return Some("0".into());
     }
-    Some(if negative { format!("-{trimmed}") } else { trimmed.to_string() })
+    Some(if negative {
+        format!("-{trimmed}")
+    } else {
+        trimmed.to_string()
+    })
 }
 
 /// The integer fields a body carries. Upstream: `integer_fields`
@@ -356,8 +362,22 @@ pub fn parse_numbers(body: &Value) -> Result<Value, String> {
         ));
     };
     crate::fields::stop_options(body)?;
+    if let Some(bias) = object.get("logit_bias").filter(|v| !v.is_null()) {
+        if !bias.is_object() || !bias.as_object().is_some_and(|o| o.is_empty()) {
+            return Err("logit_bias is not supported by this server".into());
+        }
+    }
     let mut parsed = object.clone();
-    for name in INTEGER_FIELDS.iter().chain(["temperature", "top_p", "min_p"].iter()) {
+    for name in INTEGER_FIELDS.iter().chain(
+        [
+            "temperature",
+            "top_p",
+            "min_p",
+            "presence_penalty",
+            "frequency_penalty",
+        ]
+        .iter(),
+    ) {
         let Some(value) = object.get(*name).filter(|v| !v.is_null()) else {
             continue;
         };
@@ -370,13 +390,23 @@ pub fn parse_numbers(body: &Value) -> Result<Value, String> {
         let Some(n) = number else {
             return Err(format!(
                 "{name} must be {} or null",
-                if integer { "an integer" } else { "a finite number" }
+                if integer {
+                    "an integer"
+                } else {
+                    "a finite number"
+                }
             ));
         };
         if *name == "min_p" {
             let f = n.as_f64().unwrap_or(0.0);
             if !(0.0..=1.0).contains(&f) {
                 return Err("min_p must be between 0 and 1, or null".into());
+            }
+        }
+        if name.ends_with("_penalty") {
+            let f = n.as_f64().unwrap_or(0.0);
+            if !(-2.0..=2.0).contains(&f) {
+                return Err(format!("{name} must be between -2 and 2, or null"));
             }
         }
         let stored = if *name == "top_k" && n.as_i64().is_some_and(|i| i < 0) {
@@ -389,7 +419,46 @@ pub fn parse_numbers(body: &Value) -> Result<Value, String> {
     Ok(Value::Object(parsed))
 }
 
-const MEDIA: [&str; 6] = ["image", "images", "image_url", "input_image", "audio", "input_audio"];
+/// ``n`` choices on chat and completions: one through sixteen. Upstream:
+/// `choiceCount` (fields.zig:307).
+///
+/// # Errors
+/// The request refusal wording when ``n`` is not an integer in 1..=16.
+pub fn choice_count(body: &Value) -> Result<u32, String> {
+    let Some(n) = body.get("n").filter(|v| !v.is_null()) else {
+        return Ok(1);
+    };
+    let Some(i) = n.as_i64() else {
+        return Err("n must be an integer between 1 and 16".into());
+    };
+    if !(1..=16).contains(&i) {
+        return Err("n must be an integer between 1 and 16".into());
+    }
+    Ok(i as u32)
+}
+
+/// ``n`` on a route that serves one reply (Responses, /v1/imprint): 1,
+/// absent or null. Upstream: `singleChoice` (fields.zig:315).
+///
+/// # Errors
+/// The request refusal wording for any other ``n``.
+pub fn single_choice(body: &Value) -> Result<(), String> {
+    if let Some(n) = body.get("n").filter(|v| !v.is_null()) {
+        if n.as_i64() != Some(1) {
+            return Err("n must be 1; multiple choices are not supported".into());
+        }
+    }
+    Ok(())
+}
+
+const MEDIA: [&str; 6] = [
+    "image",
+    "images",
+    "image_url",
+    "input_image",
+    "audio",
+    "input_audio",
+];
 
 /// ``validate_modalities``: text in, text out. Upstream:
 /// `validateModalities` (fields.zig:280) — the media fields and the
@@ -483,7 +552,9 @@ pub fn prompt_logprobs(
         return Err("prompt_logprobs must be an integer between 0 and 20, or null".into());
     }
     if !completions || streamed {
-        return Err("prompt_logprobs are supported on /v1/completions without streaming only".into());
+        return Err(
+            "prompt_logprobs are supported on /v1/completions without streaming only".into(),
+        );
     }
     if !supported {
         return Err("prompt_logprobs are not supported by this model or backend".into());
@@ -613,7 +684,14 @@ mod tests {
         assert!(validate_modalities(&json!({"modalities": ["text"]})).is_ok());
         // A null media field is no media
         assert!(validate_modalities(&json!({"image": null})).is_ok());
-        for k in ["image", "images", "image_url", "input_image", "audio", "input_audio"] {
+        for k in [
+            "image",
+            "images",
+            "image_url",
+            "input_image",
+            "audio",
+            "input_audio",
+        ] {
             assert_eq!(
                 validate_modalities(&json!({k: "x"})),
                 Err("this server accepts and produces text only; image, audio and video are unsupported".to_string()),
@@ -755,8 +833,14 @@ mod tests {
         const REFUSED: &str = "stop must be a nonempty string, a list of nonempty strings, or null";
         assert_eq!(stop_options(&json!({"stop": ""})), Err(REFUSED.to_string()));
         assert_eq!(stop_options(&json!({"stop": 5})), Err(REFUSED.to_string()));
-        assert_eq!(stop_options(&json!({"stop": ["a", ""]})), Err(REFUSED.to_string()));
-        assert_eq!(stop_options(&json!({"stop": ["a", 1]})), Err(REFUSED.to_string()));
+        assert_eq!(
+            stop_options(&json!({"stop": ["a", ""]})),
+            Err(REFUSED.to_string())
+        );
+        assert_eq!(
+            stop_options(&json!({"stop": ["a", 1]})),
+            Err(REFUSED.to_string())
+        );
         assert_eq!(
             stop_options(&json!({"ignore_eos": "yes"})),
             Err("ignore_eos must be a boolean".to_string())
@@ -768,9 +852,18 @@ mod tests {
     #[test]
     fn completion_logprob_fields_check_ranges_and_route_shapes() {
         assert_eq!(completion_logprobs(&json!({}), true), Ok(None));
-        assert_eq!(completion_logprobs(&json!({"logprobs": null}), true), Ok(None));
-        assert_eq!(completion_logprobs(&json!({"logprobs": 0}), true), Ok(Some(0)));
-        assert_eq!(completion_logprobs(&json!({"logprobs": 20}), true), Ok(Some(20)));
+        assert_eq!(
+            completion_logprobs(&json!({"logprobs": null}), true),
+            Ok(None)
+        );
+        assert_eq!(
+            completion_logprobs(&json!({"logprobs": 0}), true),
+            Ok(Some(0))
+        );
+        assert_eq!(
+            completion_logprobs(&json!({"logprobs": 20}), true),
+            Ok(Some(20))
+        );
         assert_eq!(
             completion_logprobs(&json!({"logprobs": 21}), true),
             Err("logprobs must be an integer between 0 and 20, or null".into())
@@ -805,5 +898,4 @@ mod tests {
             Err("prompt_logprobs must be an integer between 0 and 20, or null".into())
         );
     }
-
 }

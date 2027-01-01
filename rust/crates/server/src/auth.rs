@@ -12,8 +12,8 @@
 use axum::http::HeaderMap;
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// The label of the key a request carries, or `None`.
@@ -82,8 +82,8 @@ pub fn valid_key(key: &str) -> bool {
 fn is_space(cp: char) -> bool {
     matches!(
         cp,
-        ' ' | '\u{85}' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}'
-            | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+        ' ' | '\u{85}' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
     )
 }
 
@@ -124,7 +124,8 @@ impl Auth {
             static_keys.push((d, format!("cli-{}", i + 1), crate::auth_scope::FULL));
         }
         for (i, raw) in environment.split(',').enumerate() {
-            let key = raw.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{b}' | '\u{c}'));
+            let key = raw
+                .trim_matches(|c: char| matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{b}' | '\u{c}'));
             if key.is_empty() {
                 continue;
             }
@@ -169,7 +170,10 @@ impl Auth {
     /// test's assertion (the port's keys are private).
     #[cfg(test)]
     pub(crate) fn static_labels(&self) -> Vec<String> {
-        self.static_keys.iter().map(|(_, label, _)| label.clone()).collect()
+        self.static_keys
+            .iter()
+            .map(|(_, label, _)| label.clone())
+            .collect()
     }
 
     /// Whether any key source stands. Upstream: `enabled` (auth.zig:58).
@@ -218,9 +222,9 @@ impl Auth {
         let text = {
             use std::io::Read;
             let mut text = Vec::new();
-            file.take(1 << 21).read_to_end(&mut text).map_err(|_| {
-                "API key file cannot be opened safely".to_string()
-            })?;
+            file.take(1 << 21)
+                .read_to_end(&mut text)
+                .map_err(|_| "API key file cannot be opened safely".to_string())?;
             if text.len() > 1 << 20 {
                 *problem = "API key file exceeds 1 MiB".into();
                 return Err(problem.clone());
@@ -253,7 +257,11 @@ impl Auth {
                     };
                     (parsed.name.to_string(), key, parsed.scopes)
                 }
-                None => (format!("file-{}", keys.len() + 1), line, crate::auth_scope::FULL),
+                None => (
+                    format!("file-{}", keys.len() + 1),
+                    line,
+                    crate::auth_scope::FULL,
+                ),
             };
             let Some(d) = digest(key) else {
                 *problem = "API keys must be nonempty text without whitespace".into();
@@ -323,7 +331,8 @@ impl Auth {
         file.checked = Some(Instant::now());
         drop(file);
         let stamp = self.stat_stamp();
-        let stamp_changed = stamp.is_some() && Some(stamp.unwrap()) != self.file.lock().unwrap().stamp;
+        let stamp_changed =
+            stamp.is_some() && Some(stamp.unwrap()) != self.file.lock().unwrap().stamp;
         if stamp.is_none() || forced || !self.file.lock().unwrap().valid || stamp_changed {
             let mut problem = String::new();
             let ok = stamp.is_some() && self.read_file(&mut problem).is_ok();
@@ -332,7 +341,9 @@ impl Auth {
                 file.valid = true;
             } else {
                 if file.valid {
-                    eprintln!("[tensorfold] API key file reload refused; authenticated routes remain closed");
+                    eprintln!(
+                        "[tensorfold] API key file reload refused; authenticated routes remain closed"
+                    );
                 }
                 file.keys.clear();
                 file.valid = false;
@@ -343,7 +354,8 @@ impl Auth {
     /// The label of the key a request carries (Authorization: Bearer, or
     /// x-api-key), or None. Upstream: `match` (auth.zig:141).
     pub fn match_(&self, authorization: Option<&str>, x_api_key: Option<&str>) -> Option<String> {
-        self.match_identity(authorization, x_api_key).map(|(label, _, _)| label)
+        self.match_identity(authorization, x_api_key)
+            .map(|(label, _, _)| label)
     }
 
     /// The key a request carries with its scopes; the first configured key
@@ -387,9 +399,7 @@ impl Auth {
         let mut selected: Option<&Key> = None;
         for keys in [&self.static_keys, &file.keys] {
             for key in keys {
-                let matched = candidates
-                    .iter()
-                    .any(|c| timing_safe_eq(&key.0, c));
+                let matched = candidates.iter().any(|c| timing_safe_eq(&key.0, c));
                 if matched && selected.is_none() {
                     selected = Some(key);
                 }
@@ -401,7 +411,6 @@ impl Auth {
         // The request's own copy: a reload frees the file's labels
         selected.map(|key| (key.1.clone(), key.0, key.2))
     }
-
 
     /// The presented key's SHA-256 digest when authentication stands and the
     /// credential matched, else None: the video store's owner key
@@ -418,8 +427,8 @@ impl Auth {
                     let rest = value[space + 1..].trim_matches(|c: char| {
                         matches!(
                             c,
-                            ' ' | '\t' | '\r' | '\n' | '\u{b}' | '\u{c}'
-                                | '\u{1c}'..='\u{1f}' | '\u{85}' | '\u{a0}'
+                            ' ' | '\t' | '\r' | '\n' | '\u{b}' | '\u{c}' | '\u{1c}'
+                                ..='\u{1f}' | '\u{85}' | '\u{a0}'
                         )
                     });
                     candidates[0] = header_digest(rest.as_bytes());
@@ -446,9 +455,7 @@ impl Auth {
     /// The header reads through the middleware's request. Upstream: the
     /// conn's `Authorization` and `x-api-key` singles.
     pub fn match_headers(&self, headers: &HeaderMap) -> Option<String> {
-        let authorization = headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok());
+        let authorization = headers.get("authorization").and_then(|v| v.to_str().ok());
         let x_api_key = headers.get("x-api-key").and_then(|v| v.to_str().ok());
         self.match_(authorization, x_api_key)
     }
@@ -458,56 +465,48 @@ impl Auth {
         &self,
         headers: &HeaderMap,
     ) -> Option<(String, [u8; 32], crate::auth_scope::Scopes)> {
-        let authorization = headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok());
+        let authorization = headers.get("authorization").and_then(|v| v.to_str().ok());
         let x_api_key = headers.get("x-api-key").and_then(|v| v.to_str().ok());
         self.match_identity(authorization, x_api_key)
     }
 }
 
-/// The paths only a key opens (``auth_http.gated``). Upstream: `gated`
-/// (auth.zig:346).
+/// Every route needs a key except the explicit public page, health and
+/// opened metrics paths. Upstream: `gated` (auth.zig:282).
 pub fn gated(raw_path: &str, metrics_open: bool) -> bool {
     let path = route_path(raw_path);
-    if metrics_open && (path == "/metrics" || path == "/v1/metrics") {
+    if path.is_empty() || path == "/health" || path == "/slide" || public_asset(path) {
         return false;
     }
-    if path == "/v1" || path.starts_with("/v1/") {
-        return true;
+    if metrics_open && matches!(path, "/metrics" | "/v1/metrics" | "/v1/load") {
+        return false;
     }
-    for p in [
-        "/metrics",
-        "/dashboard",
-        "/stats",
-        "/memory",
-        "/tokenize",
-        "/detokenize",
-        "/models",
-        "/messages",
-        "/messages/count_tokens",
-        "/chat/completions",
-        "/completions",
-        "/decisions",
-        "/responses",
-        "/rerank",
-        "/score",
-        "/v2/rerank",
-        "/ocr",
-    ] {
-        if path == p {
-            return true;
-        }
-    }
-    if path.starts_with("/responses/") {
-        return true;
-    }
-    for end in ["/chat/completions", "/completions", "/decisions", "/models"] {
-        if path.ends_with(end) {
-            return true;
-        }
-    }
-    false
+    true
+}
+
+/// A keyless server only answers GET; every other method is gated.
+/// Upstream: `gatedRequest` (auth.zig:480).
+pub fn gated_request(method: &str, raw_path: &str, metrics_open: bool) -> bool {
+    method != "GET" || gated(raw_path, metrics_open)
+}
+
+/// The fixed public static assets under `/slide/`. Upstream: `publicAsset`
+/// (auth.zig:484).
+fn public_asset(path: &str) -> bool {
+    let Some(name) = path.strip_prefix("/slide/") else {
+        return false;
+    };
+    [
+        "data.js",
+        "panel.js",
+        "flat.js",
+        "scene.js",
+        "tower.js",
+        "fx.js",
+        "bloom.js",
+        "layout.js",
+    ]
+    .contains(&name)
 }
 
 /// A request path without its query and trailing slashes. Upstream:
@@ -561,7 +560,15 @@ mod tests {
     fn init_refuses_invalid_keys() {
         assert!(Auth::init(&["sk-one".into(), "has space".into()], "", None, false).is_err());
         assert!(Auth::init(&["sk-one".into()], "sk-two,has space", None, false).is_err());
-        assert!(Auth::init(&["sk-one".into()], "sk-two", Some(Path::new("missing")), false).is_err());
+        assert!(
+            Auth::init(
+                &["sk-one".into()],
+                "sk-two",
+                Some(Path::new("missing")),
+                false
+            )
+            .is_err()
+        );
     }
 
     fn key_file(dir: &std::path::Path, name: &str, text: &str, mode: u32) -> std::path::PathBuf {
@@ -588,9 +595,15 @@ mod tests {
         assert!(problem.contains("chmod 600"), "{problem}");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let auth = Auth::init(&["sk-cli".into()], "sk-env", Some(&path), false).unwrap();
-        assert_eq!(auth.match_(Some("Bearer sk-cli"), None).as_deref(), Some("cli-1"));
+        assert_eq!(
+            auth.match_(Some("Bearer sk-cli"), None).as_deref(),
+            Some("cli-1")
+        );
         assert_eq!(auth.match_(None, Some("sk-env")).as_deref(), Some("env-1"));
-        assert_eq!(auth.match_(Some("Bearer sk-one"), None).as_deref(), Some("ops"));
+        assert_eq!(
+            auth.match_(Some("Bearer sk-one"), None).as_deref(),
+            Some("ops")
+        );
         // The edit changes the stamp: a SIGHUP (the public force) rereads
         // within the one-second guard
         std::fs::write(&path, "ops: sk-one\nci: sk-two\n").unwrap();
@@ -609,7 +622,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = key_file(&dir, "keys", "ops: sk-one\n", 0o600);
         let auth = Auth::init(&[], "", Some(&path), false).unwrap();
-        let label = auth.match_(Some("Bearer sk-one"), None).expect("the request's key");
+        let label = auth
+            .match_(Some("Bearer sk-one"), None)
+            .expect("the request's key");
         std::fs::write(&path, "ops: sk-one\nci: sk-two\n").unwrap();
         // Another request rereads the file (a SIGHUP within the guard)
         RELOAD_REQUESTED.store(true, Ordering::Release);
