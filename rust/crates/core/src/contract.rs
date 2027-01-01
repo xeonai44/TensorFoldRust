@@ -294,6 +294,13 @@ pub mod zeinfo;
 pub mod zig_random;
 pub mod zonos3_cuda_records;
 
+#[cfg(test)]
+mod pending_132_test;
+#[cfg(test)]
+mod qwen4_cuda_receipts_test;
+#[cfg(test)]
+mod registry_pending_test;
+
 /// Where an accumulation rounds.
 ///
 /// Upstream: `contract/contract.zig:5  pub const Accum`.

@@ -103,6 +103,9 @@ pub mod generated;
 pub mod mirror;
 #[cfg(test)]
 pub(crate) mod test_checkpoint;
+pub mod cuda_follow;
+pub mod cuda_load_pack;
+pub mod cuda_window_graph;
 pub mod weights_fix;
 // The Metal-bound layers (state; then weights, kernels, forward) are
 // macOS-only, like the metal crate they bind.
