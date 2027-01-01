@@ -12,6 +12,7 @@
 
 pub mod audit;
 pub mod backend_host;
+pub mod backend_pages;
 pub mod bound;
 pub mod config;
 pub mod config_v11;

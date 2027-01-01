@@ -2830,6 +2830,11 @@ pub trait CacheStore: Send {
     /// Release a lookup without reporting a restore (a pass that did not
     /// restore the marked state); no eviction of the state's borrow.
     fn release_entry(&mut self, _id: u64) {}
+    /// The live entry `serial` names, borrowed again (None when evicted or
+    /// expired, or for 0). Upstream: `prompt_cache.zig:221  pub fn reborrow`.
+    fn reborrow(&mut self, _serial: u64) -> Option<u64> {
+        None
+    }
     /// The saved state's pointer, for the Reuse the backend restores.
     fn saved_ptr(&mut self, id: u64) -> *mut core::ffi::c_void;
     /// The state's position: where the pass restores.
@@ -3274,6 +3279,9 @@ impl<F: Snapshots + Send + Clone> CacheStore for Store<F> {
     }
     fn release_entry(&mut self, id: u64) {
         Store::release(self, id)
+    }
+    fn reborrow(&mut self, serial: u64) -> Option<u64> {
+        Store::reborrow(self, serial)
     }
     fn saved_ptr(&mut self, id: u64) -> *mut core::ffi::c_void {
         let e = self
