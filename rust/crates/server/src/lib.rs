@@ -63,6 +63,7 @@ pub mod speech_stream;
 pub mod speech_route;
 pub mod responses_background;
 pub mod cancel_ids;
+pub mod keyless_local;
 pub mod image_key;
 pub mod image_pieces;
 pub mod images;
@@ -664,3 +665,9 @@ mod auth_routes_test;
 mod flag_deps_test;
 #[cfg(test)]
 mod limit_pins_test;
+#[cfg(test)]
+mod hf_text_walks;
+#[cfg(test)]
+mod models_id_walks;
+#[cfg(test)]
+mod keyless_destructive_walks;
