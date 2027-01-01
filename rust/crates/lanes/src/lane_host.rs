@@ -211,6 +211,9 @@ pub struct Job {
     /// #2349: its handed-over state failed to restore; nothing of a fresh
     /// prefill goes out (`lane_job.zig:40  handover_refused`).
     pub(crate) handover_refused: bool,
+    /// Its lookup's resume reason; `bypass` until one runs
+    /// (`lane_job.zig:59  why`).
+    pub(crate) why: crate::why::Why,
 }
 
 pub(crate) struct Shared {
@@ -894,6 +897,7 @@ impl LaneHost {
             memory_version: None,
             scoped: None,
             handover_refused: false,
+            why: crate::why::Why::default(),
         }
     }
 
@@ -944,6 +948,7 @@ impl LaneHost {
             memory_version: None,
             scoped: None,
             handover_refused: false,
+            why: crate::why::Why::default(),
         }))
     }
 
@@ -1621,6 +1626,7 @@ impl Engine for LaneHost {
             memory_version: None,
             scoped: None,
             handover_refused: false,
+            why: crate::why::Why::default(),
         }));
         if let Some(t) = self.trace_handle() {
             t.line(crate::lane_trace::Event {
@@ -1747,6 +1753,7 @@ fn run(h: Arc<LaneHost>) {
         crate::lane_host_backlog::step(&h);
         let mut activity = h.activity.as_ref().map(|a| a.enter());
         crate::lane_host_end::take_cancels(&h);
+        crate::lane_rounds::learn_refuse(&h);
         crate::lane_host_load::publish(&h);
         crate::lane_host_pressure::step(&h);
         crate::lane_host_rows::answer(&h);
@@ -2264,7 +2271,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
         if let Some(stream) = j.stream.as_ref() {
             take_stats(stream, &mut stats);
         }
-        let stats = stats_with_prefill(stats, &j);
+        let stats = stats_with_prefill(stats, h, &j);
         let stats = h.recall_finished(&mut j, Reason::Failed, stats);
         let mut shared = h.lock();
         if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
@@ -2289,7 +2296,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
                 Some(reason) => (Reason::Failed, reason),
                 None => (Reason::Cancelled, String::new()),
             };
-            let stats = stats_with_prefill(stats, &j);
+            let stats = stats_with_prefill(stats, h, &j);
             let stats = h.recall_finished(&mut j, reason, stats);
             let mut shared = h.lock();
             if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
@@ -2309,7 +2316,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
             if let Some(stream) = j.stream.as_ref() {
                 take_stats(stream, &mut stats);
             }
-            let stats = stats_with_prefill(stats, &j);
+            let stats = stats_with_prefill(stats, h, &j);
             let stats = h.recall_finished(&mut j, Reason::Failed, stats);
             let mut shared = h.lock();
             if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
@@ -2336,7 +2343,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
                 if let Some(stream) = j.stream.as_ref() {
                     take_stats(stream, &mut stats);
                 }
-                let stats = stats_with_prefill(stats, &j);
+                let stats = stats_with_prefill(stats, h, &j);
                 let stats = h.recall_finished(&mut j, Reason::Failed, stats);
                 {
                     let mut shared = h.lock();
@@ -2364,7 +2371,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
                     if let Some(stream) = j.stream.as_ref() {
                         take_stats(stream, &mut stats);
                     }
-                    let stats = stats_with_prefill(stats, &j);
+                    let stats = stats_with_prefill(stats, h, &j);
                     let stats = h.recall_finished(&mut j, Reason::Failed, stats);
                     let mut shared = h.lock();
                     if let Some(at) = shared.admitted.iter().position(|x| Arc::ptr_eq(x, job)) {
@@ -2394,7 +2401,7 @@ fn run_lone(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>, resumed: bool) -> bool {
                     shared.admitted.remove(at);
                 }
                 drop(shared);
-                let stats = stats_with_prefill(stats, &j);
+                let stats = stats_with_prefill(stats, h, &j);
                 let stats = h.recall_finished(&mut j, reason, stats);
                 j.stream.take();
                 h.release_lease(&mut j);
@@ -2824,7 +2831,7 @@ pub(crate) fn admit_one(h: &Arc<LaneHost>) -> bool {
                     take_stats(stream, &mut stats);
                 }
                 let reason = Reason::Stop;
-                let stats = stats_with_prefill(stats, &j);
+                let stats = stats_with_prefill(stats, h, &j);
                 let stats = h.recall_finished(&mut j, reason, stats);
                 j.stream.take();
                 h.release_lease(&mut j);
@@ -3060,7 +3067,7 @@ pub(crate) fn deliver(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         }
         None => Reason::Stop,
     };
-    let stats = stats_with_prefill(stats, &j);
+    let stats = stats_with_prefill(stats, h, &j);
     // Upstream finish (lane_host.zig:327): its reply goes into Recall and its
     // stats carry the reader's counters. The stream is still present here so
     // its emitted tokens are the reply.
@@ -3089,8 +3096,19 @@ pub(crate) fn take_stats(stream: &Stream<'_>, stats: &mut Stats) {
     stats.loop_period = stream.loop_period;
 }
 
-pub(crate) fn stats_with_prefill(stats: Stats, j: &Job) -> Stats {
+/// Add the finished reply's prompt-cache reason: the host cache's lookup
+/// reason when the host keeps states, else the backend's begun why
+/// (`lane_host.zig:326`).
+pub(crate) fn stats_with_prefill(stats: Stats, h: &LaneHost, j: &Job) -> Stats {
     let mut stats = stats;
+    if let Some(stream) = j.stream.as_ref() {
+        stats.prompt_cache = crate::cache_why_event::finished(
+            h.cache.is_some(),
+            j.why,
+            stream.cache_why,
+            stream.cached,
+        );
+    }
     stats.memory_version = j.memory_version;
     if let (Some(began), Some(done)) = (j.began, j.prefilled.or(j.began)) {
         if done > began {
@@ -3975,6 +3993,7 @@ mod engine_tests {
             memory_version: None,
             scoped: None,
             handover_refused: false,
+            why: crate::why::Why::default(),
         };
         crate::lane_host_progress::chunk(&mut j, 2, 4, 0);
         assert_eq!(j.progress_rows, 2);
@@ -4056,6 +4075,7 @@ mod engine_tests {
             memory_version: None,
             scoped: None,
             handover_refused: false,
+            why: crate::why::Why::default(),
         };
         assert!(h.recall_reader(&mut j));
         h.recall_prompted(&j);

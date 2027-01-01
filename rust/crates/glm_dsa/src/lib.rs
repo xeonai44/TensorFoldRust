@@ -8,4 +8,6 @@
 
 pub mod config;
 pub mod follow;
+pub mod gpu_host;
 pub mod moe;
+pub mod weights_host;
