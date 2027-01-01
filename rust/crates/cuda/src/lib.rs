@@ -5,6 +5,8 @@
 
 #![allow(non_snake_case)]
 pub mod abi;
+pub mod affine4_host;
+pub mod experts_tile;
 pub mod loop_sig;
 pub mod rope;
 pub mod sm120_test_override;

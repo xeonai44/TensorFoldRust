@@ -14,6 +14,7 @@ pub mod serve_protocol;
 pub mod startup;
 pub mod stream_pick;
 pub mod graph_cache;
+pub mod launch_guards;
 pub mod launches;
 pub mod comm;
 pub mod policy;
