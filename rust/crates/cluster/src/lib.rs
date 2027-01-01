@@ -47,3 +47,5 @@ pub mod roles;
 pub mod validate;
 #[cfg(test)]
 mod validate_test;
+#[cfg(test)]
+mod canon_glm_walks;

@@ -185,3 +185,5 @@ pub mod world3_emit_host;
 mod logprob_lanes_test;
 #[cfg(test)]
 mod world3;
+#[cfg(test)]
+mod boundary_walks;
