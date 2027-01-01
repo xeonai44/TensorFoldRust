@@ -5,6 +5,7 @@
 
 pub mod checkpoint;
 pub mod config;
+pub mod host;
 pub mod media;
 pub mod processor;
 pub mod schema;

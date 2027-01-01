@@ -27,6 +27,7 @@ pub mod gpu_counters;
 pub mod gpu_profile;
 pub mod icb;
 pub mod keepalive;
+pub mod keepalive_host;
 pub mod library;
 pub mod mac_library;
 pub mod objc;
