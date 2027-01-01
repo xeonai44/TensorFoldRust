@@ -3,6 +3,7 @@
 pub mod block;
 pub mod case_tables;
 pub mod cuda_lib;
+pub mod cuda_weights_host;
 pub mod cuda_loop;
 pub mod cuda_validation;
 pub mod checkpoint;
