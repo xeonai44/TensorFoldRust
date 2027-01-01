@@ -87,3 +87,5 @@ pub mod llama_host;
 pub mod cli_router;
 #[cfg(test)]
 mod serve_cli_host;
+#[cfg(test)]
+mod pull_proxy_host_test;
