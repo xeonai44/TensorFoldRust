@@ -11,6 +11,7 @@
 //! device and are not part of this slice.
 
 pub mod audit;
+pub mod backend_host;
 pub mod backend_pages;
 pub mod bound;
 pub mod config;
