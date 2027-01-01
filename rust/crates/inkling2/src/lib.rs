@@ -36,6 +36,9 @@ pub mod kept_state;
 pub mod r#loop;
 pub mod exl3_config;
 pub mod exl3_pack;
+pub mod exl3_loader;
+#[cfg(test)]
+mod v2_contract_test;
 pub mod runtime_plan;
 pub mod decode_depth;
 pub mod prompt;
