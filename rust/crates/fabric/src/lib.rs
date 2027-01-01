@@ -37,6 +37,10 @@ pub mod stage_boot;
 pub mod stage_config;
 pub mod stage_driver;
 pub mod stage_fixtures;
+#[cfg(test)]
+mod stage_fixtures_files;
+#[cfg(test)]
+mod stage_protocol_walks;
 pub mod stage_frame;
 pub mod stage_inbox;
 pub mod stage_keepalive;
