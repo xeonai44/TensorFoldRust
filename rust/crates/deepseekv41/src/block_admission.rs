@@ -98,15 +98,21 @@ impl Default for Options {
 }
 
 impl Options {
-    /// Adapts the partial Rust `block::Options` to the host view, taking the
-    /// fields it carries and upstream's defaults for the rest.
+    /// Adapts the Rust `block::Options` to the host view. [`block::Options`]
+    /// now carries every field this admission reads (`block.zig:38`), so the
+    /// conversion is a straight copy; earlier partial ports defaulted the
+    /// scratch fields and silently lost `expert_rows`/`dspark_rows`/etc.
     #[must_use]
     pub fn from_block(o: block::Options) -> Options {
         Options {
             world: o.world,
             rank: o.rank,
+            expert_rows: o.expert_rows,
+            dspark_rows: o.dspark_rows,
+            branch_rows: o.branch_rows,
+            prefill_rows: o.prefill_rows,
             image_rows: o.image_rows,
-            ..Options::default()
+            expert_topp: o.expert_topp,
         }
     }
 }
