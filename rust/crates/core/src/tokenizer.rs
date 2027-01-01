@@ -14,14 +14,18 @@ pub mod engine;
 mod engine_test;
 pub mod engine_norm_data;
 pub mod eos;
+#[cfg(test)]
+mod eos_policy_walks;
 pub mod fast_bpe;
 pub mod fast_bpe_parallel;
 pub mod fast_split;
+pub mod followups;
 pub mod identity;
 pub mod masked_host;
 pub mod memo;
 pub mod model;
 pub mod nfkd_data;
+pub mod qwen2_loader;
 pub mod regex;
 pub mod steps;
 pub mod tiktoken;
