@@ -631,6 +631,8 @@ pub mod reply_tool_tail;
 pub mod request_check;
 #[cfg(test)]
 mod late_system_test;
+#[cfg(test)]
+mod harmony_host_test;
 pub mod embedding_request;
 pub mod embedding_response;
 pub mod response_logprobs;

@@ -206,6 +206,10 @@ pub mod mapped_tables;
 pub mod modelopt;
 pub use crate::modelopt_part as part;
 pub mod modelopt_part;
+#[cfg(test)]
+mod modelopt_walks;
+#[cfg(test)]
+mod keepalive_probe_test;
 pub mod moe_ref;
 #[cfg(target_os = "macos")]
 pub mod moe_route;
