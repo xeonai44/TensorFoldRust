@@ -31,3 +31,8 @@ pub mod report;
 pub mod schedule;
 pub mod schedule_replace;
 pub mod read_ahead;
+
+#[cfg(test)]
+mod prompt_case_walks;
+#[cfg(test)]
+mod image_decoder_host_walks;
