@@ -5,6 +5,8 @@
 
 #![allow(non_snake_case)]
 pub mod abi;
+pub mod affine4_host;
+pub mod experts_tile;
 pub mod loop_sig;
 pub mod rope;
 pub mod sm120_test_override;
@@ -17,6 +19,7 @@ pub mod context;
 pub mod copy_source_sync;
 pub mod cublaslt;
 pub mod driver;
+pub mod driver_host;
 pub mod exl3;
 pub mod exl3_block_dense;
 pub mod exl3_block_exl3;
@@ -25,6 +28,8 @@ pub mod exl3_block_x3gm;
 pub mod exl3_candidate;
 pub mod exl3_midm;
 pub mod exl3_upload;
+pub mod experts3;
+pub mod experts_host;
 pub mod experts_prompt_layout;
 pub mod fp64_probe_config;
 pub mod fp8;
@@ -62,6 +67,8 @@ pub mod startup_watch;
 pub mod stream;
 pub mod tfq5;
 pub mod tfq5_moe;
+pub mod tfq6;
+pub mod tfq6_moe;
 pub mod topk_rows;
 pub mod tp_watch;
 pub mod triton;
