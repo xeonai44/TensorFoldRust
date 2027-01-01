@@ -3,10 +3,9 @@
 //!
 //! Port of `zig/src/families/ling/kda.zig` (490 lines) and its exact-pool
 //! host walk (`kda_exact_pool_test.zig`, 93 lines). The fixture bytes are
-//! copied byte-identically from upstream. `Shape.of`'s `config.zig` parser
-//! remains a gap; the serial `mix`, `mix_state` and `mix_f64` formulas and the
-//! pool entry point `mix_state_on_pool` (over the port's sequential worker
-//! pool) are complete.
+//! copied byte-identically from upstream. The serial `mix`, `mix_state` and
+//! `mix_f64` formulas and the pool entry point `mix_state_on_pool` (over the
+//! port's sequential worker pool) are complete.
 
 pub const DIM: usize = 128;
 pub const TAPS: usize = 4;
@@ -44,8 +43,14 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// The shape fields from a config; upstream `Shape.of` reads the unported
-    /// `ling/config.zig` parser (`kda.zig:22`).
+    /// The shape fields from a config.
+    ///
+    /// Upstream: `kda.zig:20  pub fn of`.
+    #[must_use]
+    pub fn of(c: &crate::config::Config) -> Shape {
+        Shape::new(c.kda_heads, c.lower_bound, c.eps)
+    }
+
     #[must_use]
     pub fn new(heads: u32, lower_bound: f32, eps: f32) -> Shape {
         Shape {

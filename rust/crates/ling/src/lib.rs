@@ -6,6 +6,10 @@ pub mod cpu;
 pub mod mla;
 #[cfg(test)]
 mod config_tests;
+#[cfg(test)]
+mod kda_shape_test;
+#[cfg(test)]
+mod route_shape_test;
 pub mod synth;
 pub mod cpu_forward;
 pub mod cpu_gguf_lanes;
