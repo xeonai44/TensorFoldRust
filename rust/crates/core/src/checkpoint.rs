@@ -640,23 +640,30 @@ pub fn shard_name(name: &str) -> bool {
 
 pub fn shard_files(dir: &Path) -> Result<Vec<PathBuf>, OpenError> {
     let index = dir.join("model.safetensors.index.json");
-    if index.is_file() {
-        // The weight map's files, in name order (checkpoint.zig:17).
-        let bytes = fs::read_to_string(&index).map_err(|e| OpenError::Io(index.clone(), e))?;
-        let value: Value = serde_json::from_str(&bytes).map_err(|_| OpenError::BadIndex)?;
-        let names = value
-            .get("weight_map")
-            .and_then(Value::as_object)
-            .ok_or(OpenError::BadIndex)?;
+    let text = match fs::read_to_string(&index) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(OpenError::Io(index, e)),
+    };
+    if let Some(text) = text {
+        // The weight map's files, in name order (checkpoint.zig:17). An index
+        // that exists must parse and validate: malformed JSON, a non-object
+        // weight_map or a non-string shard value is BadIndex, never empty.
+        let value: Value = serde_json::from_str(&text).map_err(|_| OpenError::BadIndex)?;
+        let names =
+            crate::checkpoint_names::weight_map(&value).map_err(|_| OpenError::BadIndex)?;
         let mut files: Vec<String> = names
             .values()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
+            .map(|v| {
+                v.as_str()
+                    .expect("weight_map validated every value as a string")
+                    .to_string()
+            })
             .collect();
         files.sort();
         files.dedup();
-        if files.iter().any(|name| !shard_name(name)) {
-            return Err(OpenError::BadIndex);
+        if files.is_empty() {
+            return Err(OpenError::NoShards);
         }
         for name in &files {
             let path = dir.join(name);

@@ -123,6 +123,9 @@ pub fn bake(dir: &Path, edits: &[Replacement<'_>]) -> Result<(), ShardEditError>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
+    if let Some(ix) = &index {
+        crate::checkpoint_names::plain_weight_map(ix).map_err(|_| ShardEditError::BadIndex)?;
+    }
     // the edits grouped by their shard, in first-seen order (upstream's
     // insertion-ordered map)
     let mut shards: Vec<(String, Vec<&Replacement>)> = Vec::new();
