@@ -11,6 +11,10 @@ use crate::contract::{self, Accum, Class, Gate, Shape, Spec};
 use crate::contract::rows::{Fill, Order};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod hc_activation_cases;
+pub mod hc_pointwise_cases;
+pub mod weight_only_cases;
+
 /// Host tests of the gates themselves set this, so a planted fault's FAIL
 /// line never reads as a real one (upstream gates.zig:12 quiet).
 pub static QUIET: AtomicBool = AtomicBool::new(false);
