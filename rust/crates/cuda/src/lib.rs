@@ -5,6 +5,10 @@
 
 #![allow(non_snake_case)]
 pub mod abi;
+pub mod context_health;
+pub mod mxfp8;
+pub mod rank_scatter;
+pub mod relay_plan;
 pub mod affine4_host;
 pub mod experts_tile;
 pub mod loop_sig;
