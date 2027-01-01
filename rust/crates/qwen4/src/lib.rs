@@ -106,3 +106,5 @@ pub mod metal_source_inventory;
 pub mod metal_hc;
 #[cfg(target_os = "macos")]
 pub mod metal_ple;
+#[cfg(test)]
+mod exlr8_corruption;
