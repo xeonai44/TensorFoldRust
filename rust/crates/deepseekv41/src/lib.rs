@@ -173,6 +173,8 @@ pub mod metal_segs;
 pub mod forward_prefill;
 pub mod metal_tree;
 pub mod metal_dspark_host;
+pub mod run_exec_host;
+pub mod world3_rank_host;
 pub mod metal_prompt_scratch;
 pub mod triton_call;
 pub mod aot_host;
