@@ -22,10 +22,10 @@ fn overridden(path: &str, value: &str) -> String {
     CHECKED_CONFIG.replace("\"mode\": \"affine\"", &declaration)
 }
 
-/// Upstream: "Flash Next load refuses a four-bit group-32 checkpoint
-/// before touching any weights or cache".
+/// Upstream: "Flash Next load admits a four-bit group-32 checkpoint
+/// without touching any weights or cache".
 #[test]
-fn flash_next_load_refuses_a_four_bit_group_32_checkpoint_before_touching_any_weights_or_cache() {
+fn flash_next_load_admits_a_four_bit_group_32_checkpoint_without_touching_any_weights_or_cache() {
     let bytes = CHECKED_CONFIG.replace("\"bits\": 6", "\"bits\": 4");
     let metadata = config::parse(bytes.as_bytes()).unwrap();
     assert_eq!(4, metadata.global_affine.bits);
@@ -34,16 +34,9 @@ fn flash_next_load_refuses_a_four_bit_group_32_checkpoint_before_touching_any_we
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     write_fixture(&dir, &bytes, CHECKED_INDEX);
-    match load_admission::check(dir.to_str().unwrap()) {
-        Err(e) => match e {
-            load_admission::Error::Config(config::Error::Affine(
-                tensorfold_flashnext::affine::Error::UnsupportedFlashAffineKernel,
-            )) => {}
-            other => panic!("expected the affine kernel refusal, got {other:?}"),
-        },
-        Ok(()) => panic!("the four-bit load passed"),
-    }
+    load_admission::check(dir.to_str().unwrap()).unwrap();
     assert!(!dir.join("model-00001-of-00030.safetensors").exists());
+    assert!(!dir.join("zig-pack").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -60,38 +53,58 @@ fn load_admission_accepts_the_supported_text_and_mtp_matrices_without_reading_an
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Upstream: "global unsupported affine groups refuse before the index is
-/// opened".
+/// Upstream: "a global group of 64 or 128 is admitted for every matrix, and
+/// the n-gram tables' 160-wide rows refuse it".
 #[test]
-fn global_unsupported_affine_groups_refuse_before_the_index_is_opened() {
+fn a_global_group_of_64_or_128_is_admitted_for_every_matrix_and_the_ngram_tables_refuse_it() {
     for group in ["64", "128"] {
         let bytes = CHECKED_CONFIG.replace("\"group_size\": 32", &format!("\"group_size\": {group}"));
         let dir = std::env::temp_dir().join(format!("flash-adm-g{group}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         write_fixture(&dir, &bytes, CHECKED_INDEX);
-        match load_admission::check(dir.to_str().unwrap()) {
+        let mut refusal = index::Refusal::default();
+        match load_admission::check_with(dir.to_str().unwrap(), &mut refusal) {
             Err(load_admission::Error::Config(config::Error::Affine(
                 tensorfold_flashnext::affine::Error::UnsupportedFlashAffineKernel,
+            )))
+            | Err(load_admission::Error::Index(index::IndexError::Config(
+                config::Error::Affine(tensorfold_flashnext::affine::Error::UnsupportedFlashAffineKernel),
             ))) => {}
             other => panic!("group {group}: expected the affine kernel refusal, got {other:?}"),
         }
+        assert!(
+            refusal.name().contains(".ple.ple_embedding.ngram_embedding.shard_0"),
+            "group {group}: refusal names {}",
+            refusal.name()
+        );
+        assert_eq!(6, refusal.width.unwrap().bits);
+        assert_eq!(group.parse::<u16>().unwrap(), refusal.width.unwrap().group);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
-/// Upstream: "required text and MTP affine overrides cannot bypass the
-/// runtime format".
+/// Upstream: "text and MTP overrides at other widths are admitted, and a
+/// stored matrix declared plain is refused".
 #[test]
-fn required_text_and_mtp_affine_overrides_cannot_bypass_the_runtime_format() {
-    let overrides = [
+fn text_and_mtp_overrides_at_other_widths_are_admitted_and_stored_plain_refused() {
+    for (path, value) in [
         ("language_model.model.layers.0.linear_attn.in_proj_qkv", "{\"bits\":4,\"group_size\":32}"),
         ("model.layers.0.linear_attn.in_proj_qkv.weight", "{\"bits\":6,\"group_size\":64}"),
-        ("language_model.mtp.layers.0.self_attn.q_proj", "{\"bits\":4,\"group_size\":32}"),
+        ("language_model.mtp.layers.0.self_attn.q_proj", "{\"bits\":3,\"group_size\":128}"),
+    ] {
+        let bytes = overridden(path, value);
+        let dir = std::env::temp_dir().join(format!("flash-adm-ovr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_fixture(&dir, &bytes, CHECKED_INDEX);
+        load_admission::check(dir.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    for (path, value) in [
         ("language_model.lm_head", "{}"),
         ("language_model.model.embed_tokens", "false"),
-    ];
-    for (path, value) in overrides {
+    ] {
         let bytes = overridden(path, value);
         let dir = std::env::temp_dir().join(format!("flash-adm-ovr-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -156,6 +169,6 @@ fn the_human_refusal_names_the_supported_format() {
         tensorfold_flashnext::affine::Error::UnsupportedFlashAffineKernel,
     ))
     .unwrap();
-    assert!(problem.contains("supported 6-bit affine, group_size 32"));
+    assert!(problem.contains("2- to 8-bit weights in groups of 32, 64 or 128"));
     assert_eq!(None, load_admission::problem_for(&config::Error::InvalidFlashConfig));
 }

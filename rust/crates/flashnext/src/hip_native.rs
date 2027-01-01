@@ -79,11 +79,12 @@ fn affine_error_name(e: &affine::Error) -> &'static str {
 fn config_error_name(e: &config::Error) -> String {
     match e {
         config::Error::Affine(a) => affine_error_name(a).to_owned(),
-        // Port adaptation: the Rust index/check collapses upstream's
-        // `MissingFlashTensor`/`IncompleteFlashAffine` into this config error
-        // (and JSON syntax errors into `InvalidFlashIndex`); missing tensors
-        // are the dominant upstream name, so the refusal wording matches it.
-        config::Error::MissingFlashField => "MissingFlashTensor".to_owned(),
+        // Port adaptation: JSON syntax errors collapse into `InvalidFlashIndex`;
+        // the index now keeps `MissingFlashTensor`, `IncompleteFlashAffine` and
+        // `UnsupportedQuantization` distinct like upstream.
+        config::Error::MissingFlashTensor => "MissingFlashTensor".to_owned(),
+        config::Error::IncompleteFlashAffine => "IncompleteFlashAffine".to_owned(),
+        config::Error::UnsupportedQuantization => "UnsupportedQuantization".to_owned(),
         other => format!("{other:?}"),
     }
 }

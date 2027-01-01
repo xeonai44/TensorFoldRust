@@ -6,18 +6,65 @@
 
 use crate::config::{Config, Kind};
 use serde_json::Value;
+use tensorfold_core::quant::mlx_widths;
+
+/// A declared width, the two fields of core/quant's `mlx.Width`
+/// (upstream index.zig:38 `Width`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Width {
+    pub bits: u8,
+    pub group: u16,
+}
+
+/// The first required matrix the device kernels cannot read yet, by tensor
+/// stem, with its declared width (upstream index.zig:41 `Refusal`).
+#[derive(Clone, Debug)]
+pub struct Refusal {
+    buf: [u8; 256],
+    len: usize,
+    pub width: Option<Width>,
+}
+
+impl Default for Refusal {
+    fn default() -> Self {
+        Self {
+            buf: [0; 256],
+            len: 0,
+            width: None,
+        }
+    }
+}
+
+impl Refusal {
+    /// The refused tensor stem, capped at the upstream 256-byte buffer.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+
+    fn set(&mut self, stem: &str, width: Option<mlx_widths::Width>) {
+        let bytes = stem.as_bytes();
+        self.len = bytes.len().min(self.buf.len());
+        self.buf[..self.len].copy_from_slice(&bytes[..self.len]);
+        self.width = width.map(|w| Width {
+            bits: w.bits,
+            group: w.group,
+        });
+    }
+}
 
 /// Upstream: index.zig:48  Check — the name walk over the weight map.
-struct Check<'c> {
-    map: &'c serde_json::Map<String, Value>,
+struct Check<'m, 'w, 'r> {
+    map: &'m serde_json::Map<String, Value>,
     names: usize,
-    runtime: Option<&'c Config>,
+    runtime: Option<&'w crate::widths::Widths>,
+    refusal: Option<&'r mut Refusal>,
     top_level: bool,
 }
 
-impl<'c> Check<'c> {
+impl Check<'_, '_, '_> {
     fn missing() -> crate::config::Error {
-        crate::config::Error::MissingFlashField
+        crate::config::Error::MissingFlashTensor
     }
 
     /// Upstream: index.zig:57  take.
@@ -40,14 +87,22 @@ impl<'c> Check<'c> {
         let scales = self.map.contains_key(&format!("{stem}.scales"));
         let biases = self.map.contains_key(&format!("{stem}.biases"));
         if scales != biases {
-            return Err(crate::config::Error::MissingFlashField);
+            return Err(crate::config::Error::IncompleteFlashAffine);
         }
         if scales {
-            if let Some(cfg) = self.runtime {
-                let spec = cfg.quantization(stem)?.ok_or(crate::config::Error::Affine(
-                    crate::affine::Error::UnsupportedFlashAffineKernel,
-                ))?;
-                spec.check_flash_kernel()?;
+            if let Some(w) = self.runtime {
+                let width = w
+                    .of(stem)
+                    .map_err(|_| crate::config::Error::UnsupportedQuantization)?;
+                let readable = width.is_some_and(|declared| w.reads(declared));
+                if !readable {
+                    if let Some(refusal) = self.refusal.as_deref_mut() {
+                        refusal.set(stem, width);
+                    }
+                    return Err(crate::config::Error::Affine(
+                        crate::affine::Error::UnsupportedFlashAffineKernel,
+                    ));
+                }
             }
             self.part(stem, "scales")?;
             self.part(stem, "biases")?;
@@ -79,7 +134,12 @@ impl<'c> Check<'c> {
     }
 
     /// Upstream: index.zig:105  layer.
-    fn layer(&mut self, stem: &str, kind: Kind) -> Result<(), crate::config::Error> {
+    fn layer(
+        &mut self,
+        stem: &str,
+        kind: Kind,
+        tfq3_routed: bool,
+    ) -> Result<(), crate::config::Error> {
         for suffix in ["attn_hyper_connection", "mlp_hyper_connection"] {
             self.hc(&format!("{stem}.{suffix}"), true)?;
         }
@@ -89,11 +149,17 @@ impl<'c> Check<'c> {
             "mlp.shared_expert.gate_proj",
             "mlp.shared_expert.up_proj",
             "mlp.shared_expert.down_proj",
-            "mlp.switch_mlp.gate_proj",
-            "mlp.switch_mlp.up_proj",
-            "mlp.switch_mlp.down_proj",
         ] {
             self.proj(stem, suffix)?;
+        }
+        if !tfq3_routed {
+            for suffix in [
+                "mlp.switch_mlp.gate_proj",
+                "mlp.switch_mlp.up_proj",
+                "mlp.switch_mlp.down_proj",
+            ] {
+                self.proj(stem, suffix)?;
+            }
         }
         if kind == Kind::LinearAttention {
             for suffix in [
@@ -139,18 +205,25 @@ impl<'c> Check<'c> {
     /// group at a time, so the affine group must divide the row.
     fn table(&mut self, stem: &str, row: usize) -> Result<(), crate::config::Error> {
         self.matrix(stem)?;
-        let Some(cfg) = self.runtime else { return Ok(()); };
+        let Some(w) = self.runtime else { return Ok(()); };
         if !self.map.contains_key(&format!("{stem}.scales")) {
-            return Err(Self::missing());
+            return Err(crate::config::Error::IncompleteFlashAffine);
         }
-        if let Some(spec) = cfg.quantization(stem)? {
-            if row % spec.group != 0 {
-                return Err(crate::config::Error::Affine(
-                    crate::affine::Error::UnsupportedFlashAffineKernel,
-                ));
-            }
+        let declared = w
+            .of(stem)
+            .map_err(|_| crate::config::Error::UnsupportedQuantization)?;
+        let Some(width) = declared else {
+            return Ok(());
+        };
+        if row % width.group as usize == 0 {
+            return Ok(());
         }
-        Ok(())
+        if let Some(refusal) = self.refusal.as_deref_mut() {
+            refusal.set(stem, declared);
+        }
+        Err(crate::config::Error::Affine(
+            crate::affine::Error::UnsupportedFlashAffineKernel,
+        ))
     }
 
     /// Upstream: index.zig:135  ple. Bare text checkpoints may omit all
@@ -193,7 +266,7 @@ pub fn text_root(map: &serde_json::Map<String, Value>) -> Result<&'static str, c
     match (prefixed, bare) {
         (true, false) => Ok("language_model."),
         (false, true) => Ok(""),
-        _ => Err(crate::config::Error::MissingFlashField),
+        _ => Err(crate::config::Error::MissingFlashTensor),
     }
 }
 
@@ -241,15 +314,15 @@ fn detect_ngram_layout(
         }
         saw_any = true;
         let Some(after) = rest.strip_prefix(spelling) else {
-            return Err(crate::config::Error::MissingFlashField);
+            return Err(crate::config::Error::MissingFlashTensor);
         };
         let Some(dot) = after.find('.') else {
-            return Err(crate::config::Error::MissingFlashField);
+            return Err(crate::config::Error::MissingFlashTensor);
         };
         if dot == 0 || (dot > 1 && after.starts_with('0')) {
-            return Err(crate::config::Error::MissingFlashField);
+            return Err(crate::config::Error::MissingFlashTensor);
         }
-        let idx: usize = after[..dot].parse().map_err(|_| crate::config::Error::MissingFlashField)?;
+        let idx: usize = after[..dot].parse().map_err(|_| crate::config::Error::MissingFlashTensor)?;
         let part = &after[dot + 1..];
         if !matches!(part, "weight" | "scales" | "biases") {
             continue;
@@ -257,12 +330,12 @@ fn detect_ngram_layout(
         if spelling.is_empty() {
             if idx >= heads {
                 if idx >= config.ngram_shards {
-                    return Err(crate::config::Error::MissingFlashField);
+                    return Err(crate::config::Error::MissingFlashTensor);
                 }
                 saw_beyond_heads = true;
             }
         } else if idx >= config.ngram_shards {
-            return Err(crate::config::Error::MissingFlashField);
+            return Err(crate::config::Error::MissingFlashTensor);
         }
     }
     if !saw_any {
@@ -289,7 +362,7 @@ fn ngram_layout_with(
         let current = detect_ngram_layout(map, &stem, spelling, config)?;
         if let Some(want) = layout {
             if current != want {
-                return Err(crate::config::Error::MissingFlashField);
+                return Err(crate::config::Error::MissingFlashTensor);
             }
         } else {
             layout = Some(current);
@@ -325,14 +398,34 @@ pub struct Inventory {
 
 /// Upstream: index.zig:244  admit.
 pub fn admit(bytes: &[u8], config: &Config) -> Result<Inventory, IndexError> {
-    admit_with(bytes, config, false)
+    admit_with(bytes, config, None, None, None)
 }
 
-/// Runtime kernels consume only six-bit/group-32 text matrices, unlike the
-/// generic pack metadata reader.
+/// Runtime kernels read every matrix at its own MLX width; the width table
+/// and refusal are the caller's (upstream index.zig:248 `admitRuntime`).
 pub fn admit_runtime(bytes: &[u8], config: &Config) -> Result<Inventory, IndexError> {
-    config.global_affine.check_flash_kernel()?;
-    admit_with(bytes, config, true)
+    let widths = crate::widths::Widths::init(config).map_err(|_| {
+        IndexError::Config(crate::config::Error::UnsupportedAffineMode)
+    })?;
+    if widths.uniform() && !crate::widths::launched(widths.q.global) {
+        return Err(IndexError::Config(crate::config::Error::Affine(
+            crate::affine::Error::UnsupportedFlashAffineKernel,
+        )));
+    }
+    let mut refusal = Refusal::default();
+    admit_runtime_tfq3(bytes, config, &widths, &mut refusal, None)
+}
+
+/// Runtime admission with optional TFQ3 routed-expert sidecar presence
+/// (upstream index.zig:254 `admitRuntimeTfq3`).
+pub fn admit_runtime_tfq3(
+    bytes: &[u8],
+    config: &Config,
+    widths: &crate::widths::Widths,
+    refusal: &mut Refusal,
+    tfq3: Option<&crate::tfq3_files::Presence>,
+) -> Result<Inventory, IndexError> {
+    admit_with(bytes, config, Some(widths), Some(refusal), tfq3)
 }
 
 /// Why an index refused.
@@ -365,7 +458,13 @@ impl From<crate::config::Error> for IndexError {
 }
 
 /// Upstream: index.zig:258  admitWith.
-fn admit_with(bytes: &[u8], config: &Config, runtime: bool) -> Result<Inventory, IndexError> {
+fn admit_with(
+    bytes: &[u8],
+    config: &Config,
+    widths: Option<&crate::widths::Widths>,
+    refusal: Option<&mut Refusal>,
+    tfq3: Option<&crate::tfq3_files::Presence>,
+) -> Result<Inventory, IndexError> {
     let p: Value = serde_json::from_slice(bytes).map_err(|_| IndexError::InvalidFlashIndex)?;
     if !p.is_object() {
         return Err(IndexError::InvalidFlashIndex);
@@ -385,13 +484,15 @@ fn admit_with(bytes: &[u8], config: &Config, runtime: bool) -> Result<Inventory,
     let root = text_root(map)?;
     let spelling = ngram_spelling(map);
     let layout = ngram_layout_with(map, config, root, spelling)?;
-    let mut c = Check { map, names: 0, runtime: if runtime { Some(config) } else { None }, top_level: root.is_empty() };
+    let mut c = Check { map, names: 0, runtime: widths, refusal, top_level: root.is_empty() };
     c.matrix(&format!("{root}model.embed_tokens"))?;
     c.matrix(&format!("{root}lm_head"))?;
     c.hc(&format!("{root}model.hyper_connection_mixer"), false)?;
     for i in 0..config.layers {
         let layer = format!("{root}model.layers.{i}");
-        c.layer(&layer, config.kind(i)?)?;
+        let has_tfq3 = tfq3
+            .is_some_and(|t| i < crate::tfq3_files::MAX_LAYERS && t.layers[i]);
+        c.layer(&layer, config.kind(i)?, has_tfq3)?;
         if config.ple[i] {
             let heads = config.ngram_head_count()?;
             c.ple(&format!("{layer}.ple"), ngram_table_count(config, layout)?, spelling, config.ple_dim / heads)?;
@@ -410,8 +511,9 @@ fn admit_with(bytes: &[u8], config: &Config, runtime: bool) -> Result<Inventory,
             c.part(root, suffix)?;
         }
         c.hc(&format!("{root}.hyper_connection_mixer"), false)?;
+        let mtp_tfq3 = tfq3.is_some_and(|t| t.mtp);
         for (i, kind) in config.mtp.kinds.iter().enumerate().take(config.mtp.layers) {
-            c.layer(&format!("{root}.layers.{i}"), *kind)?;
+            c.layer(&format!("{root}.layers.{i}"), *kind, i == 0 && mtp_tfq3)?;
         }
     }
     Ok(Inventory {
@@ -496,7 +598,7 @@ mod tests {
         bare.bare_text = false;
         assert_eq!(prefixed, bare);
         fn missing(r: Result<Inventory, IndexError>) -> bool {
-            matches!(r, Err(IndexError::Config(config::Error::MissingFlashField)))
+            matches!(r, Err(IndexError::Config(config::Error::MissingFlashTensor)))
         }
         // language_model.* checkpoints still require block_inject_weight and all three PLE constants
         let no_inject = bytes.replace(
