@@ -63,6 +63,7 @@ pub mod speech_stream;
 pub mod speech_route;
 pub mod responses_background;
 pub mod cancel_ids;
+pub mod keyless_local;
 pub mod image_key;
 pub mod image_pieces;
 pub mod images;
@@ -636,3 +637,10 @@ mod harmony_host_test;
 pub mod embedding_request;
 pub mod embedding_response;
 pub mod response_logprobs;
+
+#[cfg(test)]
+mod hf_text_walks;
+#[cfg(test)]
+mod models_id_walks;
+#[cfg(test)]
+mod keyless_destructive_walks;

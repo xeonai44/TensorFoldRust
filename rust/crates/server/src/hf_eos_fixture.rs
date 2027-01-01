@@ -8,8 +8,8 @@ pub const GENERATION: &str = r#"{"eos_token_id":[127906,127901],"pad_token_id":1
 
 /// A tiny BPE tokenizer with two special tokens.
 const TOKENIZER: &str = r#"{"model":{"type":"BPE","vocab":{"H":0,"O":1,"K":2,"<|endoftext|>":127901,"<|im_end|>":127906},"merges":[]},"decoder":{"type":"Fuse"},
- "added_tokens":[{"id":127901,"content":"<|endoftext|>","special":true},
- {"id":127906,"content":"<|im_end|>","special":true}]}"#;
+ "added_tokens":[{"id":127901,"content":"<|endoftext|>","single_word":false,"lstrip":false,"rstrip":false,"normalized":false,"special":true},
+ {"id":127906,"content":"<|im_end|>","single_word":false,"lstrip":false,"rstrip":false,"normalized":false,"special":true}]}"#;
 const CONFIG: &str = r#"{"eos_token_id":127906,"pad_token_id":127901,"vocab_size":128000}"#;
 const TOKENIZER_CONFIG: &str = r#"{"eos_token":"<|im_end|>","pad_token":"<|endoftext|>"}"#;
 

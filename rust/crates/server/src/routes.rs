@@ -273,6 +273,9 @@ async fn unknown_path(
     if route.is_empty() || route == "/health" {
         return health(State(state), axum::extract::OriginalUri(uri)).await;
     }
+    if let Some(raw) = crate::auth_scope::model_id(route) {
+        return model_by_id(&state, raw);
+    }
     if route.ends_with("/models") {
         return models(State(state)).await;
     }
@@ -382,6 +385,39 @@ pub async fn auth_and_count(
         )
             .into_response();
     }
+    // Keyless destructive routes answer only a direct loopback caller, like
+    // the prompt-cache flush (keyless_local.zig; routes.zig:59 and :197).
+    // In-process tower probes carry no ConnectInfo and pass, like guard_mw.
+    if !state.auth.enabled() && req.method() != axum::http::Method::OPTIONS {
+        let route = crate::auth::route_path(req.uri().path());
+        let what = if req.method() == axum::http::Method::DELETE {
+            crate::keyless_local::deleting(
+                route,
+                state.config.voice.manage,
+            )
+        } else if req.method() == axum::http::Method::POST
+            && route == "/v1/slide/consolidate"
+        {
+            Some("consolidate the learned facts")
+        } else {
+            None
+        };
+        if let Some(what) = what {
+            if let Some(axum::extract::ConnectInfo(addr)) = req
+                .extensions()
+                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            {
+                if !crate::keyless_local::allows(false, Some(addr.ip()), req.headers()) {
+                    state.metrics.http_request("unauthenticated", 403);
+                    return (
+                        StatusCode::FORBIDDEN,
+                        crate::json_write::PythonJson(crate::keyless_local::refusal(what)),
+                    )
+                        .into_response();
+                }
+            }
+        }
+    }
     // Handlers that enforce their own authority (Myelin install) read the
     // matched key's scopes; a keyless server's calls carry the full scopes.
     let mut req = req;
@@ -398,15 +434,19 @@ pub async fn auth_and_count(
 
 /// Model discovery: every served id, with the window extensions when the engine
 /// reports a finite one.
-async fn models(
-    State(state): State<Arc<AppState>>,
-) -> axum::response::Response {
-    // `created` is the discovery time of the request
-    // (status_routes.zig:37: the clock read per models call)
-    let created = std::time::SystemTime::now()
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// The discovery entries for `ids`, as the listing and the one-model route
+/// both send them (status_routes.zig:123 `entries`).
+fn discovery_entries(state: &AppState, ids: &[String]) -> Vec<Value> {
+    // `created` is the discovery time of the request
+    // (status_routes.zig:37: the clock read per models call)
+    let created = now_seconds();
     let default_info = tensorfold_engine::Info::default();
     let info = state.engine_info.as_ref().unwrap_or(&default_info);
     let reasoning = state
@@ -437,9 +477,7 @@ async fn models(
         false,
         info.audio.is_some(),
     );
-    let data: Vec<_> = state
-        .model_ids()
-        .iter()
+    ids.iter()
         .map(|id| {
             crate::status_routes::model_value(
                 id,
@@ -449,8 +487,43 @@ async fn models(
                 inputs,
             )
         })
-        .collect();
+        .collect()
+}
+
+/// Model discovery: every served id, with the window extensions when the engine
+/// reports a finite one.
+async fn models(
+    State(state): State<Arc<AppState>>,
+) -> axum::response::Response {
+    let data = discovery_entries(&state, state.model_ids());
     (StatusCode::OK, crate::json_write::PythonJson(json!({"object": "list", "data": data}))).into_response()
+}
+
+/// GET /v1/models/{id}: the listing's entry for a served id or alias,
+/// `raw` percent-decoded; else 404 `model_not_found`
+/// (status_routes.zig:103 `model`).
+fn model_by_id(state: &AppState, raw: &str) -> axum::response::Response {
+    let id = crate::tool_kinds::percent_decode(raw).unwrap_or_else(|| raw.to_string());
+    if let Some(known) = state.model_ids().iter().find(|known| **known == id) {
+        let entry = discovery_entries(state, std::slice::from_ref(known))
+            .into_iter()
+            .next()
+            .unwrap_or(Value::Null);
+        return (StatusCode::OK, crate::json_write::PythonJson(entry)).into_response();
+    }
+    let message = format!(
+        "model {} is not served here",
+        crate::pyrepr::repr(&Value::String(id))
+    );
+    let body = json!({
+        "error": {
+            "message": message,
+            "type": "invalid_request_error",
+            "param": "model",
+            "code": "model_not_found",
+        }
+    });
+    (StatusCode::NOT_FOUND, crate::json_write::PythonJson(body)).into_response()
 }
 
 /// /health: the status line's copy (status_routes.zig:13) — with keys on,

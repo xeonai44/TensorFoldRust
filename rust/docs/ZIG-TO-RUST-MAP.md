@@ -14492,3 +14492,17 @@ Local verification (not the full workspace gate): `cargo test --manifest-path ru
 ## Gate follow-up to the three-thousand-five-hundred-and-thirty-fourth tranche
 
 T2277–T2280 were gated on `port-batch-279` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 279 `test result:` lines, zero `FAILED`, summed 12803 passed / 0 failed / 19 ignored.
+
+
+## Ported (Phase 3, three-thousand-five-hundred-and-sixty-ninth tranche of the synced census -- server keyless destructive guard, model-by-id discovery and HfText EOS/hidden-tools host walks T2357–T2358)
+
+T2357–T2358 (`port-batch-319`, isolated worktree `tf-int319`, based on main `d616e70f2`; ADR-623) ported the server keyless destructive-route guard (`keyless_local.zig:11`/`:23`/`:29`), model-by-id discovery (`routes.rs` fallback `:273` + `model_by_id`/`discovery_entries`) and new host walks for `HfText` EOS policy (`hf_eos_test.zig:6`/`:19`/`:33`) and hidden-tools templates (`hf_hidden_tools_test.zig:6`).
+
+| Upstream Zig | Lines / walks | Rust module | Tests / notes |
+|---|---|---|---|
+| `server/keyless_local.zig`; `keyless_destructive_test.zig:29`, `:53`, `:79` | 40 / 3 walks | `crates/server/src/keyless_local.rs` (new 119 lines; `pub mod keyless_local;`) + `keyless_destructive_walks.rs` (new 138 lines; `#[cfg(test)] mod keyless_destructive_walks;`) | `deleting`, `allows` (keyed bypass, loopback-only, relayed refusal), `refusal`; 3 production walks + 3 lib walks: route wipe names, keyless loopback/relayed rules, keyed scope rules. Labelled: tower probes without `ConnectInfo` treated as direct loopback callers. |
+| `server/models_id_test.zig:33`, `:49`, `:67`, `:86`; `auth_scope.zig:93`, `status_routes.zig:103` | 102 / 4 walks | `crates/server/src/models_id_walks.rs` (new test-only) + `routes.rs` (`model_id`, `model_by_id`, shared `discovery_entries`) | 4/4 mirrored: listing entry by id/alias under `/v1/models/` and `/models/`; raw/escaped/query org-name ids; 404 `model_not_found` naming decoded id; paths ending `/models` list all. Production: percent-decoded lookup and 404 body (`invalid_request_error`, param `model`, code `model_not_found`). |
+| `server/hf_eos_test.zig:6`, `:19`, `:33`; `hf_hidden_tools_test.zig:6` | 75 / 4 walks | `crates/server/src/hf_text_walks.rs` (new 150 lines; `#[cfg(test)] mod hf_text_walks;`) | 4 mirrored host walks over `HfText::load`/`render`: declared EOS ids and missing generation pad; malformed/out-of-vocab refuses with `EOS`; model config EOS and head bound; hidden_tools reaches template and only filters tool block. Labelled: temp dirs created in-process; fixture JSON generation from existing `hf_eos_fixture`. |
+| Audit | — | — | Server src after: 393 files / 186028 lines / 1535 `#[test]` declarations. Gaps: remaining server http/route harness walks, device/GPU/network/checkpoint/codec scopes excluded; concurrent 287/295/298/302/306/316 reserved scopes untouched. |
+
+Local verification (pending final run): strict `cargo clippy -p tensorfold-server --all-targets -- -D warnings` and `cargo test -p tensorfold-server --lib`. No production `unsafe`.
