@@ -615,6 +615,13 @@ pub mod std_options;
 pub mod process_resident;
 pub mod rank_secret_config_probe;
 pub mod deepseek_request;
+pub mod peer_metrics;
+pub mod peer_stop;
+pub mod prompt_only_wait;
 pub mod reply_tool_tail;
+pub mod request_check;
 #[cfg(test)]
 mod late_system_test;
+pub mod embedding_request;
+pub mod embedding_response;
+pub mod response_logprobs;
