@@ -8,9 +8,10 @@
 //! serde_json's default 128-level parser recursion cap stands in for the
 //! 900-level accept bound (the 900-level pre-scan still refuses deeper files,
 //! and the 400-level shallow walk uses 50 levels); the
-//! Qwen2 slow multi-file converter walks (`:348`-`:413`) stay a documented
-//! loader gap; the 2^32-1/2^32-2 id wrap walk (`:464`) is covered by the
-//! parser's `MAX_ID` refusal because the host model never holds such an id.
+//! Qwen2 slow multi-file converter walks (`:348`-`:413`) live in
+//! `tokenizer::open_fallback`'s tests; the 2^32-1/2^32-2 id wrap walk (`:464`)
+//! is covered by the parser's `MAX_ID` refusal because the host model never
+//! holds such an id.
 
 use super::engine::{Error, Kind, Tokenizer, deeper_than};
 use super::trie::MaskWork;
