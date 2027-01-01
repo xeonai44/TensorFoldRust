@@ -285,6 +285,12 @@ impl<F: Snapshots + Send + Clone + 'static> CacheStore for SharedStore<F> {
             .release(id);
         self.sync();
     }
+    fn reborrow(&mut self, serial: u64) -> Option<u64> {
+        self.store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reborrow(serial)
+    }
     fn saved_ptr(&mut self, id: u64) -> *mut core::ffi::c_void {
         let mut g = self.store.lock().unwrap_or_else(|e| e.into_inner());
         CacheStore::saved_ptr(&mut *g, id)
