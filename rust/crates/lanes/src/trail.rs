@@ -56,17 +56,26 @@ pub fn mode_name(m: Option<Mode>) -> Value<'static> {
 
 /// Fill in queued draws' tokens where the recorder reads them: the end of an
 /// admission or a step. Upstream: `trail.zig:34  pub fn resolve`.
+///
+/// A missing field is refused, not swallowed; the queued draws stay until
+/// every field is filled, as upstream's `try log.set` inside the loop does.
 pub fn resolve(e: &mut Engine<'_>) -> Result<(), Error> {
     if e.log.is_none() {
         return Ok(());
     }
-    let unread: Vec<(usize, u64)> = e.unread.drain(..).map(|u| (u.event, u.handle)).collect();
-    for (event, handle) in unread {
+    let mut filled = 0usize;
+    while filled < e.unread.len() {
+        let (event, handle) = {
+            let u = &e.unread[filled];
+            (u.event, u.handle)
+        };
         let token = e.backend.read(handle)?;
         if let Some(log) = &mut e.log {
-            log.set(event, "token", Value::Int(token as i64)).ok();
+            log.set(event, "token", Value::Int(token as i64))?;
         }
+        filled += 1;
     }
+    e.unread.clear();
     Ok(())
 }
 

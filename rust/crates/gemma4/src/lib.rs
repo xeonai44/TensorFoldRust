@@ -9,6 +9,8 @@ pub mod attention_backward;
 pub mod attention_backward_reference;
 pub mod backend;
 pub mod config;
+pub mod cuda_argmax;
+pub mod cuda_forward_host;
 pub mod contracts;
 pub mod cuda_affine;
 pub mod cuda_assistant_weights;
