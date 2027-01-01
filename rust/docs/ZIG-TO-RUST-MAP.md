@@ -14510,3 +14510,16 @@ Local verification (not the full workspace gate): `cargo test -p tensorfold-qwen
 ## Gate follow-up to the three-thousand-five-hundred-and-thirty-fifth tranche
 
 T2279–T2280 were gated on `port-batch-280` with `RUST_TEST_THREADS=8`: all four gate commands exited 0 (`cargo test --workspace --no-fail-fast`, strict all-target clippy, `cargo check --workspace`, `cargo doc --workspace --no-deps`). Test log: 278 `test result:` lines, zero `FAILED`, summed 12793 passed / 0 failed / 19 ignored.
+
+
+## Ported (Phase 3, three-thousand-five-hundred-and-fifty-seventh tranche of the synced census -- server cache-flush response and logprob-parts projection host walks T2331–T2332)
+
+T2331–T2332 (`port-batch-306`, isolated worktree `tf-int306`, based on main `3a51f60a4`; ADR-610) ported server cache-flush response host walks and the two feasible logprob-parts projection walks (`logprob_parts_test.zig:203`/`:211`) against the already-ported `logprob_parts::project` and `tool_parse::parse` seams.
+
+| Upstream Zig | Lines / walks | Rust module | Tests / notes |
+|---|---|---|---|
+| `server/cache_flush_test.zig` response/error/usage host walks | host subset | `crates/server/src/cache_flush_walks.rs` (new 273 lines; `#[cfg(test)] mod cache_flush_walks;`) | 8 mirrored host walks over cache-flush response bodies, refusals and usage accounting. Labelled: in-process fixtures. |
+| `server/logprob_parts_test.zig:203`, `:211` | 2 feasible walks | `crates/server/src/logprob_parts_walks.rs` (new 213 lines; `#[cfg(test)] mod logprob_parts_walks;`) | 2 walks: repeated reasoning/answer entries (`:203`) and call past `parallel_tool_calls=false` (`:211`), over `logprob_parts::project`/`tool_parse::parse`. Production fix: `layout` locates the answer as a suffix so repeated text takes the answer's own entries. Labelled: fixture tokenizer/rows constructed in place; `:203` calls `project` directly. |
+| Audit | — | — | Remaining nine fixture-engine `logprob_parts_test` walks need product route wiring; `responses_translate.rs` reserved. Server src after: 391 files / 185899 lines / 1530 `#[test]` declarations; whole server crate 391/185899/1530. Gaps: host-only; device/GPU/network/checkpoint/codec scopes excluded. |
+
+Local verification (not the full workspace gate): `cargo test -p tensorfold-server --lib logprob_parts` = 6 passed; `cache_flush` = 8 passed; strict `cargo clippy -p tensorfold-server --all-targets -- -D warnings` clean; concurrent 287/295/298/302/316 scopes untouched.
