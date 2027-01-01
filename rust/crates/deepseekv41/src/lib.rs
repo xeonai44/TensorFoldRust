@@ -181,6 +181,11 @@ pub mod triton_call;
 pub mod aot_host;
 pub mod prefill_heads_check;
 pub mod world3_emit_host;
+pub mod metal_admission_host;
+pub mod prompt_cone;
+
+#[cfg(test)]
+mod published_admission_walks;
 
 #[cfg(test)]
 mod logprob_lanes_test;
