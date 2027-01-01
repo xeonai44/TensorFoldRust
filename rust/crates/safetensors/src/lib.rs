@@ -14,8 +14,11 @@
 pub mod dtype;
 pub mod safetensors;
 
+#[cfg(test)]
+mod security_test;
+
 pub use dtype::DType;
 pub use safetensors::{
-    header_size, parse_header, parse_header_options, parse_header_prefix, Entry, Error, Header, HeaderEntry,
-    ParseOptions, SafeTensors, Tensor, Unsupported, MAX_HEADER_BYTES, MAX_RANK,
+    header_size, parse_header, parse_header_options, parse_header_prefix, parse_header_prefixes, Entry, Error, Header,
+    HeaderEntry, ParseOptions, SafeTensors, Tensor, Unsupported, MAX_HEADER_BYTES, MAX_RANK,
 };

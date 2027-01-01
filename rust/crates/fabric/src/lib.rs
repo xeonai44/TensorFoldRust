@@ -17,6 +17,7 @@ pub mod frames;
 pub mod layout;
 pub mod link_fake;
 pub mod mailbox;
+pub mod mailbox_host;
 pub mod mailbox_layout;
 pub mod mcdma;
 pub mod mcdma_abi;
