@@ -79,6 +79,7 @@ pub mod looped_identity;
 pub mod looped_memory;
 pub mod looped_schedule;
 pub mod cuda_dspine_config;
+pub mod cuda_dspine_weights;
 pub mod cuda_explain;
 pub mod explain;
 pub mod cuda_attention;
