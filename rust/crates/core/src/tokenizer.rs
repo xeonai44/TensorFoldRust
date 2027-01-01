@@ -9,17 +9,31 @@
 //! every qualified model's tokenizer.json before the first engine lands; if any drift
 //! appears, the hand-rolled port becomes the fallback and the crate goes.
 
+pub mod engine;
+#[cfg(test)]
+mod engine_test;
+pub mod engine_norm_data;
 pub mod eos;
+#[cfg(test)]
+mod eos_policy_walks;
 pub mod fast_bpe;
 pub mod fast_bpe_parallel;
 pub mod fast_split;
+pub mod followups;
 pub mod identity;
+pub mod masked_host;
 pub mod memo;
+pub mod model;
+pub mod nfkd_data;
+pub mod qwen2_loader;
 pub mod regex;
+pub mod steps;
 pub mod tiktoken;
 pub mod trie;
 pub mod unicode;
 pub mod unicode_data;
+pub mod unicode_normalize;
+pub mod unicode_normalize_data;
 
 use std::path::{Path, PathBuf};
 

@@ -57,6 +57,33 @@ pub fn plan(images: &[PromptImage], from: u32) -> Result<Vec<Span>, Error> {
     Ok(out)
 }
 
+/// Why a row buffer cannot be sized.
+/// Upstream: `rows.zig:42  error.ImageRows`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowsError {
+    ImageRows,
+}
+
+impl std::fmt::Display for RowsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ImageRows")
+    }
+}
+
+impl std::error::Error for RowsError {}
+
+/// Bytes a bf16 `[limit, hidden]` row buffer takes; zero or overflowing geometry refuses.
+/// Upstream: `rows.zig:42  Rows.init` (limit == 0 or hidden == 0, checked `limit * hidden * 2`).
+pub fn buffer_bytes(limit: u32, hidden: usize) -> Result<usize, RowsError> {
+    if limit == 0 || hidden == 0 {
+        return Err(RowsError::ImageRows);
+    }
+    let elements = (limit as usize)
+        .checked_mul(hidden)
+        .ok_or(RowsError::ImageRows)?;
+    elements.checked_mul(2).ok_or(RowsError::ImageRows)
+}
+
 /// Bytes a pass's rows of `n` take in a bf16 buffer `hidden` wide.
 /// Upstream: `rows.zig:34  Rows.bytes`.
 #[must_use]

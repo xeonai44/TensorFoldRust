@@ -51,7 +51,11 @@ pub mod block;
 pub mod block_admission;
 pub mod block_calls;
 pub mod block_prefill;
+pub mod block_emit_host;
+pub mod block_prefill_emit_host;
+pub mod prefill_heads_emit;
 pub mod branches;
+pub mod branches_install;
 pub mod calls_check;
 pub mod gm2pf;
 pub mod layer_hash;
@@ -167,6 +171,10 @@ pub mod forward_prefill;
 pub mod metal_tree;
 pub mod metal_dspark_host;
 pub mod metal_prompt_scratch;
+pub mod triton_call;
+pub mod aot_host;
+pub mod prefill_heads_check;
+pub mod world3_emit_host;
 
 #[cfg(test)]
 mod logprob_lanes_test;
