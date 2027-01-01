@@ -46,6 +46,10 @@ pub enum OpenReach {
     Head,
 }
 
+/// A host environment lookup (`TF_SHARED_PRICE_LOG`), an injectable seam so
+/// tests never mutate the process environment.
+pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// Upstream: `engine.zig:27  pub const Engine`.
 pub struct Engine<'a> {
     pub cfg: &'a Config,
@@ -64,6 +68,9 @@ pub struct Engine<'a> {
     /// `TF_SHARED_PRICE_LOG`, read at the first priced shared round
     /// (`price_log.zig`).
     pub price_log: Option<bool>,
+    /// A host environment lookup seam (`price_log::enabled`); None reads the
+    /// process environment. Keeps tests from mutating process state.
+    pub env: Option<EnvLookup<'a>>,
     /// Preemption queue and counters (`preempt.zig State`).
     pub preempt: crate::preempt::State,
     pub rule: Rule,
@@ -126,6 +133,7 @@ impl<'a> Engine<'a> {
             grammar_round: tensorfold_engine::grammar_time::Round::default(),
             late: crate::late_draft::State::default(),
             price_log: None,
+            env: None,
             preempt: crate::preempt::State::default(),
             rule,
             live: Vec::new(),

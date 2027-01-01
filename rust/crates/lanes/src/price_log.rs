@@ -25,7 +25,12 @@ pub fn enabled(e: &mut Engine<'_>) -> Result<bool, Error> {
     if let Some(on) = e.price_log {
         return Ok(on);
     }
-    let on = tensorfold_core::environment_read::read::<bool>(NAME, false)
+    let lookup = e.env;
+    let raw = match lookup {
+        Some(get) => get(NAME),
+        None => std::env::var(NAME).ok(),
+    };
+    let on = tensorfold_core::environment_read::value::<bool>(NAME, raw.as_deref(), false)
         .map_err(|_| Error::InvalidEnvironment)?;
     e.price_log = Some(on);
     if on {

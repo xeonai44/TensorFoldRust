@@ -1089,8 +1089,24 @@ impl<'a> Backend for Drafted<'a> {
         self.drafter.chances(s, out)
     }
 
-    fn tree(&mut self, _s: *mut Stream<'_>) -> Result<Option<Held>, Error> {
-        Ok(None)
+    /// A drafter-grown tree's drafts and parents, or none (`drafted.zig:446`
+    /// fn tree): refused while the lane's fillers stand, and its first token
+    /// kept until a verify carries it.
+    fn tree(&mut self, s: *mut Stream<'_>) -> Result<Option<Held>, Error> {
+        let Some(lane) = self.lanes.get(&(s as usize)) else {
+            return Ok(None);
+        };
+        if lane.filler > 0 {
+            return Ok(None);
+        }
+        let Some(grown) = self.drafter.tree(s)? else {
+            return Ok(None);
+        };
+        let first = grown.tokens.as_ref().and_then(|t| t.first().copied());
+        if let Some(lane) = self.lanes.get_mut(&(s as usize)) {
+            lane.tree_first = first;
+        }
+        Ok(Some(grown))
     }
 
     fn alternatives(

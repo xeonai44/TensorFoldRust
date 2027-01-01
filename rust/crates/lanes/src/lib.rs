@@ -535,6 +535,12 @@ mod prompt_cache_newest_walks;
 #[cfg(test)]
 mod lane_host_admit_requeue_test;
 #[cfg(test)]
+mod drafted_host_fixtures;
+#[cfg(test)]
+mod root_copy_drafted_walks_test;
+#[cfg(test)]
+mod price_log_shared_walks_test;
+#[cfg(test)]
 mod lane_host_kept_borrow_walks;
 #[cfg(test)]
 mod lane_host_backend_why_test;
