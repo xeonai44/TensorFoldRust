@@ -32,6 +32,25 @@ pub enum Admission {
     Conversion,
 }
 
+/// Where files switch to shared pieces and how big a piece is.
+///
+/// Upstream: `pull.zig:25  pub const Sizes` (the admission field is passed
+/// separately here as [`Admission`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sizes {
+    pub threshold: u64,
+    pub piece: u64,
+}
+
+impl Default for Sizes {
+    fn default() -> Sizes {
+        Sizes {
+            threshold: crate::pull_parts::THRESHOLD,
+            piece: crate::pull_parts::PIECE,
+        }
+    }
+}
+
 /// A ref publication or revocation refusal.
 ///
 /// Upstream: `error.BadRevision` plus the directory's own I/O.
@@ -98,7 +117,32 @@ pub fn run_with_admission(
     spec: &str,
     admission: Admission,
 ) -> u8 {
-    match try_run(out, env, cache_override, spec, admission) {
+    run_with_sizes_admission(out, env, cache_override, spec, admission, Sizes::default())
+}
+
+/// Like [`run_with`] with explicit piece thresholds.
+///
+/// Upstream: `pull.zig:81  pub fn runWith` taking `Sizes`.
+#[allow(dead_code)] // public lib API exercised by integration walks; the binary uses `run_with`
+pub fn run_with_sizes(
+    out: &mut dyn Write,
+    env: Option<&EnvMap>,
+    cache_override: Option<&str>,
+    spec: &str,
+    sizes: Sizes,
+) -> u8 {
+    run_with_sizes_admission(out, env, cache_override, spec, Admission::Inference, sizes)
+}
+
+fn run_with_sizes_admission(
+    out: &mut dyn Write,
+    env: Option<&EnvMap>,
+    cache_override: Option<&str>,
+    spec: &str,
+    admission: Admission,
+    sizes: Sizes,
+) -> u8 {
+    match try_run(out, env, cache_override, spec, admission, sizes) {
         Ok(code) => code,
         Err(e) => {
             let _ = writeln!(out, "{}", e.message);
@@ -124,6 +168,7 @@ fn try_run(
     cache_override: Option<&str>,
     spec: &str,
     admission: Admission,
+    sizes: Sizes,
 ) -> Result<u8, PullError> {
     let (repo, revision) = match spec.find('@') {
         Some(i) => (&spec[..i], &spec[i + 1..]),
@@ -223,7 +268,7 @@ fn try_run(
             let _ = fs::remove_file(&blob_path);
         }
         let url = format!("{}/{}/resolve/{}/{}", endpoint, repo, sha, entry.path);
-        if entry.sha256.is_some() && entry.size >= crate::pull_parts::THRESHOLD {
+        if entry.sha256.is_some() && entry.size >= sizes.threshold {
             // The pieces land in a staging file beside the blob
             // (pull.zig:101's ".ranges")
             let staged = format!("{}.ranges", blob_path.display());
@@ -243,7 +288,7 @@ fn try_run(
             .map_err(|message| err(format!("  {}: {}", entry.path, message)))?;
         link_into_snapshot(&snapshot_dir, &entry.path, &entry.blob).map_err(err)?;
     }
-    if !fetch_big(out, big, &blobs_dir, &snapshot_dir)? {
+    if !fetch_big(out, big, &blobs_dir, &snapshot_dir, sizes.piece)? {
         return Ok(1);
     }
     publish_refs(&refs_dir, revision, &sha).map_err(refs_error)?;
@@ -278,6 +323,7 @@ fn fetch_big(
     big: Vec<Big>,
     blobs_dir: &std::path::Path,
     snapshot_dir: &std::path::Path,
+    piece: u64,
 ) -> Result<bool, PullError> {
     if big.is_empty() {
         return Ok(true);
@@ -290,7 +336,7 @@ fn fetch_big(
             size: b.entry.size,
         })
         .collect();
-    if let Err(problem) = crate::pull_parts::fetch(files, crate::pull_parts::PIECE, Some(out)) {
+    if let Err(problem) = crate::pull_parts::fetch(files, piece, Some(out)) {
         match problem {
             // The hub sent whole files: one stream each (pull.zig:122)
             crate::pull_parts::FetchError::RangeUnsupported => {
@@ -300,7 +346,7 @@ fn fetch_big(
                         path: b.staged.clone(),
                         size: b.entry.size,
                     };
-                    crate::pull_parts::discard(&file, crate::pull_parts::PIECE);
+                    crate::pull_parts::discard(&file, piece);
                     download_retrying(&b.url, blobs_dir, out, &b.entry)
                         .map_err(|message| err(format!("  {}: {}", b.entry.path, message)))?;
                     link_into_snapshot(snapshot_dir, &b.entry.path, &b.entry.blob)
@@ -334,9 +380,9 @@ fn fetch_big(
             Err(_) => false,
         };
         if !matches {
-            crate::pull_parts::discard(&file, crate::pull_parts::PIECE);
+            crate::pull_parts::discard(&file, piece);
             let one = vec![file.clone()];
-            crate::pull_parts::fetch(one, crate::pull_parts::PIECE, Some(out))
+            crate::pull_parts::fetch(one, piece, Some(out))
                 .map_err(|problem| match problem {
                     crate::pull_parts::FetchError::RangeUnsupported => err(format!(
                         "  {}: the hub stopped answering ranges",
@@ -356,7 +402,7 @@ fn fetch_big(
                 Err(_) => false,
             };
             if !again {
-                crate::pull_parts::discard(&file, crate::pull_parts::PIECE);
+                crate::pull_parts::discard(&file, piece);
                 return Err(err(format!(
                     "  {}: the bytes do not match the hub's sha256 twice; refusing",
                     b.entry.path
@@ -372,7 +418,7 @@ fn fetch_big(
             "  {}: {:.2} MiB in {} pieces",
             b.entry.path,
             b.entry.size as f64 / (1 << 20) as f64,
-            crate::pull_parts::count(b.entry.size, crate::pull_parts::PIECE)
+            crate::pull_parts::count(b.entry.size, piece)
         );
         link_into_snapshot(snapshot_dir, &b.entry.path, &b.entry.blob).map_err(err)?;
     }
