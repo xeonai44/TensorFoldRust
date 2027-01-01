@@ -107,6 +107,7 @@ pub mod lane_host_status;
 pub mod lane_host_progress;
 pub mod lane_host_warm;
 pub mod lane_host_rows;
+mod lane_host_kept_state;
 pub mod comb;
 pub mod config;
 pub mod depth;
@@ -529,9 +530,18 @@ pub mod drafter_depth_sweep;
 pub mod draft_sources;
 pub mod prompt_cache_report;
 pub mod rows_startup_corpus;
+pub mod cache_why_event;
 #[cfg(test)]
 mod fill_walks;
 #[cfg(test)]
 mod prompt_cache_newest_walks;
 #[cfg(test)]
 mod lane_host_admit_requeue_test;
+#[cfg(test)]
+mod lane_host_kept_borrow_walks;
+#[cfg(test)]
+mod lane_host_backend_why_test;
+#[cfg(test)]
+mod lane_host_stale_walks;
+#[cfg(test)]
+mod recall_store_walks;

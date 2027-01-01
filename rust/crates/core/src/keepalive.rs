@@ -55,6 +55,10 @@ pub struct Keepalive {
     /// holds the raw target for the same reason)
     #[allow(dead_code)]
     target: Arc<dyn Fn() + Send + Sync>,
+    /// the optional probe committed each interval while a request runs
+    /// (upstream `Target.probe`, keepalive.zig:10)
+    #[allow(dead_code)]
+    probe: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Keepalive {
@@ -62,6 +66,17 @@ impl Keepalive {
     /// `stop` (upstream keepalive.zig:26 start — the port's target is
     /// owned, so the outliving is the Arc's).
     pub fn start(target: Arc<dyn Fn() + Send + Sync>, window: Duration) -> Keepalive {
+        Self::start_with_probe(target, None, window)
+    }
+
+    /// Starts the ticker with an optional probe committed each interval while
+    /// a request runs (upstream `Target.probe`, keepalive.zig:10 and the loop
+    /// at keepalive.zig:63).
+    pub fn start_with_probe(
+        target: Arc<dyn Fn() + Send + Sync>,
+        probe: Option<Arc<dyn Fn() + Send + Sync>>,
+        window: Duration,
+    ) -> Keepalive {
         let window_ns = window.as_nanos().min(i64::MAX as u128) as i64;
         let busy = Arc::new(AtomicU32::new(0));
         let idle_since = Arc::new(AtomicI64::new(now_ns()));
@@ -72,13 +87,15 @@ impl Keepalive {
         let stopped = Arc::new(AtomicBool::new(false));
         let thread_stopped = Arc::clone(&stopped);
         let thread_target = Arc::clone(&target);
+        let thread_probe = probe.clone();
         let thread = std::thread::Builder::new()
             .name("keepalive".to_string())
             .spawn(move || {
                 loop {
                     // upstream's loop (keepalive.zig:63): sleep the live
-                    // interval, then a due tick; stop takes effect at the
-                    // next wake
+                    // interval, then a due tick; while a request runs a
+                    // target with a probe commits the probe; stop takes
+                    // effect at the next wake
                     if thread_stopped.load(Ordering::Acquire) {
                         break;
                     }
@@ -92,6 +109,10 @@ impl Keepalive {
                         && now_ns() - thread_idle_since.load(Ordering::Acquire) <= window_ns;
                     if due {
                         thread_target();
+                    } else if thread_busy.load(Ordering::Acquire) > 0 {
+                        if let Some(probe) = &thread_probe {
+                            probe();
+                        }
                     }
                 }
             })
@@ -104,6 +125,7 @@ impl Keepalive {
             stopped,
             thread,
             target,
+            probe,
         }
     }
 
@@ -138,6 +160,12 @@ impl Keepalive {
         }
         self.busy.load(Ordering::Acquire) == 0
             && at - self.idle_since.load(Ordering::Acquire) <= self.window_ns
+    }
+
+    /// Whether the interval's probe is due: a request runs and the target has
+    /// one (upstream keepalive.zig:55 probing).
+    pub fn probing(&self) -> bool {
+        self.probe.is_some() && self.busy.load(Ordering::Acquire) > 0
     }
 
     /// Stops the thread. Call before the engine's queue goes away
@@ -257,6 +285,7 @@ mod tests {
             stopped: Arc::new(AtomicBool::new(false)),
             thread: None,
             target: no_target,
+            probe: None,
         };
         assert!(k.due(1100)); // inside the window
         assert!(!k.due(1101)); // past it

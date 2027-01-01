@@ -638,6 +638,8 @@ pub fn step(h: &Arc<LaneHost>, at: usize) -> u64 {
         Some(job) => Arc::clone(job),
         None => return u64::MAX,
     };
+    // a first call's kept state borrowed again first: its rows are counted from what it resumes
+    crate::lane_host_kept_state::reborrow(h, &job);
     let before = remaining_job(h, &job);
     let taken = took(h, at);
     fill_at(h, taken);
@@ -664,6 +666,8 @@ pub fn long_step(h: &Arc<LaneHost>, at: usize) -> u64 {
         Some(job) => Arc::clone(job),
         None => return u64::MAX,
     };
+    // as step's: its share and srpt read the rows it has left after it
+    crate::lane_host_kept_state::reborrow(h, &job);
     let remaining_rows = remaining_job(h, &job);
     let share = h.share();
     // an engine default shares only while the prompt has the threshold's rows left; the flag shares every long prompt
