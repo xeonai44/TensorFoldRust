@@ -555,3 +555,11 @@ mod lane_host_backend_why_test;
 mod lane_host_stale_walks;
 #[cfg(test)]
 mod recall_store_walks;
+#[cfg(test)]
+mod comb_target_walks;
+#[cfg(test)]
+mod depth_rule_walks;
+#[cfg(test)]
+mod fill_trim_walks;
+#[cfg(test)]
+mod stream_guard_walks;
