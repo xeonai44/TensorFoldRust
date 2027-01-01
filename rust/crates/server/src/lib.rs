@@ -620,3 +620,6 @@ pub mod prompt_only_wait;
 pub mod request_check;
 #[cfg(test)]
 mod late_system_test;
+pub mod embedding_request;
+pub mod embedding_response;
+pub mod response_logprobs;

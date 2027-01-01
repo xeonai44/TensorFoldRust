@@ -109,18 +109,33 @@ impl<'de> Deserialize<'de> for UniqueObject {
 /// [`Error::UnsupportedDtype`], or the file's and JSON's own errors.
 pub fn parse_file(dir: &Path, file: &str, list: &mut Vec<Tensor>) -> Result<(), Error> {
     let path = dir.join(file);
-    let bytes = std::fs::read(&path)?;
-    let file_size = bytes.len() as u64;
-    if bytes.len() < 8 {
-        return Err(Error::InvalidSafetensors);
-    }
-    let hlen = u64::from_le_bytes(bytes[0..8].try_into().expect("eight bytes"));
+    // Stream only the header: the tensor bodies stay on disk for
+    // `read_bytes`, matching `tfq3_encode_safetensors.zig:21-40`'s bounded
+    // live allocation instead of loading a whole shard into memory.
+    let mut f = std::fs::File::open(&path)?;
+    let file_size = f.metadata()?.len();
+    let mut lb = [0u8; 8];
+    f.read_exact(&mut lb).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::UnexpectedEof {
+            Error::InvalidSafetensors
+        } else {
+            Error::Io(e)
+        }
+    })?;
+    let hlen = u64::from_le_bytes(lb);
     let data_base = add(8, hlen)?;
     if hlen == 0 || hlen > (64 << 20) || data_base > file_size {
         return Err(Error::InvalidSafetensors);
     }
-    let hbytes = &bytes[8..][..hlen as usize];
-    let UniqueObject(obj) = serde_json::from_slice(hbytes)?;
+    let mut hbytes = vec![0u8; hlen as usize];
+    f.read_exact(&mut hbytes).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::UnexpectedEof {
+            Error::InvalidSafetensors
+        } else {
+            Error::Io(e)
+        }
+    })?;
+    let UniqueObject(obj) = serde_json::from_slice(&hbytes)?;
     for (k, v) in &obj {
         if k == "__metadata__" {
             if !v.is_object() {
