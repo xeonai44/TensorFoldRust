@@ -17,3 +17,6 @@ pub mod runtime_head;
 pub mod selector;
 pub mod session;
 pub mod weights;
+
+#[cfg(test)]
+mod absorb_batch_walks;
