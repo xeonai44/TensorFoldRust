@@ -78,6 +78,7 @@ pub mod cache_modes;
 pub mod cost_cache;
 pub mod cost_rule;
 pub mod lane_host;
+pub mod lane_host_health;
 pub mod lane_stream;
 pub mod lane_host_grammar;
 pub mod lane_host_admit;
@@ -90,6 +91,7 @@ pub mod lane_host_memory;
 pub mod lane_host_myelin;
 pub mod lane_prompt_only;
 pub mod lane_prompt_complete;
+pub mod lane_prompt_metadata;
 pub mod lane_host_explore_host;
 pub mod lane_thread;
 pub mod lane_host_prefix;
@@ -532,3 +534,5 @@ mod fill_walks;
 mod prompt_cache_newest_walks;
 #[cfg(test)]
 mod lane_host_admit_requeue_test;
+#[cfg(test)]
+mod prompt_cache_status_walks;
