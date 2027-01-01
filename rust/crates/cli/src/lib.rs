@@ -50,6 +50,7 @@ pub mod catalog;
 pub mod resident;
 pub mod tune;
 pub mod hub;
+pub mod hub_dirs;
 pub mod journal_log;
 pub mod journal_show;
 pub mod pull_auth;
