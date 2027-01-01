@@ -6,13 +6,17 @@
 //! Metal forward/kernels/model/weights, image resampling (float torch antialias weights
 //! not exposed by core picture_resample) and container decoding are not part of this slice.
 
+pub mod backend_host;
 pub mod budget;
 pub mod config;
 pub mod forward_host;
 pub mod image;
+pub mod model_host;
+pub mod residency;
 pub mod snapshot;
 pub mod tensor_shape;
 pub mod vision_host;
+pub mod weights_host;
 
 /// The family root (upstream `step5.zig`, 18 lines): aggregation of the host
 /// modules and their tests. `weights`, `Model` (`model.zig`), `forward`,

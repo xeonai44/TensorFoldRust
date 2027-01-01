@@ -43,6 +43,9 @@ pub mod draft_prior;
 pub mod draw;
 pub mod forward;
 pub mod host;
+pub mod memory_adapter;
+pub mod prefill;
+pub mod twin;
 pub mod cuda_sm110;
 pub mod cuda_geometry;
 pub mod cuda_rope;
@@ -76,6 +79,7 @@ pub mod looped_memory;
 pub mod looped_schedule;
 pub mod cuda_dspine_config;
 pub mod cuda_explain;
+pub mod explain;
 pub mod cuda_attention;
 pub mod cuda_bytehinge;
 pub mod hip_costs;
@@ -134,9 +138,14 @@ pub mod cuda_expert_pack;
 pub mod cuda_pocket;
 pub mod cuda_prefix;
 pub mod cuda_exl3_admit;
+pub mod cuda_exl3_load;
+pub mod model_pack;
+pub mod paged_layout;
 
 #[cfg(test)]
 mod cuda_modelopt_moe_test;
+#[cfg(test)]
+mod explain_test;
 #[cfg(test)]
 mod mesh_decl_test;
 #[cfg(test)]
