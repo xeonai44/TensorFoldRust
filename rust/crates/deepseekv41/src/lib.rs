@@ -189,6 +189,8 @@ pub mod metal_admission_host;
 pub mod prompt_cone;
 #[cfg(test)]
 mod published_admission_walks;
+#[cfg(test)]
+mod weights_exl3_walks;
 
 #[cfg(test)]
 mod logprob_lanes_test;

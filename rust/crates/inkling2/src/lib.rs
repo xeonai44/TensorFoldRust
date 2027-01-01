@@ -59,6 +59,7 @@ pub mod hip_loop;
 pub mod hip_experts;
 pub mod nvfp4_dense;
 pub mod metal;
+pub mod dense_units_plan;
 pub mod hip_native;
 pub mod vision;
 pub mod ops;
