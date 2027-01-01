@@ -11,3 +11,7 @@ tensorfold-lanes = { path = "../lanes" }
 tensorfold-core = { path = "../core" }
 serde_json.workspace = true
 sha2.workspace = true
+
+[dev-dependencies]
+tensorfold-cluster = { path = "../cluster" }
+tensorfold-fabric = { path = "../fabric" }

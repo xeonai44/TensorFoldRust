@@ -616,3 +616,6 @@ pub mod process_resident;
 pub mod rank_secret_config_probe;
 #[cfg(test)]
 mod late_system_test;
+pub mod embedding_request;
+pub mod embedding_response;
+pub mod response_logprobs;
