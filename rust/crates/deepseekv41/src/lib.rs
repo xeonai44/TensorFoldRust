@@ -183,3 +183,5 @@ pub mod world3_emit_host;
 mod logprob_lanes_test;
 #[cfg(test)]
 mod world3;
+pub mod run_meta;
+pub mod session_options;
