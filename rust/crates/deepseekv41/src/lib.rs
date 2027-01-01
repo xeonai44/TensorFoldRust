@@ -181,10 +181,18 @@ pub mod triton_call;
 pub mod aot_host;
 pub mod prefill_heads_check;
 pub mod world3_emit_host;
+pub mod env_startup_extra_host;
 
 #[cfg(test)]
 mod logprob_lanes_test;
 #[cfg(test)]
 mod world3;
+<<<<<<< HEAD
 pub mod run_meta;
 pub mod session_options;
+=======
+#[cfg(test)]
+mod session_restore_identity_test;
+#[cfg(test)]
+mod session_residency_test;
+>>>>>>> port-batch-301
