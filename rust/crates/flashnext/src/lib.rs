@@ -27,6 +27,8 @@ pub mod readout_fused;
 pub mod ane_contract_math;
 pub mod ane_policy;
 pub mod batch_meta;
+#[cfg(test)]
+mod batch_meta_walks;
 pub mod batch_budget;
 pub mod call_log;
 pub mod generated_sources;
@@ -131,6 +133,8 @@ pub mod index;
 pub mod living;
 #[cfg(target_os = "macos")]
 pub mod lane_w;
+#[cfg(target_os = "macos")]
+pub mod admission_host;
 #[cfg(target_os = "macos")]
 pub mod load_admission;
 pub mod load_prefix;
