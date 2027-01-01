@@ -43,3 +43,5 @@ pub mod widths;
 pub mod xpu_config;
 pub mod xpu_dev;
 pub mod xpu_ple_check;
+#[cfg(test)]
+mod attention_backward_alias_walk;

@@ -105,3 +105,5 @@ mod shared_kernels_test;
 mod exl3_swiglu_rot_test;
 #[cfg(test)]
 mod dflash2_tree_gumbel_test;
+#[cfg(test)]
+mod prefill_host_walks;
