@@ -89,6 +89,8 @@ pub mod exlr8_pack;
 pub mod exlr8_release;
 pub mod exlr8_jobs_contract;
 pub mod exlr8_runtime;
+#[cfg(test)]
+mod exlr8_walks;
 #[cfg(target_os = "macos")]
 pub mod limits_sources;
 #[cfg(target_os = "macos")]

@@ -16,6 +16,8 @@ pub mod attention_range;
 pub mod attention_ref;
 pub mod atomic_file;
 pub mod audio;
+#[cfg(test)]
+mod audit_ckpt_regressions_test;
 pub mod wav;
 pub mod benchmark_info;
 #[cfg(target_os = "macos")]
@@ -210,6 +212,10 @@ pub mod mapped_tables;
 pub mod modelopt;
 pub use crate::modelopt_part as part;
 pub mod modelopt_part;
+#[cfg(test)]
+mod modelopt_walks;
+#[cfg(test)]
+mod keepalive_probe_test;
 pub mod moe_ref;
 #[cfg(target_os = "macos")]
 pub mod moe_route;
@@ -284,8 +290,6 @@ mod lora_merge_dir_test;
 mod lora_fold_test;
 #[cfg(test)]
 mod lora_vectors_test;
-#[cfg(test)]
-mod audit_ckpt_regressions_test;
 #[cfg(all(test, target_os = "macos"))]
 mod fsr_components_test;
 #[cfg(test)]
