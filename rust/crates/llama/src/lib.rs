@@ -2,6 +2,7 @@
 
 pub mod budget;
 pub mod config;
+pub mod config_dir;
 pub mod drafter;
 pub mod state;
 pub mod exact;

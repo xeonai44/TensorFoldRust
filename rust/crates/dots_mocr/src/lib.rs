@@ -16,4 +16,5 @@ pub mod hip_plan;
 pub mod hip_weights;
 pub mod image;
 pub mod ocr;
+pub mod tower_pad;
 pub mod weights;
