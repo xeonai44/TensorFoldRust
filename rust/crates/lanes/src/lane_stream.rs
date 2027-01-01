@@ -395,6 +395,7 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
             };
             j.entry = l.entry;
             j.kept0 = kept0;
+            j.why = l.why;
             j.marks = l.marks.clone();
             if !l.marks.is_empty() || l.entry.is_some() {
                 let marks: &'static [u32] = Box::leak(l.marks.into_boxed_slice());

@@ -52,6 +52,7 @@ pub mod config;
 pub mod constraint_state;
 pub mod constraint_run;
 pub mod cuda_config;
+pub mod cuda_graph_tail;
 pub mod cuda_kv_arena;
 pub mod cuda_kv_lanes;
 pub mod cuda_modelopt_experts;
@@ -61,6 +62,7 @@ pub mod cuda_widths;
 pub mod cuda_zero_slice;
 pub mod cuda_window_graph;
 pub mod cuda_prompt_wt;
+pub mod cuda_pocket_host;
 pub mod cuda_head;
 pub mod cuda_heads;
 pub mod cuda_pages;
@@ -151,6 +153,8 @@ pub mod prefill;
 pub mod prefill_driver;
 #[cfg(test)]
 mod prefill_host_walks;
+#[cfg(test)]
+mod cleanup_host_walks;
 pub mod prefill_metal_host;
 #[cfg(target_os = "macos")]
 pub mod prompt;
@@ -235,3 +239,6 @@ pub(crate) fn engine_mach_now() -> u64 {
         0
     }
 }
+
+#[cfg(test)]
+mod prefill_eos_walk;
