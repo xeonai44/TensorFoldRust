@@ -285,6 +285,12 @@ mod lora_fold_test;
 #[cfg(test)]
 mod lora_vectors_test;
 #[cfg(test)]
+mod audit_ckpt_regressions_test;
+#[cfg(all(test, target_os = "macos"))]
+mod fsr_components_test;
+#[cfg(test)]
+mod nvfp4_fixture_test;
+#[cfg(test)]
 mod lora_gate_test;
 #[cfg(test)]
 mod lora_quantizer_test;
