@@ -213,3 +213,6 @@ pub mod prefill_steps;
 /// Pipelined prompt flights: cuts, one-chunk lookahead, landing and forget
 /// (upstream prompt_flight.zig).
 pub mod prompt_flight;
+/// Host predicates for decode attention and Bolt's dense head
+/// (upstream decode_attention.zig / weights_bolt.zig).
+pub mod decode_attention_host;

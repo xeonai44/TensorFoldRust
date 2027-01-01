@@ -491,3 +491,18 @@ mod libc {
         pub fn munmap(addr: *mut u8, len: usize) -> i32;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mirrors device.zig:167: GPU generations from architecture names.
+    #[test]
+    fn gpu_generations_from_architecture_names() {
+        assert_eq!(15, generation_of("applegpu_g15d"));
+        assert_eq!(17, generation_of("applegpu_g17s"));
+        assert_eq!(13, generation_of("applegpu_g13g"));
+        assert_eq!(0, generation_of("air64_v27"));
+        assert_eq!(0, generation_of("applegpu_g"));
+    }
+}
