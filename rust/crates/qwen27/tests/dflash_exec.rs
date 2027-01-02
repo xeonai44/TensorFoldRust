@@ -12,8 +12,8 @@ use tensorfold_qwen27::dflash::config::{self, Config};
 use tensorfold_qwen27::dflash::execution;
 use tensorfold_qwen27::dflash::fixtures::{self, Store};
 use tensorfold_qwen27::dflash::operators::{
-    self, Attention, BlockMask, Context, Conv, Head, Lattice, Mode, Norm, Ops, Preparation,
-    Rotary, View,
+    self, Attention, BlockMask, Context, Conv, Head, Lattice, Mode, Norm, Ops, Preparation, Rotary,
+    View,
 };
 use tensorfold_qwen27::dflash::selector;
 use tensorfold_qwen27::dflash::session::{Batch, Session};
@@ -96,10 +96,7 @@ impl Fake {
     }
 
     fn lattice_for(&mut self, projected: View, c: &Config) -> Result<Lattice, FakeError> {
-        if projected.rows == 0
-            || projected.rows > 15
-            || projected.width != c.rank
-        {
+        if projected.rows == 0 || projected.rows > 15 || projected.width != c.rank {
             return Err(FakeError::FakeProjectionShape);
         }
         let count = projected.rows as usize * c.topk as usize;
@@ -253,10 +250,7 @@ impl Ops for Fake {
         if self.fail_append {
             return Err(operators::Error::BadDraftContext);
         }
-        if layer != self.appends
-            || k.rows != positions.len() as u32
-            || v.rows != k.rows
-        {
+        if layer != self.appends || k.rows != positions.len() as u32 || v.rows != k.rows {
             return Err(operators::Error::DraftOperatorShape);
         }
         self.appends += 1;
@@ -320,9 +314,7 @@ fn the_five_layer_schedule_consumes_anchor_plus_masks() {
     state.absorb(ops, &g, &p, &batch()).unwrap();
     let first = state.first_draw().unwrap();
     let options = selector::Options::default();
-    let tree = state
-        .tree(ops, &g, &p, 5, first, &options)
-        .unwrap();
+    let tree = state.tree(ops, &g, &p, 5, first, &options).unwrap();
     assert_eq!(15, tree.tokens.len());
     assert_eq!(&[5, 63, 63, 63, 63, 63, 63, 63], &fake.ids[..8]);
     assert_eq!(&[2, 3, 4, 5, 6, 7, 8, 9], &fake.positions[..8]);
@@ -442,29 +434,41 @@ fn default_preparation_and_wrong_dtype_refuse() {
     let mut fake = Fake::new();
     {
         let ops = &mut fake as &mut dyn Ops;
-        assert!(execution::forward(
-            ops,
-            &g,
-            &Preparation::default(),
-            Context { cache: 1, begin: 0, end: 1 },
-            5
-        )
-        .is_err());
+        assert!(
+            execution::forward(
+                ops,
+                &g,
+                &Preparation::default(),
+                Context {
+                    cache: 1,
+                    begin: 0,
+                    end: 1
+                },
+                5
+            )
+            .is_err()
+        );
     }
     assert_eq!(0, fake.projects);
     fake.wrong_dtype = true;
     let ops = &mut fake as &mut dyn Ops;
-    assert!(execution::forward(
-        ops,
-        &g,
-        &Preparation {
-            mode: Mode::Bf16Reference,
-            ..Preparation::default()
-        },
-        Context { cache: 1, begin: 0, end: 1 },
-        5
-    )
-    .is_err());
+    assert!(
+        execution::forward(
+            ops,
+            &g,
+            &Preparation {
+                mode: Mode::Bf16Reference,
+                ..Preparation::default()
+            },
+            Context {
+                cache: 1,
+                begin: 0,
+                end: 1
+            },
+            5
+        )
+        .is_err()
+    );
 }
 
 /// Selector conditions descendants on parent tokens and shifts the native
@@ -493,7 +497,18 @@ fn selector_conditions_descendants_on_parent_tokens() {
     };
     let mut lattice = {
         let ops = &mut fake as &mut dyn Ops;
-        execution::forward(ops, &g, &p, Context { cache: 1, begin: 0, end: 1 }, 3).unwrap()
+        execution::forward(
+            ops,
+            &g,
+            &p,
+            Context {
+                cache: 1,
+                begin: 0,
+                end: 1,
+            },
+            3,
+        )
+        .unwrap()
     };
     for d in 0..lattice.depth as usize {
         lattice.projected[d * lattice.rank as usize] = 1.0;
@@ -505,7 +520,7 @@ fn selector_conditions_descendants_on_parent_tokens() {
         tau: 1.0,
         ..selector::Options::default()
     };
-    let tree = selector::propose(&g, &lattice, 3, 2, &options, None).unwrap();
+    let tree = selector::propose(&g, &lattice, 3, 2, &options).unwrap();
     assert_eq!(&[2, 1, 2, 1, 2, 1, 2], &tree.tokens[..]);
     assert_eq!(&[-1, 0, 1, 2, 3, 4, 5], &tree.parents[..]);
     let parents = tree.verify_parents().unwrap();
@@ -543,7 +558,11 @@ fn forward_sink_retains_the_complete_schedule() {
                 mode: Mode::Bf16Reference,
                 ..Preparation::default()
             },
-            Context { cache: 1, begin: 0, end: 2 },
+            Context {
+                cache: 1,
+                begin: 0,
+                end: 2,
+            },
             5,
             &mut sink,
         )
@@ -583,7 +602,7 @@ fn normalized_sibling_ties_preserve_candidate_order() {
         edge: 0.0,
         ..selector::Options::default()
     };
-    let tree = selector::propose(&graph, &lattice, 3, 2, &options, None).unwrap();
+    let tree = selector::propose(&graph, &lattice, 3, 2, &options).unwrap();
     assert_eq!(lattice.topk, tree.tokens[0]);
 }
 
@@ -604,7 +623,11 @@ fn runtime_blocks_preserve_checkpoint_block() {
                     mode: Mode::Bf16Reference,
                     ..Preparation::default()
                 },
-                Context { cache: 1, begin: 0, end: 2 },
+                Context {
+                    cache: 1,
+                    begin: 0,
+                    end: 2,
+                },
                 5,
                 block,
             )
@@ -621,18 +644,24 @@ fn runtime_blocks_preserve_checkpoint_block() {
     for block in [0u32, 1, 17] {
         let mut fake = Fake::new();
         let ops = &mut fake as &mut dyn Ops;
-        assert!(execution::forward_block(
-            ops,
-            &graph,
-            &Preparation {
-                mode: Mode::Bf16Reference,
-                ..Preparation::default()
-            },
-            Context { cache: 1, begin: 0, end: 2 },
-            5,
-            block,
-        )
-        .is_err());
+        assert!(
+            execution::forward_block(
+                ops,
+                &graph,
+                &Preparation {
+                    mode: Mode::Bf16Reference,
+                    ..Preparation::default()
+                },
+                Context {
+                    cache: 1,
+                    begin: 0,
+                    end: 2
+                },
+                5,
+                block,
+            )
+            .is_err()
+        );
         assert_eq!(0, fake.projects);
     }
 }
@@ -682,7 +711,400 @@ fn tiny_conditional_score_differences_collapse() {
         children: 4,
         ..selector::Options::default()
     };
-    let tree = selector::propose(&graph, &lattice, 3, 2, &options, None).unwrap();
+    let tree = selector::propose(&graph, &lattice, 3, 2, &options).unwrap();
     assert_eq!(&[0, 1, 2, 3], &tree.tokens[..]);
     assert_eq!(&[-1, -1, -1, -1], &tree.parents[..]);
+}
+
+/// Window: 31 selected nodes fit a 32-row verify from the existing drafter
+/// lattice (upstream execution_test.zig:307).
+#[test]
+fn window_31_selected_nodes_fit_a_32_row_verify() {
+    let store = Store::init();
+    let graph = store.graph();
+    let mut fake = Fake::new();
+    let p = Preparation {
+        mode: Mode::Bf16Reference,
+        ..Preparation::default()
+    };
+    let lattice = {
+        let ops = &mut fake as &mut dyn Ops;
+        execution::forward(
+            ops,
+            &graph,
+            &p,
+            Context {
+                cache: 1,
+                begin: 0,
+                end: 1,
+            },
+            3,
+        )
+        .unwrap()
+    };
+    let options = selector::Options {
+        nodes: 31,
+        children: 2,
+        ..selector::Options::default()
+    };
+    let tree = selector::propose(&graph, &lattice, 3, 2, &options).unwrap();
+    assert_eq!(31, tree.tokens.len());
+    let parents = tree.verify_parents().unwrap();
+    assert_eq!(32, parents.len());
+    for (offset, &parent) in parents[1..].iter().enumerate() {
+        let i = (offset + 1) as i32;
+        assert!(parent >= 0 && parent < i);
+    }
+}
+
+/// Window: 63-node tree includes all sixteen likely siblings from the same
+/// masked block (upstream execution_test.zig:325).
+#[test]
+fn window_63_node_tree_includes_sixteen_siblings() {
+    let store = Store::init();
+    let mut graph = store.graph();
+    graph.config.topk = 16;
+    let mut fake = Fake::new();
+    let p = Preparation {
+        mode: Mode::Bf16Reference,
+        ..Preparation::default()
+    };
+    let lattice = {
+        let ops = &mut fake as &mut dyn Ops;
+        execution::forward(
+            ops,
+            &graph,
+            &p,
+            Context {
+                cache: 1,
+                begin: 0,
+                end: 1,
+            },
+            3,
+        )
+        .unwrap()
+    };
+    let options = selector::Options {
+        nodes: 63,
+        children: 16,
+        ..selector::Options::default()
+    };
+    let tree = selector::propose(&graph, &lattice, 3, 2, &options).unwrap();
+    assert_eq!(63, tree.tokens.len());
+    let roots = tree.parents.iter().filter(|&&parent| parent == -1).count();
+    assert_eq!(16, roots);
+    let parents = tree.verify_parents().unwrap();
+    assert_eq!(64, parents.len());
+    for (offset, &parent) in parents[1..].iter().enumerate() {
+        let i = (offset + 1) as i32;
+        assert!(parent >= 0 && parent < i);
+    }
+    assert_eq!(7, lattice.depth);
+}
+
+/// Window: priced siblings match exhaustive expected accepted tokens per
+/// measured ms (upstream execution_test.zig:348).
+#[test]
+fn window_priced_siblings_match_exhaustive_expected_tokens() {
+    let store = Store::init();
+    let graph = store.graph();
+    let mut fake = Fake::new();
+    let mut lattice = fake
+        .lattice_for(
+            View {
+                handle: 1,
+                rows: 2,
+                width: graph.config.rank,
+                stride: graph.config.rank,
+                dtype: DType::BF16,
+            },
+            &graph.config,
+        )
+        .unwrap();
+    for row in 0..2usize {
+        lattice.unary[row * 2] = (0.6f64).ln() as f32;
+        lattice.unary[row * 2 + 1] = (0.4f64).ln() as f32;
+    }
+    let costs = [1.0f64, 1.01, 1.02, 1.1, 2.5, 4.0, 5.0];
+    let options = selector::Options {
+        nodes: 6,
+        children: 2,
+        edge: 0.0,
+        tau: 1.0,
+        costs: &costs,
+        ..selector::Options::default()
+    };
+    let tree = selector::propose(&graph, &lattice, 3, 2, &options).unwrap();
+    let x = f64::from(lattice.unary[0]).exp();
+    let y = f64::from(lattice.unary[1]).exp();
+    let p0 = x / (x + y);
+    let p1 = y / (x + y);
+    let mass = [p0, p1, p0 * p0, p0 * p1, p1 * p0, p1 * p1];
+    let parents = [-1i32, -1, 0, 0, 1, 1];
+    let mut best = 0.0f64;
+    let mut best_count = 0usize;
+    for subset in 0..64usize {
+        let mut expected = 1.0f64;
+        let mut count = 0usize;
+        let mut closed = true;
+        for (i, (parent, probability)) in parents.iter().zip(mass.iter()).enumerate() {
+            if subset & (1usize << i) == 0 {
+                continue;
+            }
+            if *parent >= 0 && subset & (1usize << *parent as usize) == 0 {
+                closed = false;
+            }
+            expected += *probability;
+            count += 1;
+        }
+        if closed && expected / costs[count] > best {
+            best = expected / costs[count];
+            best_count = count;
+        }
+    }
+    assert_eq!(3, best_count);
+    assert_eq!(best_count, tree.tokens.len());
+    let mut expected = 1.0f64;
+    for &score in &tree.scores {
+        expected += score.exp();
+    }
+    assert!((best - expected / costs[tree.tokens.len()]).abs() < 1e-12);
+    let short = &costs[..6];
+    assert!(matches!(
+        selector::propose(
+            &graph,
+            &lattice,
+            3,
+            2,
+            &selector::Options {
+                nodes: 6,
+                costs: short,
+                ..selector::Options::default()
+            }
+        ),
+        Err(selector::Error::BadDraftCosts)
+    ));
+    let mut invalid = costs;
+    invalid[2] = f64::NAN;
+    assert!(matches!(
+        selector::propose(
+            &graph,
+            &lattice,
+            3,
+            2,
+            &selector::Options {
+                nodes: 6,
+                costs: &invalid,
+                ..selector::Options::default()
+            }
+        ),
+        Err(selector::Error::BadDraftCosts)
+    ));
+    invalid[2] = 0.0;
+    assert!(matches!(
+        selector::propose(
+            &graph,
+            &lattice,
+            3,
+            2,
+            &selector::Options {
+                nodes: 6,
+                costs: &invalid,
+                ..selector::Options::default()
+            }
+        ),
+        Err(selector::Error::BadDraftCosts)
+    ));
+}
+
+struct Favour {
+    token: u32,
+    seen: std::cell::Cell<u64>,
+}
+
+impl selector::Noise for Favour {
+    fn draw(&self, position: u64, token: u32) -> Result<f64, selector::Error> {
+        self.seen.set(self.seen.get() + 1);
+        Ok(if position == 2 && token == self.token {
+            64.0
+        } else {
+            0.0
+        })
+    }
+}
+
+/// Window: a sampled proposal's selection ranks its roots with the draw's
+/// noise (upstream execution_test.zig:410).
+#[test]
+fn window_sampled_proposal_ranks_roots_with_draw_noise() {
+    let store = Store::init();
+    let mut graph = store.graph();
+    graph.config.topk = 16;
+    let mut fake = Fake::new();
+    let lattice = fake
+        .lattice_for(
+            View {
+                handle: 1,
+                rows: 2,
+                width: graph.config.rank,
+                stride: graph.config.rank,
+                dtype: DType::BF16,
+            },
+            &graph.config,
+        )
+        .unwrap();
+    let prices = [1.0f64; 16];
+    let plain = selector::propose(
+        &graph,
+        &lattice,
+        3,
+        2,
+        &selector::selection(&selector::Proposal {
+            pending: 3,
+            nodes: 15,
+            costs: &prices,
+            ..selector::Proposal::default()
+        }),
+    )
+    .unwrap();
+    let mut last = plain.tokens[0];
+    for (&token, &parent) in plain.tokens.iter().zip(plain.parents.iter()) {
+        if parent == -1 {
+            last = token;
+        }
+    }
+    assert!(last != plain.tokens[0]);
+    let favour = Favour {
+        token: last,
+        seen: std::cell::Cell::new(0),
+    };
+    let sampled = selector::selection(&selector::Proposal {
+        pending: 3,
+        nodes: 15,
+        costs: &prices,
+        noise: Some(&favour),
+        temperature: 0.5,
+        ..selector::Proposal::default()
+    });
+    assert_eq!(0.5, sampled.temperature);
+    let tree = selector::propose(&graph, &lattice, 3, 2, &sampled).unwrap();
+    assert!(favour.seen.get() > 0);
+    assert_eq!(last, tree.tokens[0]);
+    assert_eq!(-1, tree.parents[0]);
+}
+
+/// Window: lone callback retains the lane's wide sibling candidates
+/// (upstream execution_test.zig:440).
+#[test]
+fn window_lone_callback_retains_wide_siblings() {
+    let store = Store::init();
+    let mut graph = store.graph();
+    graph.config.topk = 16;
+    let mut fake = Fake::new();
+    let lattice = fake
+        .lattice_for(
+            View {
+                handle: 1,
+                rows: 2,
+                width: graph.config.rank,
+                stride: graph.config.rank,
+                dtype: DType::BF16,
+            },
+            &graph.config,
+        )
+        .unwrap();
+    let prices = [1.0f64; 16];
+    let serial = selector::propose(&graph, &lattice, 3, 2, &selector::lone_selection(15)).unwrap();
+    let lane = selector::propose(
+        &graph,
+        &lattice,
+        3,
+        2,
+        &selector::selection(&selector::Proposal {
+            pending: 3,
+            nodes: 15,
+            costs: &prices,
+            ..selector::Proposal::default()
+        }),
+    )
+    .unwrap();
+    let legacy = selector::propose(
+        &graph,
+        &lattice,
+        3,
+        2,
+        &selector::Options {
+            nodes: 15,
+            ..selector::Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(lane.tokens, serial.tokens);
+    assert_eq!(lane.parents, serial.parents);
+    assert_eq!(lane.scores, serial.scores);
+    let roots = serial
+        .parents
+        .iter()
+        .filter(|&&parent| parent == -1)
+        .count();
+    let old_roots = legacy
+        .parents
+        .iter()
+        .filter(|&&parent| parent == -1)
+        .count();
+    assert_eq!(15, roots);
+    assert_eq!(4, old_roots);
+}
+
+/// Window: common-core proposals retain candidates for calibrated window
+/// pricing (upstream execution_test.zig:470).
+#[test]
+fn window_common_core_proposals_retain_candidates() {
+    let store = Store::init();
+    let graph = store.graph();
+    let mut fake = Fake::new();
+    let lattice = fake
+        .lattice_for(
+            View {
+                handle: 1,
+                rows: 2,
+                width: graph.config.rank,
+                stride: graph.config.rank,
+                dtype: DType::BF16,
+            },
+            &graph.config,
+        )
+        .unwrap();
+    let prices = [1.0f64, 1.7, 3.0, 4.0, 4.0, 4.0, 4.0];
+    let options = selector::selection(&selector::Proposal {
+        pending: 3,
+        nodes: 6,
+        costs: &prices,
+        ..selector::Proposal::default()
+    });
+    let tree = selector::propose(&graph, &lattice, 3, 2, &options).unwrap();
+    let calibrated = [0.99f64, 0.01, 0.495, 0.495, 0.005, 0.005];
+    let mut expected = 1.0f64;
+    let mut rate = 1.0f64;
+    let mut best = 0usize;
+    for (i, &chance) in calibrated[..tree.tokens.len()].iter().enumerate() {
+        expected += chance;
+        if expected / prices[i + 1] > rate {
+            rate = expected / prices[i + 1];
+            best = i + 1;
+        }
+    }
+    assert_eq!(1, best);
+    assert_eq!(6, tree.tokens.len());
+    let parents = tree.verify_parents().unwrap();
+    assert_eq!(7, parents.len());
+    let standalone = selector::selection(&selector::Proposal {
+        pending: 3,
+        nodes: 6,
+        costs: &prices,
+        defer_price: false,
+        ..selector::Proposal::default()
+    });
+    let local = selector::propose(&graph, &lattice, 3, 2, &standalone).unwrap();
+    assert_eq!(0, local.tokens.len());
 }

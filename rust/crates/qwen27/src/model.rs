@@ -12,11 +12,11 @@ use tensorfold_core::checkpoint_metal::Checkpoint;
 use tensorfold_metal::{Device, Queue};
 
 use crate::affine::Formats;
-use crate::config::{self, Config, Kind};
+use crate::config::{self, Config};
+use crate::glue_gpu;
 use crate::gpu_frame::Frame;
 use crate::gpu_weights::{self, Weights};
 use crate::quant_gpu::Kernels;
-use crate::{glue_gpu};
 
 /// Gate/up columns a layer the Neural Engine computes for prompt chunks
 /// (TF_ANE_COLUMNS overrides); M5 only (upstream model.zig:10).
@@ -44,11 +44,19 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::BadConfig(e) => write!(f, "{e}"),
-            Error::UnqualifiedQwenShape => write!(f, "the model's shape is not the qualified 27B target"),
-            Error::UnqualifiedLayerSchedule => write!(f, "the layer schedule is not the qualified one"),
+            Error::UnqualifiedQwenShape => {
+                write!(f, "the model's shape is not the qualified 27B target")
+            }
+            Error::UnqualifiedLayerSchedule => {
+                write!(f, "the layer schedule is not the qualified one")
+            }
             Error::MissingAffineFormat => write!(f, "the checkpoint declares no affine format"),
-            Error::UnqualifiedQwenFormat => write!(f, "the checkpoint's affine format is not the qualified one"),
-            Error::QwenMetalQualificationRequired => write!(f, "this GPU's generation is not qualified"),
+            Error::UnqualifiedQwenFormat => {
+                write!(f, "the checkpoint's affine format is not the qualified one")
+            }
+            Error::QwenMetalQualificationRequired => {
+                write!(f, "this GPU's generation is not qualified")
+            }
             Error::MissingTextNamespace => write!(f, "the checkpoint has no text namespace"),
             Error::AmbiguousTextNamespace => write!(f, "two text namespaces are present"),
             Error::BadNativeTensor => write!(f, "the native tensor's metadata is wrong"),
@@ -120,33 +128,23 @@ impl Model {
     }
 }
 
+/// The qualified shapes and geometry (upstream model.zig:338  supported).
+pub fn qualified_shape(c: &Config) -> Result<(), Error> {
+    crate::geometry::qualified_supported(c).map_err(|e| match e {
+        crate::geometry::Error::UnqualifiedQwenShape => Error::UnqualifiedQwenShape,
+        crate::geometry::Error::UnqualifiedLayerSchedule => Error::UnqualifiedLayerSchedule,
+    })
+}
+
 /// The qualification walk: the shape's every field, the layer schedule,
 /// and the affine formats (upstream model.zig:55  supported).
 pub fn supported(c: &Config, text: &[u8]) -> Result<(), Error> {
-    if c.hidden != 5120
-        || c.intermediate != 17408
-        || c.layers != 64
-        || c.vocab != 248320
-        || c.heads != 24
-        || c.kv_heads != 4
-        || c.head_dim != 256
-        || c.k_heads != 16
-        || c.v_heads != 48
-        || c.dk != 128
-        || c.dv != 128
-        || c.conv_kernel != 4
-        || c.rope_dims != 64
-    {
-        return Err(Error::UnqualifiedQwenShape);
-    }
-    for (i, kind) in c.kinds.iter().enumerate().take(c.layers) {
-        let want = if (i + 1) % 4 == 0 { Kind::Attention } else { Kind::Linear };
-        if *kind != want {
-            return Err(Error::UnqualifiedLayerSchedule);
-        }
-    }
+    qualified_shape(c)?;
     let formats = Formats::init(text).map_err(|_| Error::BadConfig(config::Error::BadConfig))?;
-    let declared = formats.resolve(None).map_err(|_| Error::BadConfig(config::Error::BadConfig))?.ok_or(Error::MissingAffineFormat)?;
+    let declared = formats
+        .resolve(None)
+        .map_err(|_| Error::BadConfig(config::Error::BadConfig))?
+        .ok_or(Error::MissingAffineFormat)?;
     if declared.bits != 4 || declared.group_size != 64 {
         return Err(Error::UnqualifiedQwenFormat);
     }
@@ -155,7 +153,10 @@ pub fn supported(c: &Config, text: &[u8]) -> Result<(), Error> {
             if !key.contains('.') {
                 continue;
             }
-            let own = formats.resolve(Some(key)).map_err(|_| Error::BadConfig(config::Error::BadConfig))?.ok_or(Error::UnqualifiedQwenFormat)?;
+            let own = formats
+                .resolve(Some(key))
+                .map_err(|_| Error::BadConfig(config::Error::BadConfig))?
+                .ok_or(Error::UnqualifiedQwenFormat)?;
             if own.bits != 4 || own.group_size != 64 {
                 return Err(Error::UnqualifiedQwenFormat);
             }
@@ -164,10 +165,10 @@ pub fn supported(c: &Config, text: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// The GPU generation's qualification (upstream model.zig:82
-/// qualifiedGeneration; M1 is 13, M5 is 17).
+/// The GPU generation's qualification (upstream model.zig:351
+/// qualifiedGeneration; M1 is 13, M5 is 17, generation 18 is admitted).
 pub fn qualified_generation(generation: u32) -> bool {
-    (13..=17).contains(&generation)
+    (13..=18).contains(&generation)
 }
 
 #[cfg(test)]
@@ -183,6 +184,75 @@ mod tests {
         assert!(qualified_generation(17));
         assert!(!qualified_generation(0));
         assert!(!qualified_generation(12));
-        assert!(!qualified_generation(18));
+        assert!(qualified_generation(18));
+        assert!(!qualified_generation(19));
+    }
+
+    fn shape_tied(
+        hidden: u32,
+        intermediate: u32,
+        layers: u32,
+        heads: u32,
+        v_heads: u32,
+    ) -> Result<(), Error> {
+        let text = format!(
+            r#"{{"model_type":"qwen3_5","text_config":{{"model_type":"qwen3_5_text","hidden_size":{hidden},"intermediate_size":{intermediate},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":4,"head_dim":256,"vocab_size":248320,"tie_word_embeddings":true,"linear_num_key_heads":16,"linear_num_value_heads":{v_heads},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"partial_rotary_factor":0.25,"eos_token_id":248044}}}}"#
+        );
+        let c = config::parse_tied(text.as_bytes(), None, true).map_err(Error::BadConfig)?;
+        qualified_shape(&c)
+    }
+
+    fn shape_kv(
+        hidden: u32,
+        intermediate: u32,
+        layers: u32,
+        heads: u32,
+        kv_heads: u32,
+        v_heads: u32,
+    ) -> Result<(), Error> {
+        let text = format!(
+            r#"{{"model_type":"qwen3_5","text_config":{{"model_type":"qwen3_5_text","hidden_size":{hidden},"intermediate_size":{intermediate},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":{kv_heads},"head_dim":256,"vocab_size":248320,"linear_num_key_heads":16,"linear_num_value_heads":{v_heads},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"partial_rotary_factor":0.25,"eos_token_id":248044}}}}"#
+        );
+        let c = config::parse(text.as_bytes(), None).map_err(Error::BadConfig)?;
+        qualified_shape(&c)
+    }
+
+    fn shape(
+        hidden: u32,
+        intermediate: u32,
+        layers: u32,
+        heads: u32,
+        v_heads: u32,
+    ) -> Result<(), Error> {
+        let text = format!(
+            r#"{{"model_type":"qwen3_5","text_config":{{"model_type":"qwen3_5_text","hidden_size":{hidden},"intermediate_size":{intermediate},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":4,"head_dim":256,"vocab_size":248320,"linear_num_key_heads":16,"linear_num_value_heads":{v_heads},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"partial_rotary_factor":0.25,"eos_token_id":248044}}}}"#
+        );
+        let c = config::parse(text.as_bytes(), None).map_err(Error::BadConfig)?;
+        qualified_shape(&c)
+    }
+
+    /// Mirror `model.zig:422` ("a qwen3_5 dense checkpoint opens at the 27B
+    /// and 9B shapes and refuses its neighbours").
+    #[test]
+    fn a_qwen3_5_dense_checkpoint_opens_at_the_27b_and_9b_shapes() {
+        shape(5120, 17408, 64, 24, 48).unwrap();
+        shape(4096, 12288, 32, 16, 32).unwrap();
+        shape_tied(2560, 9216, 32, 16, 32).unwrap();
+        assert_eq!(
+            Err(Error::UnqualifiedQwenShape),
+            shape_kv(2560, 9216, 32, 16, 2, 32)
+        );
+        assert_eq!(
+            Err(Error::UnqualifiedQwenShape),
+            shape_kv(1024, 3584, 24, 8, 4, 16)
+        );
+        assert_eq!(
+            Err(Error::UnqualifiedQwenShape),
+            shape(4096, 12288, 64, 16, 32)
+        );
+        assert_eq!(
+            Err(Error::UnqualifiedQwenShape),
+            shape(5120, 17408, 64, 24, 32)
+        );
     }
 }
