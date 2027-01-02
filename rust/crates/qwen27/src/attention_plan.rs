@@ -689,8 +689,406 @@ mod tests {
         }
     }
 
+    /// A row's key ranges as the kernels read the plan: prefix chunks, then
+    /// tail; no empties (upstream attention_plan.zig:378 rowChunks, test
+    /// helper).
+    fn row_chunks(p: &Plan, node: usize, out: &mut [[u32; 2]]) -> Result<usize, ()> {
+        let at = GLOBAL_WORDS + p.nodes[node * NODE_WORDS + 1] as usize * STREAM_WORDS;
+        let depth = p.nodes[node * NODE_WORDS] as u32;
+        let ck = p.nodes[node * NODE_WORDS + 2] as u32;
+        let merged = p.nodes[node * NODE_WORDS + 3] as u32;
+        let pt = p.meta[at] as u32;
+        let prefix_chunks = p.meta[at + 1] as u32;
+        let start = p.meta[at + 4] as u32;
+        let tail_chunks = p.meta[at + 5] as u32;
+        let limit = p.meta[at + 9] as u32;
+        let keys = start + depth + 1;
+        let mut n = 0usize;
+        for c in 0..merged {
+            if c >= prefix_chunks {
+                return Err(());
+            }
+            let begin = c * ck;
+            let end = (begin + ck).min(limit).min(keys);
+            if begin < end {
+                out[n] = [begin, end];
+                n += 1;
+            }
+        }
+        if p.fused {
+            if tail_chunks != 0 || limit < keys {
+                return Err(());
+            }
+            return Ok(n);
+        }
+        let first = pt / ck;
+        for cb in 0..tail_chunks {
+            let c = first + cb;
+            let mut begin = (c * ck).max(pt);
+            let end = ((c + 1) * ck).min(keys);
+            if cb == 0 && pt > first * ck {
+                if first >= prefix_chunks {
+                    return Err(());
+                }
+                begin = first * ck;
+            }
+            if begin < end {
+                out[n] = [begin, end];
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    /// A chain's prefix runs to its last key and leaves no tail chunk, any
+    /// other round keeps the tail kernel (upstream attention_plan.zig:328).
+    #[test]
+    fn a_chains_prefix_runs_to_its_last_key_and_others_keep_the_tail_kernel() {
+        for start in [0u32, 1, 63, 64, 511, 512, 600] {
+            let chain = [Window {
+                parents: &[-1, 0, 1],
+                start,
+                capacity: 2048,
+            }];
+            let fused = Plan::init(&chain, Geometry::default()).unwrap();
+            let tailed = Plan::init(
+                &chain,
+                Geometry {
+                    fuse_chain: false,
+                    ..Geometry::default()
+                },
+            )
+            .unwrap();
+            assert!(fused.fused && !tailed.fused);
+            assert_eq!(start + 3, fused.meta[GLOBAL_WORDS + 9] as u32);
+            assert_eq!(
+                (start + 3 + chunk_for(start) - 1) / chunk_for(start),
+                fused.prefix_chunks
+            );
+            assert_eq!(fused.nodes[2 * NODE_WORDS + 3] as u32, fused.prefix_chunks);
+            assert_eq!(0, fused.tail_chunks);
+            assert!(tailed.tail_chunks > 0);
+            assert_eq!(
+                start / TILE as u32 * TILE as u32,
+                tailed.meta[GLOBAL_WORDS + 9] as u32
+            );
+            assert_eq!(tailed.positions, fused.positions);
+            for row in 0..3usize {
+                for key in 0..start + 3 {
+                    assert_eq!(
+                        tailed.physical(row, key).unwrap(),
+                        fused.physical(row, key).unwrap()
+                    );
+                }
+            }
+        }
+        let tree = [Window {
+            parents: &[-1, 0, 0],
+            start: 600,
+            capacity: 1024,
+        }];
+        let forked = Plan::init(&tree, Geometry::default()).unwrap();
+        assert!(!forked.fused);
+        let mixed = [
+            Window {
+                parents: &[-1, 0],
+                start: 5,
+                capacity: 512,
+            },
+            Window {
+                parents: &[-1, 0, 0],
+                start: 600,
+                capacity: 1024,
+            },
+        ];
+        let both = Plan::init(&mixed, Geometry::default()).unwrap();
+        assert!(!both.fused);
+        let canonical = Plan::init(
+            &[Window {
+                parents: &[-1, 0],
+                start: 5,
+                capacity: 512,
+            }],
+            Geometry {
+                shared_prefix: false,
+                ..Geometry::default()
+            },
+        )
+        .unwrap();
+        assert!(!canonical.fused);
+    }
+
+    /// A stream of one row has no key in the prefix kernel's range it must
+    /// not see, so it runs main's kernel (upstream attention_plan.zig:360).
+    #[test]
+    fn a_stream_of_one_row_has_no_prefix_masking() {
+        let starts = [
+            0u32, 1, 15, 16, 63, 64, 511, 512, 513, 8190, 8191, 8192, 8193, 9000,
+        ];
+        for shared in [true, false] {
+            for fuse in [true, false] {
+                for streams in 1..4usize {
+                    for &s0 in &starts {
+                        let mut windows = Vec::new();
+                        for i in 0..streams {
+                            let base = starts.iter().position(|&x| x == s0).unwrap();
+                            let start = starts[(base + 5 * i) % starts.len()];
+                            windows.push(Window {
+                                parents: &[-1],
+                                start,
+                                capacity: 16384,
+                            });
+                        }
+                        let p = Plan::init(
+                            &windows,
+                            Geometry {
+                                shared_prefix: shared,
+                                fuse_chain: fuse,
+                                ..Geometry::default()
+                            },
+                        )
+                        .unwrap();
+                        assert_eq!(p.streams, p.rows);
+                        assert!(!crate::attention_plan_masks::prefix_masks(&p));
+                    }
+                }
+            }
+        }
+        // the check sees masking where it exists: a chain's first row doesn't
+        // see its later rows' keys
+        let chain = [Window {
+            parents: &[-1, 0],
+            start: 600,
+            capacity: 2048,
+        }];
+        let p = Plan::init(&chain, Geometry::default()).unwrap();
+        assert!(p.rows > p.streams && crate::attention_plan_masks::prefix_masks(&p));
+    }
+
+    /// Each row cuts its keys as its own one-row step does, in windows, trees
+    /// and beside other streams across 8192 (upstream attention_plan.zig:420).
+    #[test]
+    fn each_row_cuts_its_keys_as_its_own_one_row_step_across_8192() {
+        let targets = [
+            8063u32, 8064, 8190, 8191, 8192, 8193, 8194, 8703, 8704, 8705,
+        ];
+        let long: Vec<i32> = (0..MAX_ROWS as i32).map(|r| r - 1).collect();
+        let shapes: Vec<(u32, &[i32])> = vec![
+            (8191, &[-1, 0]),
+            (8192, &[-1, 0]),
+            (8190, &[-1, 0, 1, 2, 3]),
+            (8189, &[-1, 0, 1]),
+            (8060, &[-1, 0, 1, 2, 3, 4, 5]),
+            (8190, &[-1, 0, 1, 2, 3, 0, 1, 2, 3, 4]),
+            (8191, &[-1, 0, 1, 0, 0, 1]),
+            (8700, &[-1, 0, 1, 2, 3, 4]),
+            (8701, &[-1, 0, 1, 2, 3, 2, 1]),
+        ];
+        let wide: Vec<(u32, &[i32])> = vec![
+            (8066, long.as_slice()),
+            (8100, &long[..100]),
+            (8640, &long[..80]),
+        ];
+        let neighbors: [Option<(u32, &[i32], bool)>; 6] = [
+            None,
+            Some((150, &[-1], false)),
+            Some((8193, &[-1, 0, 1], true)),
+            Some((8000, &long[..16], false)),
+            Some((8190, &[-1, 0, 0, 1], true)),
+            Some((12000, &[-1], true)),
+        ];
+        let capacity = 16384u32;
+        let geometries = [
+            Geometry::default(),
+            Geometry {
+                fuse_chain: false,
+                ..Geometry::default()
+            },
+            Geometry {
+                shared_prefix: false,
+                ..Geometry::default()
+            },
+        ];
+        let mut compared = 0usize;
+        for geometry in geometries {
+            for &(shape_start, shape_parents) in shapes.iter().chain(wide.iter()) {
+                for neighbor in neighbors {
+                    let mut windows: Vec<Window> = Vec::new();
+                    if let Some((start, parents, true)) = neighbor {
+                        windows.push(Window {
+                            parents,
+                            start,
+                            capacity,
+                        });
+                    }
+                    let own = windows.len();
+                    windows.push(Window {
+                        parents: shape_parents,
+                        start: shape_start,
+                        capacity,
+                    });
+                    if let Some((start, parents, false)) = neighbor {
+                        windows.push(Window {
+                            parents,
+                            start,
+                            capacity,
+                        });
+                    }
+                    let rows: usize = windows.iter().map(|w| w.parents.len()).sum();
+                    if rows > MAX_ROWS {
+                        continue;
+                    }
+                    let plan = Plan::init(&windows, geometry).unwrap();
+                    let first = plan.meta[GLOBAL_WORDS + own * STREAM_WORDS + 6] as usize;
+                    for (r, &parent) in shape_parents.iter().enumerate() {
+                        if parent != r as i32 - 1 {
+                            break;
+                        }
+                        let position = shape_start + r as u32;
+                        if !targets.contains(&position) {
+                            continue;
+                        }
+                        let step = Plan::init(
+                            &[Window {
+                                parents: &[-1],
+                                start: position,
+                                capacity,
+                            }],
+                            geometry,
+                        )
+                        .unwrap();
+                        let mut want_buf = [[0u32; 2]; 256];
+                        let mut got_buf = [[0u32; 2]; 256];
+                        let wn = row_chunks(&step, 0, &mut want_buf).unwrap();
+                        let gn = row_chunks(&plan, first + r, &mut got_buf).unwrap();
+                        assert_eq!(
+                            &want_buf[..wn],
+                            &got_buf[..gn],
+                            "position {position} in a window from {shape_start} of {} rows beside {neighbor:?}",
+                            shape_parents.len()
+                        );
+                        for keys in &want_buf[..wn] {
+                            assert_eq!(keys[0] % chunk_for(position), 0);
+                            assert!(keys[1] - keys[0] <= chunk_for(position));
+                        }
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(642, compared);
+    }
+
+    /// A window that starts below 8192 keeps its partials within the scratch's
+    /// chunks (upstream attention_plan.zig:488).
+    #[test]
+    fn a_window_below_8192_keeps_its_partials_within_the_scratch_chunks() {
+        for start in [8063u32, 8064, 8100, 8191] {
+            for rows in [1usize, 2, 64, 128] {
+                for chain in [true, false] {
+                    let parents: Vec<i32> = (0..rows)
+                        .map(|r| {
+                            if !chain && r % 3 == 2 {
+                                0
+                            } else {
+                                r as i32 - 1
+                            }
+                        })
+                        .collect();
+                    let p = Plan::init(
+                        &[Window {
+                            parents: &parents,
+                            start,
+                            capacity: 16384,
+                        }],
+                        Geometry::default(),
+                    )
+                    .unwrap();
+                    assert!(p.prefix_chunks <= (FINE_UNTIL + MAX_ROWS).div_ceil(FINE_CHUNK) as u32);
+                    assert!(p.tail_chunks <= 3);
+                }
+            }
+        }
+    }
+
+    /// Target attention reads every config dimension without widening kernel
+    /// qualification (upstream attention_plan.zig:501).
+    #[test]
+    fn target_attention_reads_every_config_dimension_without_widening_qualification() {
+        let mut c = crate::config::Config {
+            heads: 24,
+            kv_heads: 4,
+            head_dim: 256,
+            rope_dims: 64,
+            looped: false,
+            ..crate::config::Config::default()
+        };
+        let g = Geometry::from_config(&c, false).unwrap();
+        assert!(g.same_shape(Geometry::default()));
+        assert!(!g.shared_prefix);
+        c.heads = 12; // a rank of a two-way split: the same GQA6 over half the heads
+        c.kv_heads = 2;
+        let half = Geometry::from_config(&c, true).unwrap();
+        assert_eq!(12, half.heads);
+        assert_eq!(6, half.group());
+        c.heads = 16; // the 9B: GQA4 over 4 KV heads, one Mac only
+        c.kv_heads = 4;
+        assert_eq!(4, Geometry::from_config(&c, true).unwrap().group());
+        c.heads = 8; // 8/2, whole (the 0.8B) or a two-rank 9B's shard, is not qualified
+        c.kv_heads = 2;
+        for split in [false, true] {
+            c.split_attention = split;
+            assert_eq!(
+                Err(Error::TargetAttentionShape),
+                Geometry::from_config(&c, true).map(|_| ())
+            );
+        }
+        c.heads = 20; // GQA5: no shader build takes it
+        c.kv_heads = 4;
+        assert_eq!(
+            Err(Error::TargetAttentionShape),
+            Geometry::from_config(&c, true).map(|_| ())
+        );
+        c.heads = 32; // Ornith-1.5-122B: GQA16, one Mac only
+        c.kv_heads = 2;
+        assert_eq!(16, Geometry::from_config(&c, true).unwrap().group());
+        c.heads = 16; // its rank of a two-way split is not qualified
+        c.kv_heads = 1;
+        assert_eq!(
+            Err(Error::TargetAttentionShape),
+            Geometry::from_config(&c, true).map(|_| ())
+        );
+        c.kv_heads = 2; // Qwen3.6-35B-A3B: GQA8, one Mac only
+        assert_eq!(8, Geometry::from_config(&c, true).unwrap().group());
+        c.heads = 8; // its rank of a two-way split is not qualified
+        c.kv_heads = 1;
+        assert_eq!(
+            Err(Error::TargetAttentionShape),
+            Geometry::from_config(&c, true).map(|_| ())
+        );
+        c.heads = 24;
+        c.kv_heads = 2;
+        assert_eq!(
+            Err(Error::TargetAttentionShape),
+            Geometry::from_config(&c, true).map(|_| ())
+        );
+        c.kv_heads = 4;
+        c.head_dim = 128;
+        assert_eq!(
+            Err(Error::TargetAttentionShape),
+            Geometry::from_config(&c, true).map(|_| ())
+        );
+        c.head_dim = 256;
+        c.rope_dims = 32;
+        assert_eq!(
+            Err(Error::TargetAttentionShape),
+            Geometry::from_config(&c, true).map(|_| ())
+        );
+    }
+
     /// Two rows of one stream pair on their shared chunks when the tail runs
-    /// them (upstream attention_plan.zig:199 pair).
+    /// them (upstream attention_plan.zig:551; reduced from upstream's share
+    /// matrix).
     #[test]
     fn two_rows_pair_on_their_shared_chunks() {
         let windows = [Window {

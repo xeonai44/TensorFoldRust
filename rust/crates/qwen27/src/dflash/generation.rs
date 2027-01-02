@@ -7,8 +7,8 @@
 #![cfg(target_os = "macos")]
 
 use tensorfold_core::tree_commit_gpu;
-use tensorfold_core::tree_round_gpu;
 use tensorfold_core::tree_round::Decoded;
+use tensorfold_core::tree_round_gpu;
 use tensorfold_metal::sync::{CommandBuffer, OwnedPass};
 use tensorfold_metal::{Buffer, MTLResourceOptions};
 
@@ -100,10 +100,8 @@ impl Generation {
         unsafe { (*runner).taps_set_ids(d.graph.config.taps_usize_5()) };
         let device = unsafe { (*runner).device() };
         let kept = device.buffer_with_options(128 * 4, options());
-        let taps = device.buffer_with_options(
-            128 * d.graph.config.tap_width() as usize * 2,
-            options(),
-        );
+        let taps =
+            device.buffer_with_options(128 * d.graph.config.tap_width() as usize * 2, options());
         let matcher = Matcher::init(&device).map_err(|_| Error::DraftKeepGpuFailure)?;
         let commit = tree_commit_gpu::Ops::init(&device).map_err(|_| Error::DraftKeepGpuFailure)?;
         Ok(Generation {
@@ -152,7 +150,10 @@ impl Generation {
     pub fn advance(&mut self, token: u32) -> Result<(), Error> {
         {
             let r = unsafe { &mut *self.runner };
-            let mut session = TargetSession { runner: r, reference_tree: false };
+            let mut session = TargetSession {
+                runner: r,
+                reference_tree: false,
+            };
             session.step(token).map_err(map_session)?;
         }
         self.absorb(&[0])
@@ -172,7 +173,10 @@ impl Generation {
             {
                 return Err(Error::BadDraftContext);
             }
-            let mut session = TargetSession { runner: r, reference_tree: false };
+            let mut session = TargetSession {
+                runner: r,
+                reference_tree: false,
+            };
             session.prompt_chunk(ids, last).map_err(map_session)?;
         }
         let path: Vec<u32> = (0..ids.len() as u32).collect();
@@ -193,7 +197,10 @@ impl Generation {
             {
                 return Err(Error::BadDraftContext);
             }
-            let mut session = TargetSession { runner: r, reference_tree: false };
+            let mut session = TargetSession {
+                runner: r,
+                reference_tree: false,
+            };
             session.decode_chunk(ids, last).map_err(map_session)?;
         }
         let path: Vec<u32> = (0..ids.len() as u32).collect();
@@ -280,7 +287,10 @@ impl Generation {
             .head(
                 e,
                 result,
-                &tree_commit_gpu::Ref { buf: logits, off: 0 },
+                &tree_commit_gpu::Ref {
+                    buf: logits,
+                    off: 0,
+                },
                 tree_commit_gpu::Head {
                     rows,
                     width: vocab,
@@ -308,7 +318,11 @@ impl Generation {
     }
 
     /// The drafter's proposal tree (the lanes backend's draft walk).
-    pub fn propose(&mut self, pending: u32, nodes: u32) -> Result<crate::dflash::selector::Tree, Error> {
+    pub fn propose(
+        &mut self,
+        pending: u32,
+        nodes: u32,
+    ) -> Result<crate::dflash::selector::Tree, Error> {
         unsafe { &mut *self.draft }
             .propose(pending, nodes)
             .map_err(|_| Error::BadDraftOptions)
@@ -371,7 +385,10 @@ impl Generation {
                         buf: &r.taps_buffer(),
                         off: 0,
                     },
-                    &tree_commit_gpu::Ref { buf: &self.taps, off: 0 },
+                    &tree_commit_gpu::Ref {
+                        buf: &self.taps,
+                        off: 0,
+                    },
                     tree_commit_gpu::Taps {
                         rows: shape.rows,
                         width: r.taps_width(),
@@ -420,7 +437,12 @@ impl Generation {
 
     /// Greedy rounds to the count or an eos (upstream generation.zig:106
     /// run).
-    pub fn run(&mut self, count: usize, force_length: bool, nodes: usize) -> Result<GenResult, Error> {
+    pub fn run(
+        &mut self,
+        count: usize,
+        force_length: bool,
+        nodes: usize,
+    ) -> Result<GenResult, Error> {
         self.run_impl(count, force_length, nodes, None, false)
     }
 
@@ -473,7 +495,10 @@ impl Generation {
         }
         let pending = {
             let r = unsafe { &mut *self.runner };
-            let session = TargetSession { runner: r, reference_tree: false };
+            let session = TargetSession {
+                runner: r,
+                reference_tree: false,
+            };
             session.greedy().map_err(|_| Error::RoundNotReady)?
         };
         if !already_delivered {
@@ -499,12 +524,17 @@ impl Generation {
         let offered = nodes.min((available - 1) as usize) as u32;
         let mut tree = {
             let d = unsafe { &mut *self.draft };
-            d.propose(pending, offered).map_err(|_| Error::BadDraftOptions)?
+            d.propose(pending, offered)
+                .map_err(|_| Error::BadDraftOptions)?
         };
-                let result = self.accept_tree(&mut tree, pending, remaining, eos);
+        let result = self.accept_tree(&mut tree, pending, remaining, eos);
         drop(tree);
         let (verified, matched, min_rows, rounds) = result?;
-        let tokens = self.last_accepted.as_ref().map(|a| a.tokens.clone()).unwrap_or_default();
+        let tokens = self
+            .last_accepted
+            .as_ref()
+            .map(|a| a.tokens.clone())
+            .unwrap_or_default();
         self.last_accepted = None;
         Ok(GenResult {
             tokens,
@@ -526,9 +556,7 @@ impl Generation {
         eos: &[u32],
     ) -> std::result::Result<(usize, usize, u32, usize), Error> {
         let r = unsafe { &mut *self.runner };
-        let parents = tree
-            .verify_parents()
-            .map_err(|_| Error::BadDraftOptions)?;
+        let parents = tree.verify_parents().map_err(|_| Error::BadDraftOptions)?;
         let mut ids = Vec::with_capacity(tree.tokens.len() + 1);
         ids.push(pending);
         ids.extend_from_slice(&tree.tokens);
@@ -555,7 +583,12 @@ impl Generation {
             return Err(Error::EmptyAcceptedDraft);
         }
         self.last_accepted = Some(accepted);
-        Ok((ids.len(), self.last_accepted.as_ref().unwrap().matched as usize, ids.len() as u32, 1))
+        Ok((
+            ids.len(),
+            self.last_accepted.as_ref().unwrap().matched as usize,
+            ids.len() as u32,
+            1,
+        ))
     }
 
     /// Greedy verified rounds to the count or an eos (upstream
@@ -604,11 +637,20 @@ impl Generation {
         let mut matched = 0usize;
         let mut min_rows = 0u32;
         if count == 0 {
-            return Ok(GenResult { tokens, rounds: 0, verified: 0, matched: 0, min_rows: 0 });
+            return Ok(GenResult {
+                tokens,
+                rounds: 0,
+                verified: 0,
+                matched: 0,
+                min_rows: 0,
+            });
         }
         let mut pending = {
             let r = unsafe { &mut *self.runner };
-            let session = TargetSession { runner: r, reference_tree: false };
+            let session = TargetSession {
+                runner: r,
+                reference_tree: false,
+            };
             session.greedy().map_err(|_| Error::RoundNotReady)?
         };
         if !already_delivered {
@@ -626,7 +668,8 @@ impl Generation {
             let offered = nodes.min((available - 1) as usize) as u32;
             let mut tree = {
                 let d = unsafe { &mut *self.draft };
-                d.propose(pending, offered).map_err(|_| Error::BadDraftOptions)?
+                d.propose(pending, offered)
+                    .map_err(|_| Error::BadDraftOptions)?
             };
             let step = self.accept_tree(&mut tree, pending, (count - tokens.len()) as u32, &eos);
             drop(tree);
@@ -659,14 +702,14 @@ impl Generation {
             min_rows,
         })
     }
-
 }
 
 /// The frame logits view's borrowed form (upstream's `.{ .buf, .off }`).
-fn tree_commit_gpu_ref_of(
-    r: &crate::attention::Ref,
-) -> tree_round_gpu::Ref<'_> {
-    tree_round_gpu::Ref { buf: &r.buffer, off: r.offset }
+fn tree_commit_gpu_ref_of(r: &crate::attention::Ref) -> tree_round_gpu::Ref<'_> {
+    tree_round_gpu::Ref {
+        buf: &r.buffer,
+        off: r.offset,
+    }
 }
 
 fn map_session(e: SessionError) -> Error {
@@ -695,4 +738,43 @@ fn r_vocab(r: &Runner) -> u32 {
 
 fn r_eos(r: &Runner) -> Vec<u32> {
     r.eos_list()
+}
+
+#[cfg(test)]
+mod tests {
+    use tensorfold_core::tree_round::{self, Match, Pick};
+
+    /// True request budget keeps a verified non-prefix continuation across
+    /// delivery boundaries (upstream generation.zig:358).
+    #[test]
+    fn true_request_budget_keeps_a_verified_non_prefix_continuation_across_delivery_boundaries() {
+        let ids = [1u32, 9, 2, 9, 3, 9, 4];
+        let parents = [-1i32, 0, 0, 2, 2, 4, 4];
+        let picks: Vec<Pick> = [2u32, 0, 3, 0, 4, 0, 5]
+            .into_iter()
+            .map(Pick::new)
+            .collect();
+        let full_match = Match {
+            rows: ids.len() as u32,
+            vocab: 10,
+            budget: 33,
+            eos_count: 0,
+        };
+        let full = tree_round::oracle(full_match, &ids, &parents, &picks, &[]).unwrap();
+        let accepted = tree_round::decode(&full, full_match).unwrap();
+        assert_eq!(&[0u32, 2, 4, 6], &accepted.path[..]);
+        assert_eq!(&[2u32, 3, 4, 5], &accepted.tokens[..]);
+        assert_eq!(Some(5), accepted.pending);
+        let clipped_match = Match {
+            rows: ids.len() as u32,
+            vocab: 10,
+            budget: 3,
+            eos_count: 0,
+        };
+        let clipped = tree_round::oracle(clipped_match, &ids, &parents, &picks, &[]).unwrap();
+        let terminal = tree_round::decode(&clipped, clipped_match).unwrap();
+        assert_eq!(&[0u32, 2, 4], &terminal.path[..]);
+        assert_eq!(&[2u32, 3, 4], &terminal.tokens[..]);
+        assert_eq!(None, terminal.pending);
+    }
 }
