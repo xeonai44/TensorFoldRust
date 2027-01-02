@@ -7,8 +7,8 @@
 //! upstream passes the vtable).
 
 use tensorfold_core::checkpoint::Checkpoint;
-pub use tensorfold_safetensors::Tensor;
 use tensorfold_safetensors::DType;
+pub use tensorfold_safetensors::Tensor;
 
 use crate::affine::{Formats, Spec};
 
@@ -21,6 +21,8 @@ pub enum Error {
     UndeclaredAffine,
     MissingAffine,
     BadAffine,
+    /// Upstream weights.zig's `namespace`: both text prefixes are present.
+    AmbiguousTextNamespace,
     /// Upstream `tied_head.module` refusal: a tied config with its own
     /// stored `lm_head` (tied_head.zig:9).
     TiedHeadInCheckpoint,
@@ -35,6 +37,7 @@ impl std::fmt::Display for Error {
             Error::UndeclaredAffine => "the affine metadata is undeclared",
             Error::MissingAffine => "the affine metadata is missing a tensor",
             Error::BadAffine => "the affine spec is invalid",
+            Error::AmbiguousTextNamespace => "two text namespaces are present",
             Error::TiedHeadInCheckpoint => "the tied head is also stored as lm_head",
         };
         write!(f, "{text}")
@@ -100,7 +103,9 @@ pub fn validate<'a>(
         return Ok(Linear::Dense(weight));
     };
     f.check().map_err(|_| Error::BadAffine)?;
-    let bits = k.checked_mul(f.bits as usize).ok_or(Error::ProjectionShape)?;
+    let bits = k
+        .checked_mul(f.bits as usize)
+        .ok_or(Error::ProjectionShape)?;
     if k % f.group_size != 0 || bits % 32 != 0 {
         return Err(Error::ProjectionShape);
     }
@@ -115,16 +120,18 @@ pub fn validate<'a>(
     shape(&weight, &[n, bits / 32])?;
     shape(&s, &[n, k / f.group_size])?;
     shape(&b, &[n, k / f.group_size])?;
-    Ok(Linear::Quantized { weight, scales: s, biases: b, format: f })
+    Ok(Linear::Quantized {
+        weight,
+        scales: s,
+        biases: b,
+        format: f,
+    })
 }
 
 /// A missing tensor is the absence signal; any other error propagates
 /// (upstream checkpoint.zig:69  optional — the port's get() only refuses
 /// with MissingTensor, so the distinction collapses).
-fn optional_or_missing<'a>(
-    src: &'a Checkpoint,
-    name: &str,
-) -> Result<Option<Tensor<'a>>, Error> {
+fn optional_or_missing<'a>(src: &'a Checkpoint, name: &str) -> Result<Option<Tensor<'a>>, Error> {
     match src.get(name) {
         Ok(t) => Ok(Some(t)),
         Err(_) => Ok(None),
@@ -179,13 +186,21 @@ mod tests {
             tensor(DType::U32, 2, 3, words),
             Some(tensor(DType::F16, 2, 1, scales)),
             Some(tensor(DType::F32, 2, 1, biases)),
-            Some(Spec { bits: 3, group_size: 32 }),
+            Some(Spec {
+                bits: 3,
+                group_size: 32,
+            }),
             2,
             32,
         )
         .unwrap()
         {
-            Linear::Quantized { weight, scales, biases, .. } => (weight, scales, biases),
+            Linear::Quantized {
+                weight,
+                scales,
+                biases,
+                ..
+            } => (weight, scales, biases),
             _ => panic!("quantized"),
         };
         assert_eq!(DType::F16, q.1.dtype);
@@ -225,15 +240,45 @@ mod tests {
             Err(Error::UndeclaredAffine)
         ));
         assert!(matches!(
-            validate(w(), Some(s()), None, Some(Spec { bits: 2, group_size: 32 }), 2, 32),
+            validate(
+                w(),
+                Some(s()),
+                None,
+                Some(Spec {
+                    bits: 2,
+                    group_size: 32
+                }),
+                2,
+                32
+            ),
             Err(Error::MissingAffine)
         ));
         assert!(matches!(
-            validate(w(), Some(s()), Some(s()), Some(Spec { bits: 4, group_size: 32 }), 2, 32),
+            validate(
+                w(),
+                Some(s()),
+                Some(s()),
+                Some(Spec {
+                    bits: 4,
+                    group_size: 32
+                }),
+                2,
+                32
+            ),
             Err(Error::ProjectionShape)
         ));
         assert!(matches!(
-            validate(w(), Some(s()), Some(s()), Some(Spec { bits: 2, group_size: 64 }), 2, 32),
+            validate(
+                w(),
+                Some(s()),
+                Some(s()),
+                Some(Spec {
+                    bits: 2,
+                    group_size: 64
+                }),
+                2,
+                32
+            ),
             Err(Error::ProjectionShape)
         ));
     }
@@ -244,11 +289,25 @@ mod tests {
     fn the_wrong_dtype_and_truncated_bytes_refuse() {
         let bytes = vec![0u8; 32];
         assert!(matches!(
-            validate(tensor(DType::U32, 2, 4, bytes.clone()), None, None, None, 2, 4),
+            validate(
+                tensor(DType::U32, 2, 4, bytes.clone()),
+                None,
+                None,
+                None,
+                2,
+                4
+            ),
             Err(Error::ProjectionDType)
         ));
         assert!(matches!(
-            validate(tensor(DType::BF16, 2, 4, bytes[..14].to_vec()), None, None, None, 2, 4),
+            validate(
+                tensor(DType::BF16, 2, 4, bytes[..14].to_vec()),
+                None,
+                None,
+                None,
+                2,
+                4
+            ),
             Err(Error::ProjectionShape)
         ));
         assert!(matches!(
@@ -256,7 +315,10 @@ mod tests {
                 tensor(DType::BF16, 2, 4, bytes[..16].to_vec()),
                 None,
                 None,
-                Some(Spec { bits: 4, group_size: 32 }),
+                Some(Spec {
+                    bits: 4,
+                    group_size: 32
+                }),
                 2,
                 32
             ),
@@ -271,19 +333,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("q27-linear-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let header =
-            "{\"model.layers.0.linear_attn.in_proj_a.weight\":{\"dtype\":\"F16\",\"shape\":[2,4],\"data_offsets\":[0,16]}}";
+        let header = "{\"model.layers.0.linear_attn.in_proj_a.weight\":{\"dtype\":\"F16\",\"shape\":[2,4],\"data_offsets\":[0,16]}}";
         let mut image = Vec::new();
         image.extend_from_slice(&(header.len() as u64).to_le_bytes());
         image.extend_from_slice(header.as_bytes());
         image.extend(std::iter::repeat_n(0x35, 16));
         std::fs::write(dir.join("model.safetensors"), &image).unwrap();
         let ck = Checkpoint::open(&dir).unwrap();
-        let formats = Formats::init(
-            br#"{"quantization":{"bits":4,"layers.0.linear_attn.in_proj_a":false}}"#,
-        )
-        .unwrap();
-        let got = match linear(&ck, &formats, "model.layers.0.linear_attn.in_proj_a", 2, 4).unwrap() {
+        let formats =
+            Formats::init(br#"{"quantization":{"bits":4,"layers.0.linear_attn.in_proj_a":false}}"#)
+                .unwrap();
+        let got = match linear(&ck, &formats, "model.layers.0.linear_attn.in_proj_a", 2, 4).unwrap()
+        {
             Linear::Dense(d) => d,
             _ => panic!("dense"),
         };
@@ -302,7 +363,17 @@ mod tests {
         let w = || tensor(DType::U32, 2, 2, bytes.clone());
         let integer_scale = || tensor(DType::U32, 2, 1, bytes[..8].to_vec());
         assert!(matches!(
-            validate(w(), None, None, Some(Spec { bits: 4, group_size: 0 }), 2, 32),
+            validate(
+                w(),
+                None,
+                None,
+                Some(Spec {
+                    bits: 4,
+                    group_size: 0
+                }),
+                2,
+                32
+            ),
             Err(Error::BadAffine)
         ));
         assert!(matches!(
@@ -310,7 +381,10 @@ mod tests {
                 w(),
                 Some(integer_scale()),
                 Some(integer_scale()),
-                Some(Spec { bits: 2, group_size: 32 }),
+                Some(Spec {
+                    bits: 2,
+                    group_size: 32
+                }),
                 2,
                 32
             ),

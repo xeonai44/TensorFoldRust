@@ -20,9 +20,13 @@ use crate::dflash::config;
 use crate::dflash::operators::{self, Context, Mode, Preparation};
 use crate::dflash::runtime_backend::Backend;
 use crate::dflash::runtime_frame::Ref;
-use crate::dflash::selector::Tree;
+use crate::dflash::selector::{Options, Tree};
 use crate::dflash::session::{Batch, Session};
 use crate::dflash::weights;
+
+/// Selected tree nodes (upstream runtime_model.zig:18 max_nodes), independent of
+/// the unchanged 16-row drafter block.
+pub const MAX_NODES: u32 = 63;
 use crate::model::Model as Target;
 
 /// Why the drafter refused (upstream runtime_model.zig's error set over
@@ -40,6 +44,8 @@ pub enum ModelError {
     BadDraftContext,
     BadRuntimeBlock,
     BadDraftOptions,
+    BadDraftSelector,
+    BadDraftCosts,
     DraftContextNotReady,
     EmptyAcceptedDraft,
     BadGpu,
@@ -59,6 +65,8 @@ impl std::fmt::Display for ModelError {
             ModelError::BadDraftContext => "the draft's context walk is wrong",
             ModelError::BadRuntimeBlock => "the runtime block's size is wrong",
             ModelError::BadDraftOptions => "the draft's options are wrong",
+            ModelError::BadDraftSelector => "the selector's options are wrong",
+            ModelError::BadDraftCosts => "the draft costs are malformed",
             ModelError::DraftContextNotReady => "the draft's context is not ready",
             ModelError::EmptyAcceptedDraft => "the accepted draft is empty",
             ModelError::BadGpu => "the drafter's GPU walk refused",
@@ -108,28 +116,26 @@ impl Model {
         }
         let device = t.device.clone();
         let mut checkpoint = Checkpoint::init();
-        let shards = host_ck::shard_files(std::path::Path::new(dir))
-            .map_err(|_| ModelError::OpenFailed)?;
+        let shards =
+            host_ck::shard_files(std::path::Path::new(dir)).map_err(|_| ModelError::OpenFailed)?;
         for file in &shards {
             checkpoint
                 .add_file(&device, &file.to_string_lossy(), "")
                 .map_err(|_| ModelError::OpenFailed)?;
         }
-        let backend = Backend::init(target, &checkpoint, c)
-            .map_err(|e| match e {
-                crate::dflash::runtime_backend::BackendError::DraftPreparationUnqualified => {
-                    ModelError::DraftPreparationUnqualified
-                }
-                crate::dflash::runtime_backend::BackendError::BadDraftHead => {
-                    ModelError::BadAffine
-                }
-                _ => ModelError::BadGpu,
-            })?;
-        let graph = load_graph(target, &backend, &checkpoint)
-            .map_err(|_| ModelError::BadAffine)?;
+        let backend = Backend::init(target, &checkpoint, c).map_err(|e| match e {
+            crate::dflash::runtime_backend::BackendError::DraftPreparationUnqualified => {
+                ModelError::DraftPreparationUnqualified
+            }
+            crate::dflash::runtime_backend::BackendError::BadDraftHead => ModelError::BadAffine,
+            _ => ModelError::BadGpu,
+        })?;
+        let graph = load_graph(target, &backend, &checkpoint).map_err(|_| ModelError::BadAffine)?;
         let mut backend = backend;
         if mode == Mode::PreparedQ4Reference {
-            backend.prepare().map_err(|_| ModelError::DraftPreparationUnqualified)?;
+            backend
+                .prepare()
+                .map_err(|_| ModelError::DraftPreparationUnqualified)?;
         }
         let pending =
             device.buffer_with_options(c.window as usize * c.tap_width() as usize * 2, options());
@@ -161,10 +167,14 @@ impl Model {
         {
             return Err(ModelError::BadDraftContext);
         }
-        self.backend.context = Context { cache: 1, begin: 0, end: 0 };
+        self.backend.context = Context {
+            cache: 1,
+            begin: 0,
+            end: 0,
+        };
         self.backend.frame.clear_external();
-        self.session = Session::init(self.graph.config, 1, 0)
-            .map_err(|_| ModelError::BadDraftContext)?;
+        self.session =
+            Session::init(self.graph.config, 1, 0).map_err(|_| ModelError::BadDraftContext)?;
         self.committed_end = 0;
         Ok(())
     }
@@ -216,7 +226,11 @@ impl Model {
         let window = self.graph.config.window as u64;
         let begin = self.committed_end.saturating_sub(window - 1);
         if self.session.context.end < begin {
-            self.session.context = Context { cache: 1, begin, end: begin };
+            self.session.context = Context {
+                cache: 1,
+                begin,
+                end: begin,
+            };
             self.session.ready = false;
             self.backend.context = self.session.context;
         }
@@ -235,7 +249,10 @@ impl Model {
                 .backend
                 .frame
                 .borrow(
-                    Ref { buf: self.pending.clone(), off: slot * stride },
+                    Ref {
+                        buf: self.pending.clone(),
+                        off: slot * stride,
+                    },
                     rows,
                     self.graph.config.tap_width(),
                 )
@@ -271,14 +288,29 @@ impl Model {
         Ok(())
     }
 
-    /// The pending tokens' proposal tree (upstream runtime_model.zig:123
+    /// The pending tokens' proposal tree (upstream runtime_model.zig:307
     /// propose).
     pub fn propose(&mut self, pending: u32, nodes: u32) -> Result<Tree, ModelError> {
+        let options = Options {
+            nodes,
+            ..Options::default()
+        };
+        self.propose_options(pending, &options)
+    }
+
+    /// A costed tree grows siblings from the same masked block, then keeps
+    /// the most useful prefix (upstream runtime_model.zig:311 proposeOptions).
+    pub fn propose_options(
+        &mut self,
+        pending: u32,
+        options: &Options<'_>,
+    ) -> Result<Tree, ModelError> {
+        let nodes = options.nodes;
         if self.backend.failed
             || self.backend.frame.active()
             || self.backend.transaction.is_some()
             || pending >= self.graph.config.vocab
-            || nodes > 15
+            || nodes > MAX_NODES
             || self.tree_block == 0
             || self.tree_block > 16
         {
@@ -289,7 +321,11 @@ impl Model {
         }
         let block = self.tree_block.min(nodes + 1);
         if block < 2 {
-            return Ok(Tree { tokens: Vec::new(), parents: Vec::new(), scores: Vec::new() });
+            return Ok(Tree {
+                tokens: Vec::new(),
+                parents: Vec::new(),
+                scores: Vec::new(),
+            });
         }
         let window = self.graph.config.window as u64;
         let behind = self.committed_end - self.session.context.end;
@@ -310,7 +346,10 @@ impl Model {
                 .backend
                 .frame
                 .borrow(
-                    Ref { buf: self.pending.clone(), off: slot * stride },
+                    Ref {
+                        buf: self.pending.clone(),
+                        off: slot * stride,
+                    },
                     rows,
                     self.graph.config.tap_width(),
                 )
@@ -318,10 +357,6 @@ impl Model {
             let graph = &self.graph;
             let preparation = &self.preparation;
             let backend = &mut self.backend as &mut dyn operators::Ops;
-            let options = crate::dflash::selector::Options {
-                nodes,
-                ..crate::dflash::selector::Options::default()
-            };
             let batch = Batch {
                 values: view,
                 positions: &positions[..rows as usize],
@@ -330,29 +365,28 @@ impl Model {
             };
             return self
                 .session
-                .absorb_tree_block(
-                    backend,
-                    graph,
-                    preparation,
-                    &batch,
-                    pending,
-                    block,
-                    &options,
-                )
-                .map_err(|_| ModelError::BadDraftContext);
+                .absorb_tree_block(backend, graph, preparation, &batch, pending, block, options)
+                .map_err(map_draft);
         }
         self.flush().map_err(|_| ModelError::BadDraftContext)?;
-        let first = self.session.first_draw().map_err(|_| ModelError::DraftContextNotReady)?;
+        let first = self
+            .session
+            .first_draw()
+            .map_err(|_| ModelError::DraftContextNotReady)?;
         let graph = &self.graph;
         let preparation = &self.preparation;
-        let options = crate::dflash::selector::Options {
-            nodes,
-            ..crate::dflash::selector::Options::default()
-        };
         let backend = &mut self.backend as &mut dyn operators::Ops;
         self.session
-            .tree_block(backend, graph, preparation, pending, first, block, &options)
-            .map_err(|_| ModelError::BadDraftContext)
+            .tree_block(backend, graph, preparation, pending, first, block, options)
+            .map_err(map_draft)
+    }
+}
+
+fn map_draft(e: operators::Error) -> ModelError {
+    match e {
+        operators::Error::BadDraftSelector => ModelError::BadDraftSelector,
+        operators::Error::BadDraftCosts => ModelError::BadDraftCosts,
+        _ => ModelError::BadDraftContext,
     }
 }
 
@@ -379,9 +413,9 @@ fn load_graph(
     let source = weights::Inventory { names: &names };
     weights::load_with(
         &|name| {
-            let t = checkpoint.get(name).map_err(|_| {
-                tensorfold_core::checkpoint::MissingTensor(name.to_string())
-            })?;
+            let t = checkpoint
+                .get(name)
+                .map_err(|_| tensorfold_core::checkpoint::MissingTensor(name.to_string()))?;
             // Safety: the tensor's bytes ride the buffer's own memory and
             // the shape leaks once per name; the drafter owns the
             // checkpoint through the graph's life (the keep-open contract).
@@ -389,7 +423,11 @@ fn load_graph(
                 std::slice::from_raw_parts((t.buffer.as_ptr() as *const u8).add(t.offset), t.bytes)
             };
             let shape: &'static [usize] = Box::leak(t.shape.clone().into_boxed_slice());
-            Ok(Tensor { dtype: t.dtype, shape, data })
+            Ok(Tensor {
+                dtype: t.dtype,
+                shape,
+                data,
+            })
         },
         &source,
         &backend.config,
@@ -415,23 +453,39 @@ fn binding(
 ) -> Result<crate::checkpoint::Linear<'static>, ModelError> {
     let t = unsafe { &*target };
     let stem = format!("{prefix}{module}");
-    let w_t = t.checkpoint.get(&format!("{stem}.weight")).map_err(|_| ModelError::MissingTensor)?;
-    let s_t = t.checkpoint.get(&format!("{stem}.scales")).map_err(|_| ModelError::MissingTensor)?;
-    let b_t = t.checkpoint.get(&format!("{stem}.biases")).map_err(|_| ModelError::MissingTensor)?;
-    let w = crate::dflash::target::word_view(Backend::cpu(&w_t))
-        .map_err(|_| ModelError::BadAffine)?;
+    let w_t = t
+        .checkpoint
+        .get(&format!("{stem}.weight"))
+        .map_err(|_| ModelError::MissingTensor)?;
+    let s_t = t
+        .checkpoint
+        .get(&format!("{stem}.scales"))
+        .map_err(|_| ModelError::MissingTensor)?;
+    let b_t = t
+        .checkpoint
+        .get(&format!("{stem}.biases"))
+        .map_err(|_| ModelError::MissingTensor)?;
+    let w =
+        crate::dflash::target::word_view(Backend::cpu(&w_t)).map_err(|_| ModelError::BadAffine)?;
     let s = Backend::cpu(&s_t);
     let b = Backend::cpu(&b_t);
     let linear = ck::validate(
         w,
         Some(s),
         Some(b),
-        Some(Spec { bits: 4, group_size: 64 }),
+        Some(Spec {
+            bits: 4,
+            group_size: 64,
+        }),
         t.config.vocab,
         t.config.hidden,
     )
     .map_err(|_| ModelError::BadAffine)?;
     // Safety: the target's checkpoint outlives the drafter's graph (the
     // keep-open contract above).
-    Ok(unsafe { std::mem::transmute::<crate::checkpoint::Linear<'_>, crate::checkpoint::Linear<'static>>(linear) })
+    Ok(unsafe {
+        std::mem::transmute::<crate::checkpoint::Linear<'_>, crate::checkpoint::Linear<'static>>(
+            linear,
+        )
+    })
 }

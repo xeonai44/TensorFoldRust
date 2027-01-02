@@ -41,7 +41,11 @@ impl Shard {
         std::fs::create_dir_all(&s.dir).unwrap();
         let key = |name: &str| format!("{prefix}{name}");
         let linear = |s: &mut Shard, name: &str, n: usize, k: usize, dense: bool| {
-            s.tensor(&format!("{name}.weight"), if dense { DType::F32 } else { DType::U32 }, &[n, if dense { k } else { k / 8 }]);
+            s.tensor(
+                &format!("{name}.weight"),
+                if dense { DType::F32 } else { DType::U32 },
+                &[n, if dense { k } else { k / 8 }],
+            );
             if !dense {
                 s.tensor(&format!("{name}.scales"), DType::BF16, &[n, k / 32]);
                 s.tensor(&format!("{name}.biases"), DType::F16, &[n, k / 32]);
@@ -52,12 +56,26 @@ impl Shard {
         s.tensor(&key("model.norm.weight"), DType::BF16, &[64]);
         for i in 0..4 {
             for norm in ["input_layernorm", "post_attention_layernorm"] {
-                s.tensor(&key(&format!("model.layers.{i}.{norm}.weight")), DType::BF16, &[64]);
+                s.tensor(
+                    &key(&format!("model.layers.{i}.{norm}.weight")),
+                    DType::BF16,
+                    &[64],
+                );
             }
             for (j, p) in ["gate_proj", "up_proj", "down_proj"].iter().enumerate() {
-                let (n, k) = if *p == "down_proj" { (64, 128) } else { (128, 64) };
+                let (n, k) = if *p == "down_proj" {
+                    (64, 128)
+                } else {
+                    (128, 64)
+                };
                 let _ = j;
-                linear(&mut s, &key(&format!("model.layers.{i}.mlp.{p}")), n, k, false);
+                linear(
+                    &mut s,
+                    &key(&format!("model.layers.{i}.mlp.{p}")),
+                    n,
+                    k,
+                    false,
+                );
             }
             if i < 3 {
                 for (p, n) in [
@@ -68,7 +86,13 @@ impl Shard {
                     ("out_proj", 64),
                 ] {
                     let dense = i == 0 && p == "in_proj_a";
-                    linear(&mut s, &key(&format!("model.layers.{i}.linear_attn.{p}")), n, 64, dense);
+                    linear(
+                        &mut s,
+                        &key(&format!("model.layers.{i}.linear_attn.{p}")),
+                        n,
+                        64,
+                        dense,
+                    );
                 }
                 s.tensor(
                     &key(&format!("model.layers.{i}.linear_attn.conv1d.weight")),
@@ -76,9 +100,17 @@ impl Shard {
                     &[128, 4, 1],
                 );
                 for p in ["A_log", "dt_bias"] {
-                    s.tensor(&key(&format!("model.layers.{i}.linear_attn.{p}")), DType::F32, &[4]);
+                    s.tensor(
+                        &key(&format!("model.layers.{i}.linear_attn.{p}")),
+                        DType::F32,
+                        &[4],
+                    );
                 }
-                s.tensor(&key(&format!("model.layers.{i}.linear_attn.norm.weight")), DType::BF16, &[16]);
+                s.tensor(
+                    &key(&format!("model.layers.{i}.linear_attn.norm.weight")),
+                    DType::BF16,
+                    &[16],
+                );
             } else {
                 for (p, n) in [
                     ("q_proj", 128usize),
@@ -86,10 +118,20 @@ impl Shard {
                     ("v_proj", 32),
                     ("o_proj", 64),
                 ] {
-                    linear(&mut s, &key(&format!("model.layers.{i}.self_attn.{p}")), n, 64, false);
+                    linear(
+                        &mut s,
+                        &key(&format!("model.layers.{i}.self_attn.{p}")),
+                        n,
+                        64,
+                        false,
+                    );
                 }
                 for p in ["q_norm", "k_norm"] {
-                    s.tensor(&key(&format!("model.layers.{i}.self_attn.{p}.weight")), DType::F16, &[16]);
+                    s.tensor(
+                        &key(&format!("model.layers.{i}.self_attn.{p}.weight")),
+                        DType::F16,
+                        &[16],
+                    );
                 }
             }
         }
@@ -101,7 +143,8 @@ impl Shard {
         for d in dims {
             bytes *= d;
         }
-        self.entries.push((name.to_string(), dtype, dims.to_vec(), vec![0x59; bytes]));
+        self.entries
+            .push((name.to_string(), dtype, dims.to_vec(), vec![0x59; bytes]));
     }
 
     /// The shard's path, rebuilt with the shape overrides applied.
@@ -120,9 +163,14 @@ impl Shard {
                 DType::BF16 => "BF16",
                 DType::F16 => "F16",
                 DType::U32 => "U32",
+                DType::U16 => "U16",
                 _ => "F32",
             };
-            let dims = shape.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(",");
+            let dims = shape
+                .iter()
+                .map(|d| d.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
             header.push_str(&format!(
                 "\"{name}\":{{\"dtype\":\"{dtype_text}\",\"shape\":[{dims}],\"data_offsets\":[{at},{after}]}}",
                 after = at + count
@@ -246,7 +294,10 @@ fn the_truncated_query_refuses() {
     let c = config::parse(JSON.as_bytes(), None).unwrap();
     match weights::load(&ck, &fmt, &c) {
         Err(CkError::ProjectionShape) | Err(CkError::MissingTensor) => {}
-        other => panic!("expected a shape or missing refusal, got {:?}", other.map(|_| ()).err()),
+        other => panic!(
+            "expected a shape or missing refusal, got {:?}",
+            other.map(|_| ()).err()
+        ),
     }
 }
 
@@ -265,7 +316,7 @@ fn the_conv_singleton_pins() {
         let ck: &'static tensorfold_core::checkpoint::Checkpoint = Box::leak(Box::new(ck));
         weights::load(ck, &fmt, &c).unwrap()
     };
-        match &w.layers[0].mixer {
+    match &w.layers[0].mixer {
         weights::Mixer::Linear(g) => assert_eq!(&[128usize, 1, 4], g.conv.shape),
         _ => panic!("linear"),
     }
@@ -297,6 +348,22 @@ fn the_norm_width_and_dtype_refuse() {
         weights::load(&ck, &fmt, &c),
         Err(CkError::ProjectionShape)
     ));
+    // the scalar dtype must match the target operation as well
+    src.shapes.insert(name.to_string(), vec![16]);
+    let (_, dtype, _, _) = src
+        .entries
+        .iter_mut()
+        .find(|(n, _, _, _)| n == name)
+        .unwrap();
+    *dtype = DType::U16;
+    let path = src.write();
+    let ck = tensorfold_core::checkpoint::Checkpoint::open(path.parent().unwrap()).unwrap();
+    let fmt = Formats::init(JSON.as_bytes()).unwrap();
+    let c = config::parse(JSON.as_bytes(), None).unwrap();
+    assert!(matches!(
+        weights::load(&ck, &fmt, &c),
+        Err(CkError::ProjectionDType)
+    ));
 }
 
 /// Missing late-layer tensor releases owned graph records without freeing
@@ -320,19 +387,23 @@ fn the_missing_late_layer_refuses() {
 }
 
 /// Two text namespaces are rejected before choosing an embedding
-/// arbitrarily (upstream's seventh test).
+/// arbitrarily (upstream's seventh test, `weights_test.zig:155`).
 #[test]
 fn the_two_namespaces_refuse() {
     let mut src = Shard::init("");
     // the second namespace's embedding rides the same builder
-    src.tensor("language_model.model.embed_tokens.weight", DType::U32, &[96, 8]);
+    src.tensor(
+        "language_model.model.embed_tokens.weight",
+        DType::U32,
+        &[96, 8],
+    );
     let path = src.write();
     let ck = tensorfold_core::checkpoint::Checkpoint::open(path.parent().unwrap()).unwrap();
     let fmt = Formats::init(JSON.as_bytes()).unwrap();
     let c = config::parse(JSON.as_bytes(), None).unwrap();
     assert!(matches!(
         weights::load(&ck, &fmt, &c),
-        Err(CkError::MissingTensor)
+        Err(CkError::AmbiguousTextNamespace)
     ));
 }
 

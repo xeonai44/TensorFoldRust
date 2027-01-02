@@ -11,7 +11,6 @@
 use tensorfold_core::checkpoint_metal::Checkpoint;
 use tensorfold_metal::{Device, Queue};
 
-use crate::affine::Formats;
 use crate::config::{self, Config};
 use crate::glue_gpu;
 use crate::gpu_frame::Frame;
@@ -89,7 +88,7 @@ impl Model {
         let config_path = format!("{dir}/config.json");
         let text = std::fs::read_to_string(&config_path).map_err(|_| Error::Io)?;
         let c = config::parse(text.as_bytes(), None).map_err(Error::BadConfig)?;
-        supported(&c, text.as_bytes())?;
+        supported(&c)?;
         let gpu = tensorfold_metal::Gpu::open().ok_or(Error::QwenMetalQualificationRequired)?;
         let device = gpu.device().clone();
         if !qualified_generation(device.generation()) {
@@ -136,33 +135,12 @@ pub fn qualified_shape(c: &Config) -> Result<(), Error> {
     })
 }
 
-/// The qualification walk: the shape's every field, the layer schedule,
-/// and the affine formats (upstream model.zig:55  supported).
-pub fn supported(c: &Config, text: &[u8]) -> Result<(), Error> {
-    qualified_shape(c)?;
-    let formats = Formats::init(text).map_err(|_| Error::BadConfig(config::Error::BadConfig))?;
-    let declared = formats
-        .resolve(None)
-        .map_err(|_| Error::BadConfig(config::Error::BadConfig))?
-        .ok_or(Error::MissingAffineFormat)?;
-    if declared.bits != 4 || declared.group_size != 64 {
-        return Err(Error::UnqualifiedQwenFormat);
-    }
-    if let Some(q) = &formats.quant {
-        for key in q.keys() {
-            if !key.contains('.') {
-                continue;
-            }
-            let own = formats
-                .resolve(Some(key))
-                .map_err(|_| Error::BadConfig(config::Error::BadConfig))?
-                .ok_or(Error::UnqualifiedQwenFormat)?;
-            if own.bits != 4 || own.group_size != 64 {
-                return Err(Error::UnqualifiedQwenFormat);
-            }
-        }
-    }
-    Ok(())
+/// The qualification walk: the qualified shape, layer schedule and geometry
+/// (upstream model.zig:338  supported). Per-module widths are admitted by
+/// `widths.admit` once the chip is known; there is no text-based affine check
+/// here.
+pub fn supported(c: &Config) -> Result<(), Error> {
+    qualified_shape(c)
 }
 
 /// The GPU generation's qualification (upstream model.zig:351
@@ -199,7 +177,7 @@ mod tests {
             r#"{{"model_type":"qwen3_5","text_config":{{"model_type":"qwen3_5_text","hidden_size":{hidden},"intermediate_size":{intermediate},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":4,"head_dim":256,"vocab_size":248320,"tie_word_embeddings":true,"linear_num_key_heads":16,"linear_num_value_heads":{v_heads},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"partial_rotary_factor":0.25,"eos_token_id":248044}}}}"#
         );
         let c = config::parse_tied(text.as_bytes(), None, true).map_err(Error::BadConfig)?;
-        qualified_shape(&c)
+        supported(&c)
     }
 
     fn shape_kv(
@@ -214,7 +192,7 @@ mod tests {
             r#"{{"model_type":"qwen3_5","text_config":{{"model_type":"qwen3_5_text","hidden_size":{hidden},"intermediate_size":{intermediate},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":{kv_heads},"head_dim":256,"vocab_size":248320,"linear_num_key_heads":16,"linear_num_value_heads":{v_heads},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"partial_rotary_factor":0.25,"eos_token_id":248044}}}}"#
         );
         let c = config::parse(text.as_bytes(), None).map_err(Error::BadConfig)?;
-        qualified_shape(&c)
+        supported(&c)
     }
 
     fn shape(
@@ -228,7 +206,7 @@ mod tests {
             r#"{{"model_type":"qwen3_5","text_config":{{"model_type":"qwen3_5_text","hidden_size":{hidden},"intermediate_size":{intermediate},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":4,"head_dim":256,"vocab_size":248320,"linear_num_key_heads":16,"linear_num_value_heads":{v_heads},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"partial_rotary_factor":0.25,"eos_token_id":248044}}}}"#
         );
         let c = config::parse(text.as_bytes(), None).map_err(Error::BadConfig)?;
-        qualified_shape(&c)
+        supported(&c)
     }
 
     /// Mirror `model.zig:422` ("a qwen3_5 dense checkpoint opens at the 27B

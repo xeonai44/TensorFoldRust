@@ -8,8 +8,8 @@ use tensorfold_core::checkpoint::Checkpoint;
 use tensorfold_safetensors::Tensor;
 
 use crate::affine::Formats;
-use crate::config::{Config, Kind};
 use crate::checkpoint::{self, Error, Linear};
+use crate::config::{Config, Kind};
 
 /// An MLP's three projections (upstream weights.zig:9  Mlp).
 pub struct Mlp {
@@ -77,9 +77,12 @@ pub struct Weights {
 fn linear_bytes(p: &Linear<'_>) -> usize {
     match p {
         Linear::Dense(t) => t.data.len(),
-        Linear::Quantized { weight, scales, biases, .. } => {
-            weight.data.len() + scales.data.len() + biases.data.len()
-        }
+        Linear::Quantized {
+            weight,
+            scales,
+            biases,
+            ..
+        } => weight.data.len() + scales.data.len() + biases.data.len(),
     }
 }
 
@@ -88,7 +91,11 @@ impl Weights {
     /// weights.zig:29  tensorBytes).
     pub fn tensor_bytes(&self) -> Result<usize, Error> {
         let mut total = linear_bytes(&self.embed)
-            .checked_add(if self.tied { 0 } else { linear_bytes(&self.head) })
+            .checked_add(if self.tied {
+                0
+            } else {
+                linear_bytes(&self.head)
+            })
             .and_then(|t| t.checked_add(self.norm.data.len()))
             .ok_or(Error::ProjectionShape)?;
         for l in &self.layers {
@@ -97,20 +104,28 @@ impl Weights {
                 .and_then(|t| t.checked_add(l.post_norm.data.len()))
                 .ok_or(Error::ProjectionShape)?;
             for p in [&l.mlp.gate, &l.mlp.up, &l.mlp.down] {
-                total = total.checked_add(linear_bytes(p)).ok_or(Error::ProjectionShape)?;
+                total = total
+                    .checked_add(linear_bytes(p))
+                    .ok_or(Error::ProjectionShape)?;
             }
             match &l.mixer {
                 Mixer::Linear(g) => {
                     for p in [&g.qkv, &g.z, &g.b, &g.a, &g.out] {
-                        total = total.checked_add(linear_bytes(p)).ok_or(Error::ProjectionShape)?;
+                        total = total
+                            .checked_add(linear_bytes(p))
+                            .ok_or(Error::ProjectionShape)?;
                     }
                     for t in [&g.conv, &g.a_log, &g.dt_bias, &g.norm] {
-                        total = total.checked_add(t.data.len()).ok_or(Error::ProjectionShape)?;
+                        total = total
+                            .checked_add(t.data.len())
+                            .ok_or(Error::ProjectionShape)?;
                     }
                 }
                 Mixer::Attention(a) => {
                     for p in [&a.q, &a.k, &a.v, &a.o] {
-                        total = total.checked_add(linear_bytes(p)).ok_or(Error::ProjectionShape)?;
+                        total = total
+                            .checked_add(linear_bytes(p))
+                            .ok_or(Error::ProjectionShape)?;
                     }
                     total = total
                         .checked_add(a.q_norm.data.len())
@@ -131,9 +146,13 @@ fn namespace(ck: &Checkpoint) -> Result<&'static str, Error> {
         let name = format!("{prefix}model.embed_tokens.weight");
         if ck.get(&name).is_ok() {
             if found.is_some() {
-                return Err(Error::MissingTensor); // AmbiguousTextNamespace rides the missing error's slot upstream too
+                return Err(Error::AmbiguousTextNamespace);
             }
-            found = Some(if prefix.is_empty() { "" } else { "language_model." });
+            found = Some(if prefix.is_empty() {
+                ""
+            } else {
+                "language_model."
+            });
         }
     }
     found.ok_or(Error::MissingTensor)
@@ -189,11 +208,23 @@ impl Builder<'_> {
         let p = format!("model.layers.{i}.");
         let mixer = match c.kind(i) {
             Kind::Linear => Mixer::Linear(Gdn {
-                qkv: self.linear(&format!("{p}linear_attn.in_proj_qkv"), c.gdn_qkv_dim(), c.hidden)?,
-                z: self.linear(&format!("{p}linear_attn.in_proj_z"), c.gdn_value_dim(), c.hidden)?,
+                qkv: self.linear(
+                    &format!("{p}linear_attn.in_proj_qkv"),
+                    c.gdn_qkv_dim(),
+                    c.hidden,
+                )?,
+                z: self.linear(
+                    &format!("{p}linear_attn.in_proj_z"),
+                    c.gdn_value_dim(),
+                    c.hidden,
+                )?,
                 b: self.linear(&format!("{p}linear_attn.in_proj_b"), c.v_heads, c.hidden)?,
                 a: self.linear(&format!("{p}linear_attn.in_proj_a"), c.v_heads, c.hidden)?,
-                out: self.linear(&format!("{p}linear_attn.out_proj"), c.hidden, c.gdn_value_dim())?,
+                out: self.linear(
+                    &format!("{p}linear_attn.out_proj"),
+                    c.hidden,
+                    c.gdn_value_dim(),
+                )?,
                 conv: self.conv(&format!("{p}linear_attn.conv1d.weight"), c)?,
                 a_log: self.tensor(&format!("{p}linear_attn.A_log"), &[c.v_heads])?,
                 dt_bias: self.tensor(&format!("{p}linear_attn.dt_bias"), &[c.v_heads])?,
@@ -203,7 +234,11 @@ impl Builder<'_> {
                 q: self.linear(&format!("{p}self_attn.q_proj"), c.q_dim(), c.hidden)?,
                 k: self.linear(&format!("{p}self_attn.k_proj"), c.kv_dim(), c.hidden)?,
                 v: self.linear(&format!("{p}self_attn.v_proj"), c.kv_dim(), c.hidden)?,
-                o: self.linear(&format!("{p}self_attn.o_proj"), c.hidden, c.heads * c.head_dim)?,
+                o: self.linear(
+                    &format!("{p}self_attn.o_proj"),
+                    c.hidden,
+                    c.heads * c.head_dim,
+                )?,
                 q_norm: self.tensor(&format!("{p}self_attn.q_norm.weight"), &[c.head_dim])?,
                 k_norm: self.tensor(&format!("{p}self_attn.k_norm.weight"), &[c.head_dim])?,
             }),
@@ -229,20 +264,20 @@ impl Builder<'_> {
 /// both together). The 'static lifetime names that contract; upstream
 /// frees the owned records in deinit and the port leaks nothing (the
 /// checkpoint's maps drop with it).
-pub fn load(
-    ck: &Checkpoint,
-    formats: &Formats,
-    c: &Config,
-) -> Result<Weights, Error> {
+pub fn load(ck: &Checkpoint, formats: &Formats, c: &Config) -> Result<Weights, Error> {
     let prefix = namespace(ck)?;
-    let b = Builder { ck, formats, prefix };
+    let b = Builder {
+        ck,
+        formats,
+        prefix,
+    };
     let mut layers = Vec::with_capacity(c.layers);
     for i in 0..c.layers {
         layers.push(b.layer(c, i)?);
     }
     let stored = ck.get(&format!("{}lm_head.weight", b.prefix)).is_ok();
-    let head_module = crate::tied_head::module(c.tied_head, stored)
-        .map_err(|_| Error::TiedHeadInCheckpoint)?;
+    let head_module =
+        crate::tied_head::module(c.tied_head, stored).map_err(|_| Error::TiedHeadInCheckpoint)?;
     let embed = b.linear("model.embed_tokens", c.vocab, c.hidden)?;
     // A tied head reads the embedding's own borrowed tensors; cloning the
     // resolved Linear keeps the very same slices (no second lookup) and
