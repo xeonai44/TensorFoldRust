@@ -31,37 +31,23 @@ pub const MAX_VISITS: usize = 72;
 pub const MIN_BRANCH_SCORE: f64 = 0.04;
 pub const DEFAULT_SPINE_FLOOR: f64 = 0.5;
 
-fn env_bool(name: &str, default: bool) -> Result<bool, std::num::ParseIntError> {
-    match std::env::var(name) {
-        Ok(text) => match text.trim() {
-            "1" | "true" => Ok(true),
-            "0" | "false" => Ok(false),
-            other => other.parse::<u32>().map(|v| v != 0),
-        },
-        Err(_) => Ok(default),
-    }
-}
+/// The registry's refusal (environment.zig's InvalidEnvironment).
+pub use tensorfold_core::environment::Error as EnvError;
 
-fn env_value<T: std::str::FromStr>(name: &str, default: T) -> Result<T, T::Err> {
-    match std::env::var(name) {
-        Ok(text) => text.parse(),
-        Err(_) => Ok(default),
-    }
-}
-
-/// Whether the tree drafting is on (dflash2_tree.zig:27 enabled).
-pub fn enabled() -> Result<bool, std::num::ParseIntError> {
-    env_bool(ENV_ENABLE, false)
+/// Whether the tree drafting is on (dflash2_tree.zig:27 enabled), through
+/// the shared environment rules.
+pub fn enabled() -> Result<bool, EnvError> {
+    tensorfold_core::environment_read::read(ENV_ENABLE, false)
 }
 
 /// The draft budget (dflash2_tree.zig:31 budget).
-pub fn budget() -> Result<u32, std::num::ParseIntError> {
-    env_value(ENV_BUDGET, DEFAULT_BUDGET)
+pub fn budget() -> Result<u32, EnvError> {
+    tensorfold_core::environment_read::read(ENV_BUDGET, DEFAULT_BUDGET)
 }
 
 /// The calibration slope (dflash2_tree.zig:35 initSlope).
-pub fn init_slope() -> Result<f32, std::num::ParseFloatError> {
-    env_value(ENV_SLOPE, DEFAULT_SLOPE)
+pub fn init_slope() -> Result<f32, EnvError> {
+    tensorfold_core::environment_read::read(ENV_SLOPE, f64::from(DEFAULT_SLOPE)).map(|v| v as f32)
 }
 
 /// A raw shared budget resolved: 0 stays off, 1 is the default, else capped
@@ -77,13 +63,14 @@ pub fn resolve_shared_budget(raw: u32) -> u32 {
 }
 
 /// The Gumbel coupling switch (dflash2_tree.zig:43 gumbelCouple).
-pub fn gumbel_couple() -> Result<bool, std::num::ParseIntError> {
-    env_bool(ENV_GUMBEL_COUPLE, DEFAULT_GUMBEL_COUPLE)
+pub fn gumbel_couple() -> Result<bool, EnvError> {
+    tensorfold_core::environment_read::read(ENV_GUMBEL_COUPLE, DEFAULT_GUMBEL_COUPLE)
 }
 
 /// The Gumbel coupling strength (dflash2_tree.zig:47 gumbelAlpha).
-pub fn gumbel_alpha() -> Result<f32, std::num::ParseFloatError> {
-    env_value(ENV_GUMBEL_ALPHA, DEFAULT_GUMBEL_ALPHA)
+pub fn gumbel_alpha() -> Result<f32, EnvError> {
+    tensorfold_core::environment_read::read(ENV_GUMBEL_ALPHA, f64::from(DEFAULT_GUMBEL_ALPHA))
+        .map(|v| v as f32)
 }
 
 /// The largest race uniform, just below one (dflash2_tree.zig:51).
@@ -933,6 +920,37 @@ mod tests {
         assert_eq!(resolve_shared_budget(1), DEFAULT_SHARED_BUDGET);
         assert_eq!(resolve_shared_budget(4), 4);
         assert_eq!(resolve_shared_budget(99), MAX_WIDTH as u32);
+    }
+
+    /// Mirrors `dflash2_tree_test.zig:9` (upstream consumes `env.value`
+    /// with explicit raw text, the port of `sys.environment.value`).
+    #[test]
+    fn df2_tree_env_controls_default_off_and_validate_bounds() {
+        use tensorfold_core::environment_read;
+        for raw in [None, Some(""), Some(" \t"), Some("0")] {
+            assert!(!environment_read::value::<bool>(ENV_ENABLE, raw, false).unwrap());
+        }
+        assert!(environment_read::value::<bool>(ENV_ENABLE, Some("1"), false).unwrap());
+        assert!(environment_read::value::<bool>(ENV_ENABLE, Some("2"), false).is_err());
+
+        assert_eq!(
+            environment_read::value::<u32>(ENV_BUDGET, None, DEFAULT_BUDGET),
+            Ok(8)
+        );
+        assert_eq!(
+            environment_read::value::<u32>(ENV_BUDGET, Some("12"), DEFAULT_BUDGET),
+            Ok(12)
+        );
+        for raw in ["1", "17"] {
+            assert!(environment_read::value::<u32>(ENV_BUDGET, Some(raw), DEFAULT_BUDGET).is_err());
+        }
+
+        let slope = |raw: Option<&str>| {
+            environment_read::value::<f64>(ENV_SLOPE, raw, f64::from(DEFAULT_SLOPE))
+        };
+        assert!((slope(None).unwrap() - f64::from(DEFAULT_SLOPE)).abs() < 1e-9);
+        assert!((slope(Some("1.4")).unwrap() - 1.4).abs() < 1e-9);
+        assert!(slope(Some("0")).is_err());
     }
 
     /// The keyed race draws are deterministic, positional and bounded
