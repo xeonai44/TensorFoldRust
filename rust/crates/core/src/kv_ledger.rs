@@ -3,6 +3,10 @@
 //!
 //! Port of `zig/src/core/kv_ledger.zig` (182 lines).
 
+use crate::kv_pool::{Pool, PoolCounts, PoolLink};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
 /// The bytes one holder (an admitted job) has promised past its standing
 /// stream, if it is `bound` to one (upstream kv_ledger.zig:5 Lease).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,6 +40,66 @@ pub trait CountedPool: Send {
     fn detach(&mut self);
 }
 
+/// A paged pool's counts snapshot as the ledger reads them (upstream
+/// `ledger.count`'s `Counted` view over a pool).
+struct PoolView {
+    link: Arc<PoolLink>,
+    counts: Arc<PoolCounts>,
+}
+
+impl CountedPool for PoolView {
+    fn read(&self) -> Pages {
+        let (total, available, reclaimable, unit) = self.counts.read();
+        Pages {
+            total,
+            available,
+            reclaimable,
+            unit,
+        }
+    }
+
+    fn detach(&mut self) {
+        self.link.clear();
+    }
+}
+
+/// The ledger counters a pool's gate reads without borrowing the ledger
+/// across threads. `Ledger` publishes them on every mutation; the gate
+/// computes `want` from them and the pool's counts snapshot.
+#[derive(Default)]
+struct LedgerMirror {
+    total: AtomicU64,
+    promised: AtomicU64,
+    standing_each: AtomicU64,
+    standing_streams: AtomicU32,
+}
+
+impl LedgerMirror {
+    fn publish(&self, l: &Ledger) {
+        self.total.store(l.total, Ordering::Release);
+        self.promised.store(l.promised, Ordering::Release);
+        self.standing_each.store(l.standing.each, Ordering::Release);
+        self.standing_streams
+            .store(l.standing.streams, Ordering::Release);
+    }
+
+    fn want(&self, pages: Pages, n: usize) -> usize {
+        let total = self.total.load(Ordering::Acquire);
+        let promised = self.promised.load(Ordering::Acquire);
+        let each = self.standing_each.load(Ordering::Acquire);
+        let streams = self.standing_streams.load(Ordering::Acquire);
+        let free = total
+            .saturating_sub(each.saturating_mul(u64::from(streams)))
+            .saturating_sub(promised)
+            .saturating_sub((pages.total - pages.available) as u64 * pages.unit);
+        let short = (n as u64).saturating_mul(pages.unit).saturating_sub(free);
+        let unit = pages.unit.max(1);
+        pages
+            .available
+            .saturating_add(short.div_ceil(unit) as usize)
+    }
+}
+
 /// What streams' caches may take at once; the caller serializes every call
 /// (upstream kv_ledger.zig:21 Ledger).
 #[derive(Default)]
@@ -50,6 +114,8 @@ pub struct Ledger {
     pub bound: u32,
     /// a paged family's pool
     pub pool: Option<Box<dyn CountedPool>>,
+    /// Mirror of the counters for the pool's gate.
+    mirror: Arc<LedgerMirror>,
 }
 
 /// The ledger's refusal (upstream's `error.LaneMemory`).
@@ -65,15 +131,65 @@ impl std::fmt::Display for LaneMemory {
 impl std::error::Error for LaneMemory {}
 
 impl Ledger {
+    /// A byte ledger with a total and no standing streams.
+    pub fn new(total: u64) -> Ledger {
+        let l = Ledger {
+            total,
+            ..Ledger::default()
+        };
+        l.publish();
+        l
+    }
+
+    fn publish(&self) {
+        self.mirror.publish(self);
+    }
+
+    /// Set the standing streams and publish the change to a pool's gate.
+    pub fn set_standing(&mut self, standing: Standing) {
+        self.standing = standing;
+        self.publish();
+    }
+
     /// A ledger whose whole budget is `c`'s pages: a paged family's alone
     /// admits exactly what its pool did (upstream kv_ledger.zig:29 ofPages).
     pub fn of_pages(c: Box<dyn CountedPool>) -> Ledger {
         let n = c.read();
-        Ledger {
+        let l = Ledger {
             total: n.total as u64 * n.unit,
             pool: Some(c),
             ..Ledger::default()
-        }
+        };
+        l.publish();
+        l
+    }
+
+    /// A ledger counting `pool`'s pages and routed back into the pool's
+    /// promises, optionally recording the host that counts it (upstream
+    /// `lane_host_ledger.count` and `kv_pool_ledger_test.zig:10 counted`).
+    pub fn counted(pool: &mut Pool, host: Option<usize>) -> Ledger {
+        pool.publish_counts();
+        let (link, counts) = pool.ledger_parts();
+        let view = PoolView {
+            link,
+            counts: Arc::clone(&counts),
+        };
+        let l = Ledger::of_pages(Box::new(view));
+        let mirror = Arc::clone(&l.mirror);
+        let gate = Box::new(move |n: usize| {
+            let (total, available, reclaimable, unit) = counts.read();
+            mirror.want(
+                Pages {
+                    total,
+                    available,
+                    reclaimable,
+                    unit,
+                },
+                n,
+            )
+        });
+        pool.install_gate(host, gate);
+        l
     }
 
     fn pages(&self) -> Pages {
@@ -143,6 +259,7 @@ impl Ledger {
             return;
         };
         c.detach();
+        self.publish();
     }
 
     /// Promise a job costing `bytes` to an empty `lease`, on a free standing
@@ -157,6 +274,7 @@ impl Ledger {
         self.bound += u32::from(lease.bound);
         self.promised += p;
         lease.bytes = p;
+        self.publish();
         Ok(())
     }
 
@@ -176,6 +294,7 @@ impl Ledger {
         }
         self.promised += p - lease.bytes;
         lease.bytes = p;
+        self.publish();
         Ok(())
     }
 
@@ -185,6 +304,7 @@ impl Ledger {
         self.promised -= lease.bytes;
         self.bound -= u32::from(lease.bound);
         *lease = Lease::default();
+        self.publish();
     }
 
     /// No lease holds bytes or a standing stream; the standing streams

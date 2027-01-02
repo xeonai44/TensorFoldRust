@@ -1,20 +1,19 @@
 //! Competing reservations through a lane host: a request whose pages do not fit
 //! waits, then runs; nothing stays leased.
 //!
-//! Port of `zig/src/core/kv_pool_host_test.zig` (259 lines, 7 walks). Four
-//! walks are mirrored (the host's reserve/admit/cancel paths); the three
-//! counted-pool walks (`:222`, `:227`, `:246`) are blocked because the lane
-//! host's `count_pool`/pool-host ledger attachment is unported: `LaneHost` has
-//! no `count_pool`, `Pool.host` is never attached, `Pool.ledger` is a boxed
-//! `Fn` gate rather than the host ledger's `want_of`, and `Pool` is not `Send`
-//! (its notify/freed/ledger closures are non-`Send`) so it cannot be the
-//! `CountedPool: Send` that `ByteLedger::from_pages` takes without a new
-//! wrapper. The `PoolHasHost` refusal is likewise unported.
+//! Port of `zig/src/core/kv_pool_host_test.zig` (259 lines, 7 walks): the
+//! four host reserve/admit/cancel walks plus the three counted-pool walks
+//! (`:222`, `:227`, `:246`) over the safe `LaneHost::count_pool` /
+//! `Ledger::counted` seam and the `PoolHasHost` refusal.
 //!
-//! Adaptations: `Pages` shares its pool with the fake target's new
-//! [`Reserve`] seam on the engine thread and publishes its observations through
-//! `Arc` atomics for the test/admission predicate; the admission check and
-//! event sink are the crate's existing boxed closures/sinks.
+//! Adaptations: `Pages` shares its pool with the fake target's [`Reserve`]
+//! seam on the engine thread and publishes its observations through `Arc`
+//! atomics for the test/admission predicate; the admission check and event
+//! sink are the crate's existing boxed closures/sinks. A counted pool's
+//! attachment is inspected through `pool.host_id()`/`pool.ledger_attached()`
+//! and `host.kv_ledger_idle()`/`kv_ledger_total()` (upstream reads the raw
+//! `pool.host`/`pool.ledger`/`host.kv` fields), and the host identity is the
+//! stable `host_token()` instead of `&first.host`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -28,6 +27,7 @@ use tensorfold_lanes::backend::FixedClock;
 use tensorfold_lanes::config::{Config, Model};
 use tensorfold_lanes::engine::Engine as CoreEngine;
 use tensorfold_lanes::fake::{Fake, Reserve};
+use tensorfold_lanes::lane_host_ledger::PoolHasHost;
 use tensorfold_lanes::LaneHost;
 
 const LAYOUT: Layout = Layout {
@@ -136,8 +136,19 @@ struct Rig {
 }
 
 impl Rig {
+    /// Upstream: `kv_pool_host_test.zig:106  fn start`.
+    fn start_with(pages: &Rc<RefCell<Pages>>, obs: Arc<Obs>, check: bool, prefill_chunks: usize) -> Rig {
+        Rig::try_start_with(pages, obs, check, prefill_chunks, false).unwrap()
+    }
+
     /// Upstream: `kv_pool_host_test.zig:111  fn startWith`.
-    fn start_with(pages: Rc<RefCell<Pages>>, obs: Arc<Obs>, check: bool, prefill_chunks: usize) -> Rig {
+    fn try_start_with(
+        pages: &Rc<RefCell<Pages>>,
+        obs: Arc<Obs>,
+        check: bool,
+        prefill_chunks: usize,
+        counted: bool,
+    ) -> Result<Rig, PoolHasHost> {
         let cfg: &'static Config = Box::leak(Box::new(
             Config::new(
                 &Model { exact_width: 8, gpu_tokens: true, hidden_rows: true, ..Model::default() },
@@ -152,8 +163,8 @@ impl Rig {
         }
         let obs_take = Arc::clone(&obs);
         let obs_give = Arc::clone(&obs);
-        let pages_take = Rc::clone(&pages);
-        let pages_give = Rc::clone(&pages);
+        let pages_take = Rc::clone(pages);
+        let pages_give = Rc::clone(pages);
         fake.reserve = Some(Reserve {
             take: Box::new(move |s| {
                 // Safety: the engine hands a live stream; reading its prompt
@@ -195,8 +206,12 @@ impl Rig {
                     <= fits_obs.available.load(Ordering::Relaxed)
             });
         }
+        if counted {
+            let mut p = pages.borrow_mut();
+            host.count_pool(&mut p.pool)?;
+        }
         let host = host.start();
-        Rig { host, obs }
+        Ok(Rig { host, obs })
     }
 
     fn stop(self) -> Arc<Obs> {
@@ -207,13 +222,18 @@ impl Rig {
 
 /// Upstream: `kv_pool_host_test.zig:133  fn run`.
 fn run(check: bool) {
+    run_with(check, false);
+}
+
+/// Upstream: `kv_pool_host_test.zig:137  fn runWith`.
+fn run_with(check: bool, counted: bool) {
     let pages = Rc::new(RefCell::new(Pages {
         pool: Pool::init(25003 + 3, 4),
         leases: HashMap::new(),
         most: 0,
     }));
     let obs = Arc::new(Obs::default());
-    let rig = Rig::start_with(pages, Arc::clone(&obs), check, 0);
+    let rig = Rig::try_start_with(&pages, Arc::clone(&obs), check, 0, counted).unwrap();
     let e = rig.host.as_ref();
     let a = boxed();
     let b = boxed();
@@ -235,6 +255,14 @@ fn run(check: bool) {
     assert_eq!(Some(Reason::Length), b.wait_for(2000)); // then it runs
     assert_eq!(7, b.state().0);
     let obs = rig.stop();
+    {
+        let p = pages.borrow();
+        assert!(!p.pool.ledger_attached()); // the stopped host's ledger let the pool go
+        assert_eq!(if check { 2 } else { 1 }, p.most);
+        assert_eq!(0, p.leases.len());
+        assert!(p.pool.idle());
+        assert_eq!(p.pool.total(), p.pool.nfree);
+    }
     assert_eq!(if check { 2 } else { 1 }, obs.most.load(Ordering::Relaxed));
     assert_eq!(0, obs.leases.load(Ordering::Relaxed));
     assert!(obs.idle.load(Ordering::Acquire));
@@ -262,7 +290,7 @@ fn without_an_admission_check_the_backends_lane_memory_requeues_the_request_and_
 fn a_request_past_the_whole_pool_with_nothing_else_running_fails_in_words_and_the_host_still_serves() {
     let pages = Rc::new(RefCell::new(Pages { pool: Pool::init(3, 4), leases: HashMap::new(), most: 0 }));
     let obs = Arc::new(Obs::default());
-    let rig = Rig::start_with(pages, Arc::clone(&obs), true, 0);
+    let rig = Rig::start_with(&pages, Arc::clone(&obs), true, 0);
     let e = rig.host.as_ref();
     let a = boxed();
     let b = boxed();
@@ -357,4 +385,67 @@ fn a_cancel_during_the_prompt_pass_gives_the_streams_pages_back() {
     assert_eq!(1, obs.most.load(Ordering::Relaxed));
     assert!(obs.idle.load(Ordering::Acquire));
     assert_eq!(0, obs.leases.load(Ordering::Relaxed));
+}
+
+/// Upstream: `kv_pool_host_test.zig:222  test "a pool counted in the host's
+/// ledger admits as it did alone: the same waits, the same streams at once,
+/// idle"`.
+#[test]
+fn a_pool_counted_in_the_hosts_ledger_admits_as_it_did_alone_the_same_waits_the_same_streams_at_once_idle()
+{
+    run_with(true, true);
+    run_with(false, true);
+}
+
+/// Upstream: `kv_pool_host_test.zig:227  test "a counted pool: a request past
+/// it with nothing else running fails in words, and the host still serves"`.
+#[test]
+fn a_counted_pool_a_request_past_it_with_nothing_else_running_fails_in_words_and_the_host_still_serves() {
+    let pages = Rc::new(RefCell::new(Pages { pool: Pool::init(3, 4), leases: HashMap::new(), most: 0 }));
+    let obs = Arc::new(Obs::default());
+    let rig = Rig::try_start_with(&pages, obs, true, 0, true).unwrap();
+    assert!(rig.host.kv_ledger_idle());
+    assert_eq!(rig.host.kv_ledger_total(), Some(3 * 4));
+    let e = rig.host.as_ref();
+    let a = boxed();
+    let b = boxed();
+    let big = request(&TOKENS, 8); // pages(17) = 5
+    let small = request(&TOKENS, 3); // pages(12) = 3
+    e.submit(1, big, Box::new(a.clone())).unwrap();
+    assert_eq!(Some(Reason::Failed), a.wait_for(2000));
+    e.submit(2, small, Box::new(b.clone())).unwrap();
+    assert_eq!(Some(Reason::Length), b.wait_for(2000));
+    rig.stop();
+    let p = pages.borrow();
+    assert!(p.pool.idle());
+    assert!(!p.pool.ledger_attached());
+}
+
+/// Upstream: `kv_pool_host_test.zig:246  test "one host counts a pool: a
+/// second is refused while the first holds it, and counts it once the first
+/// stops"`.
+#[test]
+fn one_host_counts_a_pool_a_second_is_refused_while_the_first_holds_it_and_counts_it_once_the_first_stops()
+{
+    let pages = Rc::new(RefCell::new(Pages { pool: Pool::init(3, 4), leases: HashMap::new(), most: 0 }));
+    let first = Rig::try_start_with(&pages, Arc::new(Obs::default()), true, 0, true).unwrap();
+    let first_token = first.host.host_token();
+    assert_eq!(pages.borrow().pool.host_id(), Some(first_token));
+    let second = Rig::try_start_with(&pages, Arc::new(Obs::default()), true, 0, true);
+    assert_eq!(second.err(), Some(PoolHasHost));
+    assert_eq!(pages.borrow().pool.host_id(), Some(first_token));
+    first.stop();
+    {
+        let p = pages.borrow();
+        assert_eq!(p.pool.host_id(), None);
+        assert!(!p.pool.ledger_attached());
+    }
+    let second = Rig::try_start_with(&pages, Arc::new(Obs::default()), true, 0, true).unwrap();
+    let second_token = second.host.host_token();
+    assert_ne!(second_token, first_token);
+    assert_eq!(pages.borrow().pool.host_id(), Some(second_token));
+    second.stop();
+    let p = pages.borrow();
+    assert_eq!(p.pool.host_id(), None);
+    assert!(!p.pool.ledger_attached());
 }
