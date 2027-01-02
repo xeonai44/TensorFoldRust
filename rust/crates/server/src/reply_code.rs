@@ -51,6 +51,12 @@ pub struct Scanner {
 }
 
 impl Scanner {
+    /// Where a code region scanned to so far ends, so a resumed search can
+    /// start there. Upstream: `reply_code.zig:12` `Scanner.skip_end`.
+    pub(crate) fn skip_end(&self) -> usize {
+        self.skip_end
+    }
+
     /// Advances past an already consumed envelope so markup inside tool
     /// arguments is not scanned as Markdown.
     ///

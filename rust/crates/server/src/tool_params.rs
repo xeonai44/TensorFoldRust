@@ -182,7 +182,7 @@ pub fn finite_json(text: &str) -> bool {
             }
         } else if c == b'"' {
             string = true;
-        } else if text[i..].starts_with("NaN") || text[i..].starts_with("Infinity") {
+        } else if bytes[i..].starts_with(b"NaN") || bytes[i..].starts_with(b"Infinity") {
             return false;
         }
         i += 1;

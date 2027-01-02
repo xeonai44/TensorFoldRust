@@ -195,3 +195,98 @@ fn auto_under_the_reserve_floor_leaves_a_short_request_and_compacts_past_fifteen
         "a post-light prompt carries the chunk text"
     );
 }
+
+
+/// Port-added: compaction's memory notes honor the request's `cache_salt`
+/// field (upstream `compact.zig:105/140/178` keyed by `cx.cache_salt`): a
+/// salted request neither writes nor reads the shared note, an absent salt
+/// writes the note, and a malformed salt is a request refusal.
+#[test]
+fn compaction_notes_skip_salted_requests_and_accept_the_plain_body() {
+    let template_dir = template_dir();
+    let template = tensorfold_core::ChatTemplate::open(&template_dir).expect("the template");
+    let text = Arc::new(Text::read(byte_tokenizer(), template, vec![]));
+    let engine = Arc::new(Eng::new(8192));
+    let make_state = |notes: std::path::PathBuf| {
+        let mut config = Config::new("m".to_string());
+        config.enable_thinking = false;
+        config.use_drafts = true;
+        config.default_max_tokens = 32;
+        config.compact_at = Some(CompactAt::Auto);
+        config.compact_keep = Some(8);
+        config.compact_memory = Some(notes);
+        Arc::new(
+            AppState::new(config)
+                .with_tool_ids(crate::ids::Key::of(b"one server's salt key"))
+                .with_engine(engine.clone() as Arc<dyn Engine>, Arc::clone(&text)),
+        )
+    };
+    let notes_dir = |tag: &str| {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-srv-compact-salt-{tag}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    let messages = || {
+        vec![
+            json!({"role": "user", "content": pads("SALTED-", 7000)}),
+            json!({"role": "user", "content": "TAIL"}),
+        ]
+    };
+
+    let salted_dir = notes_dir("salted");
+    let salted_state = make_state(salted_dir.clone());
+    let reply = chat::generate_with(
+        &salted_state,
+        &json!({
+            "model": "m",
+            "messages": messages(),
+            "max_tokens": 8,
+            "temperature": 0,
+            "cache_salt": "tenant-a"
+        }),
+    )
+    .expect("the salted compacted reply");
+    assert!(reply.runtime.get("compaction").is_some());
+    assert_eq!(
+        std::fs::read_dir(&salted_dir).unwrap().count(),
+        0,
+        "a salted request writes no shared note"
+    );
+    let refused = match chat::generate_with(
+        &salted_state,
+        &json!({
+            "model": "m",
+            "messages": messages(),
+            "max_tokens": 8,
+            "cache_salt": ""
+        }),
+    ) {
+        Ok(_) => panic!("empty salt refused"),
+        Err(refused) => refused,
+    };
+    assert!(refused.message.contains("cache_salt"), "{}", refused.message);
+    std::fs::remove_dir_all(&salted_dir).ok();
+
+    let plain_dir = notes_dir("plain");
+    let plain_state = make_state(plain_dir.clone());
+    let reply = chat::generate_with(
+        &plain_state,
+        &json!({
+            "model": "m",
+            "messages": messages(),
+            "max_tokens": 8,
+            "temperature": 0
+        }),
+    )
+    .expect("the plain compacted reply");
+    assert!(reply.runtime.get("compaction").is_some());
+    assert!(
+        std::fs::read_dir(&plain_dir).unwrap().count() >= 2,
+        "an unsalted request stores the note and its hash"
+    );
+    std::fs::remove_dir_all(&plain_dir).ok();
+}

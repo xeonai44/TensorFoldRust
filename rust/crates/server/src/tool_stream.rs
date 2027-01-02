@@ -13,6 +13,8 @@ use crate::tool_params::{self, Schemas};
 use crate::tool_dsml;
 use crate::tool_dsml_stream::{self, Dsml};
 use crate::tool_glm_stream::{self, Glm};
+use crate::tool_json_close::Closer;
+use crate::tool_minimax;
 use crate::tool_parse::{self, wrap_calls, zig_stringify, CLOSER, OPENER};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -57,6 +59,25 @@ fn closing(rest: &str, text: &str) -> Option<usize> {
     }
 }
 
+/// `rest` after spaces is empty, a tag's prefix, or a `<parameter=` tag
+/// whose name is still arriving. Upstream: `moreTag` (tool_stream.zig:43).
+fn more_tag(rest: &str) -> bool {
+    let b = rest.as_bytes();
+    let mut i = 0;
+    while i < b.len() && is_space_byte(b[i]) {
+        i += 1;
+    }
+    let tail = &rest[i..];
+    if tail.is_empty() {
+        return true;
+    }
+    if "</function>".starts_with(tail) || "<parameter=".starts_with(tail) {
+        return true;
+    }
+    tail.starts_with("<parameter=")
+        && !tail[11..].bytes().any(|c| c == b'>' || c == b'\n')
+}
+
 /// Bytes of `rest` that cannot be the start of a `tail`-byte closer (Python
 /// slices characters). Upstream: `trimTail` (tool_stream.zig:195).
 fn trim_tail(rest: &str, tail: usize) -> usize {
@@ -79,11 +100,13 @@ fn typed_schema(schema: &tool_params::Schema) -> bool {
 pub(crate) enum State {
     Outside,
     Call,
+    Buffered,
     Function,
     Value,
     Closing,
     Glm,
     Dsml,
+    Minimax,
     Abort,
 }
 
@@ -108,6 +131,7 @@ pub struct Streamer {
     pub(crate) glm: Glm,
     pub(crate) buffered_start: usize,
     pub(crate) buffered_close: String,
+    json_closer: Closer,
     pub(crate) cutting: bool,
     pub(crate) deferred: bool,
     dsml_start: Option<usize>,
@@ -158,6 +182,7 @@ impl Streamer {
             glm: Glm::default(),
             buffered_start: 0,
             buffered_close: String::new(),
+            json_closer: Closer::default(),
             cutting: false,
             deferred: false,
             dsml_start: None,
@@ -183,6 +208,17 @@ impl Streamer {
             let rest = &text[self.pos.min(text.len())..];
             match self.state {
                 State::Outside => {
+                    if self.pos == 0 {
+                        let trimmed = py_strip(text);
+                        if !trimmed.is_empty()
+                            && (trimmed.starts_with('{')
+                                || trimmed.starts_with('[')
+                                || trimmed.starts_with("```"))
+                        {
+                            self.state = State::Abort;
+                            return;
+                        }
+                    }
                     if let Some(start) = self.dsml_start {
                         let from = self
                             .pos
@@ -205,10 +241,9 @@ impl Streamer {
                     if text.len() < self.searched {
                         self.searched = self.pos;
                     }
-                    let from = self
-                        .searched
-                        .saturating_sub(tool_dsml::open_max().max(OPENER.len()) - 1)
+                    let from = (self.searched.saturating_sub(tool_dsml::open_max() - 1))
                         .max(self.pos)
+                        .max(self.code.skip_end())
                         .min(text.len());
                     let bytes = text.as_bytes();
                     let mut at = from;
@@ -251,15 +286,64 @@ impl Streamer {
                             self.state = State::Dsml;
                             break;
                         }
+                        let mm = &tool_minimax::OPEN[1..];
+                        if start > 0
+                            && bytes[start - 1] == b']'
+                            && text[start..].starts_with(mm)
+                        {
+                            self.buffered_start = start - 1;
+                            self.pos = start + mm.len();
+                            self.state = State::Minimax;
+                            break;
+                        }
+                        if start > 0
+                            && bytes[start - 1] == b']'
+                            && text[start..].len() < mm.len()
+                            && mm.starts_with(&text[start..])
+                        {
+                            self.searched = start;
+                            return;
+                        }
                         if text[start..].starts_with(OPENER) {
                             self.buffered_start = start;
-                            self.buffered_close = CLOSER.to_string();
                             self.pos = start + OPENER.len();
                             self.glm = Glm::at(self.pos);
                             self.state = State::Call;
                             break;
                         }
-                        at = start + 1;
+                        if text[start..].starts_with("<|tool_call>") {
+                            self.buffered_start = start;
+                            self.buffered_close = "<tool_call|>".to_string();
+                            self.pos = start + "<|tool_call>".len();
+                            self.dsml_searched = self.pos;
+                            if !self.give_up() {
+                                return;
+                            }
+                            break;
+                        }
+                        let Some(rel) = bytes
+                            .get(start + 1..)
+                            .and_then(|rest| rest.iter().position(|&b| b == b'<' || b == b'>'))
+                        else {
+                            self.searched = start;
+                            return;
+                        };
+                        let end = start + 1 + rel;
+                        if bytes[end] == b'<' {
+                            at = end;
+                            continue;
+                        }
+                        if call_tag(&text[start + 1..end]) {
+                            self.buffered_start = start;
+                            self.buffered_close = format!("</{}>", &text[start + 1..end]);
+                            self.pos = end + 1;
+                            self.dsml_searched = self.pos;
+                            if !self.give_up() {
+                                return;
+                            }
+                            break;
+                        }
+                        at = end + 1;
                     }
                 }
                 State::Call => {
@@ -267,8 +351,12 @@ impl Streamer {
                         let lower = py_strip(raw).to_ascii_lowercase();
                         let Some(name) = self.known.get(&lower).cloned() else {
                             // A function the request did not offer
-                            self.state = State::Abort;
-                            return;
+                            self.buffered_close = CLOSER.to_string();
+                            self.dsml_searched = self.pos;
+                            if !self.give_up() {
+                                return;
+                            }
+                            continue;
                         };
                         self.begin(&name, out);
                         self.pos += m_len;
@@ -277,20 +365,79 @@ impl Streamer {
                     }
                     let trimmed = py_strip(rest);
                     // GLM's header waits until its complete envelope passes the same parser as the final reply
-                    if !trimmed.starts_with("<function=") {
+                    if !self.dsml_seen && !trimmed.starts_with("<function=") {
                         if !self.glm_step(text, out) {
                             return;
                         }
                         continue;
                     }
-                    // A reply that is not writing XML: after 256
-                    // characters, or at any prose lead, the search ends
                     if char_count(rest) > 256
                         || (!trimmed.is_empty() && trimmed.as_bytes()[0] != b'<')
+                        || (self.dsml_seen && find_ci_from(rest, CLOSER, 0).is_some())
                     {
-                        self.state = State::Abort;
+                        self.buffered_close = CLOSER.to_string();
+                        self.dsml_searched = self.pos;
+                        if !self.give_up() {
+                            return;
+                        }
+                        continue;
                     }
                     return;
+                }
+                State::Buffered => {
+                    let tail = self.buffered_close.clone();
+                    let json_envelope = tail == CLOSER;
+                    let found = if json_envelope {
+                        self.json_closer.next(text)
+                    } else {
+                        let from = self
+                            .pos
+                            .max(self.dsml_searched.saturating_sub(tail.len() - 1));
+                        find_ci_from(text, &tail, from)
+                    };
+                    let Some(end) = found else {
+                        if !json_envelope {
+                            self.dsml_searched = text.len();
+                        }
+                        return;
+                    };
+                    self.pos = end + tail.len();
+                    self.searched = self.pos;
+                    self.state = State::Outside;
+                    let start = self.buffered_start;
+                    let parsed =
+                        tool_parse::parse(&text[start..self.pos], &self.tools, None);
+                    if let Some(calls) = parsed.calls {
+                        self.emit_calls(&calls, out);
+                    }
+                    continue;
+                }
+                State::Minimax => {
+                    if self.buffered_start > text.len()
+                        || !text[self.buffered_start..].starts_with(tool_minimax::OPEN)
+                    {
+                        self.pos = self.buffered_start.min(text.len());
+                        self.searched = self.pos;
+                        self.code.jump_to(self.pos);
+                        self.state = State::Outside;
+                        continue;
+                    }
+                    let from = self.buffered_start + tool_minimax::OPEN.len();
+                    let Some(rel) = text[from..].find(tool_minimax::CLOSE) else {
+                        return;
+                    };
+                    let end = from + rel;
+                    self.pos = end + tool_minimax::CLOSE.len();
+                    self.searched = self.pos;
+                    self.state = State::Outside;
+                    let start = self.buffered_start;
+                    let converted =
+                        tool_minimax::dsml(&text[start..self.pos], &self.tools);
+                    let parsed = tool_parse::parse(&converted, &self.tools, None);
+                    if let Some(calls) = parsed.calls {
+                        self.emit_calls(&calls, out);
+                    }
+                    continue;
                 }
                 State::Glm => {
                     if !self.glm_step(text, out) {
@@ -305,7 +452,11 @@ impl Streamer {
                     continue;
                 }
                 State::Function => {
-                    if let Some((raw, m_len, newline)) = opening(rest, "<parameter=") {
+                    while self.pos < text.len() && is_space_byte(text.as_bytes()[self.pos]) {
+                        self.pos += 1;
+                    }
+                    let between = &text[self.pos.min(text.len())..];
+                    if let Some((raw, m_len, newline)) = opening(between, "<parameter=") {
                         let key = py_strip(raw);
                         self.value_schema = tool_params::schema_of(&self.schemas, &self.current, key);
                         self.typed = typed_schema(&self.value_schema);
@@ -324,13 +475,22 @@ impl Streamer {
                         self.held = String::new();
                         continue;
                     }
-                    if let Some(n) = closing(rest, "</function>") {
+                    if let Some(n) = closing(between, "</function>") {
                         out.push(self.args(if self.args_open { "}" } else { "{}" }));
                         self.pos += n;
                         self.state = State::Closing;
                         continue;
                     }
-                    return;
+                    if more_tag(between) {
+                        return;
+                    }
+                    // the parser rejects this envelope: its rest is text, and the next call can still stream
+                    if self.args_open {
+                        out.push(self.args("}"));
+                        self.args_open = false;
+                    }
+                    self.state = State::Outside;
+                    continue;
                 }
                 State::Value => {
                     let tail = "</parameter>";
@@ -379,8 +539,19 @@ impl Streamer {
                     self.state = State::Function;
                 }
                 State::Closing => {
-                    let Some(n) = closing(rest, CLOSER) else { return };
-                    self.pos += n;
+                    if let Some(n) = closing(rest, CLOSER) {
+                        self.pos += n;
+                        self.state = State::Outside;
+                        continue;
+                    }
+                    let bytes = rest.as_bytes();
+                    let mut i = 0;
+                    while i < bytes.len() && is_space_byte(bytes[i]) {
+                        i += 1;
+                    }
+                    if rest[i..].starts_with(CLOSER) {
+                        return;
+                    }
                     self.state = State::Outside;
                 }
                 State::Abort => return,
@@ -410,11 +581,19 @@ impl Streamer {
         self.args_open = false;
     }
 
-    /// An envelope this stream cannot stream: with nothing sent yet the finish sends every call.
+    /// An envelope this stream cannot stream: with nothing sent yet the finish sends every call, else its closer does.
     /// Upstream: `giveUp` (tool_stream.zig:400).
     fn give_up(&mut self) -> bool {
-        self.state = State::Abort;
-        false
+        if !self.dsml_seen && !self.streamed {
+            self.state = State::Abort;
+            return false;
+        }
+        self.state = State::Buffered;
+        self.json_closer = Closer {
+            at: self.buffered_start + OPENER.len(),
+            ..Closer::default()
+        };
+        true
     }
 
     /// One GLM state-machine step: whether `feed` goes on with the state the step left.
@@ -438,6 +617,7 @@ impl Streamer {
                     self.index = index;
                     self.streamed = streamed;
                     self.buffered_close = CLOSER.to_string();
+                    self.dsml_searched = self.pos;
                     return self.give_up();
                 }
                 if !same_arguments(calls, &out[before..]) {
@@ -459,6 +639,7 @@ impl Streamer {
             tool_glm_stream::Next::Outside => true,
             tool_glm_stream::Next::Unstreamable => {
                 self.buffered_close = CLOSER.to_string();
+                self.dsml_searched = self.pos;
                 self.give_up()
             }
             tool_glm_stream::Next::More => unreachable!(),
@@ -508,7 +689,7 @@ impl Streamer {
     pub fn finish(&mut self, text: &str, out: &mut Vec<Value>) {
         self.finished = true;
         if self.deferred {
-            self.deferred_calls(text, out);
+            self.deferred_calls(text, out, false);
             return;
         }
         self.feed(text, out);
@@ -519,33 +700,61 @@ impl Streamer {
     pub fn finish_cut(&mut self, text: &str, out: &mut Vec<Value>) {
         self.cutting = true;
         if self.deferred {
-            self.deferred_calls(text, out);
+            self.deferred_calls(text, out, true);
             return;
         }
         self.finish(text, out);
-        if matches!(self.state, State::Call) {
-            let calls = crate::tool_json_cut::cut_calls(text, &self.tools);
-            if let Some(calls) = calls {
-                let sent = (self.index + 1).max(0) as usize;
-                if calls.len() > sent {
-                    self.emit_calls(&calls[sent..], out);
-                }
+        if matches!(self.state, State::Buffered | State::Call) {
+            let calls = crate::tool_glm_cut::cut_calls(text, &self.tools)
+                .or_else(|| crate::tool_json_cut::cut_calls(text, &self.tools));
+            let Some(calls) = calls else { return };
+            let sent = (self.index + 1).max(0) as usize;
+            if calls.len() > sent {
+                self.emit_calls(&calls[sent..], out);
             }
             return;
         }
         if self.state == State::Glm {
             tool_glm_stream::cut(self, text, out);
+            return;
         }
         if self.state == State::Dsml {
             tool_dsml_stream::cut(self, text, out);
+            return;
+        }
+        if self.state != State::Value {
+            return;
+        }
+        let mut cut = format!(
+            "{}{}{}",
+            if self.typed { self.buffer.as_str() } else { "" },
+            self.held,
+            &text[self.pos.min(text.len())..]
+        );
+        if self.lead && cut.starts_with('\n') {
+            cut = cut[1..].to_string();
+        }
+        self.lead = false;
+        self.pos = text.len();
+        self.held.clear();
+        self.buffer.clear();
+        if !cut.is_empty() {
+            let fragment = if self.typed { cut } else { esc(&cut) };
+            out.push(self.args(&fragment));
         }
     }
 
     /// Only calls not already committed: the unchanged whole-reply cut policy wins when the token cap ends it.
-    fn deferred_calls(&mut self, text: &str, out: &mut Vec<Value>) {
+    /// Upstream: `deferredCalls` (tool_stream.zig:455).
+    fn deferred_calls(&mut self, text: &str, out: &mut Vec<Value>, cut: bool) {
         let parsed = crate::tool_parse::parse(text, &self.tools, None);
+        let calls = if cut {
+            cut_calls(text, &self.tools).or(parsed.calls)
+        } else {
+            parsed.calls
+        };
         let sent = (self.index + 1).max(0) as usize;
-        if let Some(calls) = parsed.calls {
+        if let Some(calls) = calls {
             if calls.len() > sent {
                 self.emit_calls(&calls[sent..], out);
             }
@@ -602,6 +811,98 @@ fn same_arguments(calls: &[Value], deltas: &[Value]) -> bool {
         }
     }
     arguments == calls[0]["function"]["arguments"].as_str().unwrap_or("")
+}
+
+/// `reply_text.cutProse` that keeps a closed envelope the tools reject, as finished prose does.
+/// Upstream: `cutProse` (tool_stream.zig:558).
+pub fn cut_prose(content: &str, tools: &[Value]) -> String {
+    let Some(start) = tool_parse::open_call(content) else {
+        return crate::reply_text::cut_prose(content);
+    };
+    let kept = py_strip(
+        &tool_parse::parse_envelopes(&content[..start], tools, None).content,
+    )
+    .to_string();
+    if kept.is_empty() {
+        return String::new();
+    }
+    let body = &content[..start];
+    let lead = body.len() - py_lstrip(body).len();
+    format!("{}{}", &content[..lead], kept)
+}
+
+/// Streamed reply final prose: schema-aware `cutProse` for a cut call, else `finishedProse`.
+/// Upstream: `endProse` (tool_stream.zig:569).
+pub fn end_prose(
+    content: &str,
+    text: &str,
+    tools: &[Value],
+    reason: &str,
+    single: bool,
+) -> String {
+    if single {
+        return py_rstrip(&crate::reply_text::finished_prose(content)).to_string();
+    }
+    let cut = reason == "length" && cut_calls(text, tools).is_some();
+    if cut {
+        cut_prose(content, tools)
+    } else {
+        crate::reply_text::finished_prose(content)
+    }
+}
+
+/// A reply max_tokens cut inside a call: the calls its stream sent, the cut one included; None when none was left open.
+/// Upstream: `cutCalls` (tool_stream.zig:580).
+pub fn cut_calls(text: &str, tools: &[Value]) -> Option<Vec<Value>> {
+    let mut s = Streamer::new(tools);
+    let mut deltas = Vec::new();
+    s.finish_cut(text, &mut deltas);
+    // GLM and JSON envelopes stream no call before they close
+    if !s.open() {
+        return crate::tool_glm_cut::cut_calls(text, tools)
+            .or_else(|| crate::tool_json_cut::cut_calls(text, tools));
+    }
+    #[derive(Default)]
+    struct Built {
+        id: String,
+        name: String,
+        args: String,
+    }
+    let mut built: Vec<Built> = (0..=(s.index + 1).max(0) as usize)
+        .map(|_| Built::default())
+        .collect();
+    for d in &deltas {
+        for one in d["tool_calls"].as_array().into_iter().flatten() {
+            let Some(idx) = one["index"].as_i64() else { continue };
+            if idx < 0 || idx as usize >= built.len() {
+                continue;
+            }
+            let c = &mut built[idx as usize];
+            if let Some(id) = one.get("id").and_then(Value::as_str) {
+                c.id = id.to_string();
+            }
+            if let Some(f) = one.get("function") {
+                if let Some(n) = f.get("name").and_then(Value::as_str) {
+                    c.name = n.to_string();
+                }
+                if let Some(piece) = f.get("arguments").and_then(Value::as_str) {
+                    c.args.push_str(piece);
+                }
+            }
+        }
+    }
+    Some(
+        built
+            .into_iter()
+            .map(|c| {
+                json!({
+                    "id": if c.id.is_empty() { crate::ids::make("call_", 24) } else { c.id },
+                    "type": "function",
+                    "function": {"name": c.name, "arguments": c.args},
+                })
+            })
+            .collect(),
+    )
 }
 
 /// The JSON string quoting without its outer quotes. Upstream: `esc`
