@@ -81,10 +81,21 @@ pub fn reserve_tokens(window: i64, at: CompactAt) -> i64 {
     }
 }
 
+/// The tokens auto reserves inside a window that cannot hold the 16384 floor:
+/// `reserveInWindow` (compact.zig:59) — a smaller window reserves fifteen
+/// percent instead.
+fn reserve_in_window(window: i64, at: CompactAt) -> i64 {
+    let reserve = reserve_tokens(window, at);
+    if at != CompactAt::Auto || reserve < window {
+        return reserve;
+    }
+    1.max(window * 15 / 100)
+}
+
 /// The tokens the note's own generation may use. Upstream:
-/// `noteBudgetTokens` (compact.zig:48).
+/// `noteBudgetTokens` (compact.zig:54).
 pub fn note_budget_tokens(window: i64, at: CompactAt) -> i64 {
-    8192.min((reserve_tokens(window, at) * 4 / 5).max(1))
+    8192.min((reserve_in_window(window, at) * 4 / 5).max(1))
 }
 
 /// The recent tail kept whole. Upstream: `keepTokens` (compact.zig:51).
@@ -112,7 +123,7 @@ fn threshold(window: i64, f: f64) -> i64 {
 pub fn over(prompt: usize, max_out: i64, window: i64, at: CompactAt) -> bool {
     let sum = prompt as i64 + max_out.max(0);
     match at {
-        CompactAt::Auto => sum > window - reserve_tokens(window, at),
+        CompactAt::Auto => sum > window - reserve_in_window(window, at),
         CompactAt::Fraction(f) => sum > threshold(window, f),
     }
 }
@@ -837,7 +848,9 @@ mod tests {
         assert_eq!(reserve_tokens(200_000, CompactAt::Auto), 30_000);
         assert_eq!(note_budget_tokens(200_000, CompactAt::Auto), 8192);
         assert_eq!(note_budget_tokens(30_000, CompactAt::Auto), 8192);
-        assert_eq!(note_budget_tokens(10_000, CompactAt::Auto), 8192);
+        // under the floor auto reserves 15% of the window: 10000 -> 1500,
+        // note budget 1200 (compact.zig:59 reserveInWindow)
+        assert_eq!(note_budget_tokens(10_000, CompactAt::Auto), 1200);
         // a fraction keeps the window minus its threshold
         assert_eq!(reserve_tokens(100_000, CompactAt::Fraction(0.9)), 10_000);
         // keep: the override, else min(20000, a quarter)
