@@ -403,7 +403,15 @@ pub const fn cache_bytes(capacity: usize) -> usize {
     cache_bytes_for(capacity, VISIT_SLOTS)
 }
 
-fn sizes_with(rows: usize, attn_stride: usize, visits: usize) -> [usize; 50] {
+/// Upstream: `metal_exl3/state.zig:406  pub fn sizesWith`.
+#[must_use]
+pub fn sizes_with(
+    rows: usize,
+    attn_stride: usize,
+    visits: usize,
+    otf_msg: bool,
+    otf_rel: bool,
+) -> [usize; 50] {
     let r = rows;
     let h = HIDDEN;
     let q = QUERY_WIDTH;
@@ -412,8 +420,16 @@ fn sizes_with(rows: usize, attn_stride: usize, visits: usize) -> [usize; 50] {
     let fp = 4;
     let batch_cap = r.min(BATCH_ROWS);
     let meta_mult = if r > BATCH_ROWS { 2 } else { 1 };
-    let msg_bytes = r * MESSAGE_ENTRIES * h * fp;
-    let rel_tab_bytes = r * 24 * EXTENT * bf;
+    let msg_bytes = if r > BATCH_ROWS && otf_msg {
+        r * MESSAGE_ENTRIES * 2 * fp
+    } else {
+        r * MESSAGE_ENTRIES * h * fp
+    };
+    let rel_tab_bytes = if r > BATCH_ROWS && otf_rel {
+        16
+    } else {
+        r * 24 * EXTENT * bf
+    };
     [
         meta_mult * r * 4,
         meta_mult * r * 4,
@@ -468,12 +484,30 @@ fn sizes_with(rows: usize, attn_stride: usize, visits: usize) -> [usize; 50] {
     ]
 }
 
-/// The scratch of a plan of `visits` visits: conservative full-size.
+/// The scratch of a plan of `visits` visits with explicit OTF message and
+/// relative-bias compaction flags.
+///
+/// Upstream: `metal_exl3/state.zig:438  pub fn scratchBytesWith`.
+#[must_use]
+pub fn scratch_bytes_with(
+    rows: usize,
+    attn_stride: usize,
+    visits: usize,
+    otf_msg: bool,
+    otf_rel: bool,
+) -> usize {
+    sizes_with(rows, attn_stride, visits, otf_msg, otf_rel)
+        .iter()
+        .sum()
+}
+
+/// The scratch of a plan of `visits` visits: conservative full-size (no OTF
+/// compaction).
 ///
 /// Upstream: `metal_exl3/state.zig:445  pub fn scratchBytesFor`.
 #[must_use]
 pub fn scratch_bytes_for(rows: usize, attn_stride: usize, visits: usize) -> usize {
-    sizes_with(rows, attn_stride, visits).iter().sum()
+    scratch_bytes_with(rows, attn_stride, visits, false, false)
 }
 
 // ---- profile and exl3 open policy
@@ -964,6 +998,60 @@ mod tests {
         assert_eq!(1, pool_capped_lanes(8, 0, VISIT_SLOTS, ring16, 24_000));
         let ring24 = sliding_ring_for(512);
         assert_eq!(8, pool_capped_lanes(8, 4 * gib, VISIT_SLOTS, ring24, 100_000));
+    }
+
+    /// Mirrors `prefill_wave6_test.zig:317` test "inkling2 scratch sizesWith
+    /// honors explicit otf_msg/otf_rel without env reads". Labelled
+    /// adaptation: the loop pipeline handles become three booleans through
+    /// [`crate::metal_wave_plan`]'s `can_otf`/`use_otf`.
+    #[test]
+    fn scratch_sizes_with_honors_explicit_otf_flags_without_env_reads() {
+        use crate::metal_wave_plan::{can_otf, use_otf};
+        let bare = Profile::bare();
+        let r = bare.prompt_rows as usize;
+        let msg_idx = 9;
+        let rel_idx = 29;
+        let full = sizes_with(
+            r,
+            MAX_ATTENTION_STRIDE,
+            VISIT_SLOTS,
+            bare.prefill_loop_w7,
+            false,
+        );
+        assert_eq!(full[msg_idx], r * MESSAGE_ENTRIES * HIDDEN * 4);
+        assert_eq!(full[rel_idx], r * 24 * EXTENT * 2);
+        assert_eq!(
+            scratch_bytes_with(r, MAX_ATTENTION_STRIDE, VISIT_SLOTS, false, false),
+            scratch_bytes_for(r, MAX_ATTENTION_STRIDE, VISIT_SLOTS)
+        );
+        let otf_msg_only = sizes_with(
+            r,
+            MAX_ATTENTION_STRIDE,
+            VISIT_SLOTS,
+            true,
+            false,
+        );
+        assert_eq!(otf_msg_only[msg_idx], r * MESSAGE_ENTRIES * 2 * 4);
+        assert_eq!(otf_msg_only[rel_idx], r * 24 * EXTENT * 2);
+        let otf_both = sizes_with(r, MAX_ATTENTION_STRIDE, VISIT_SLOTS, true, true);
+        assert_eq!(otf_both[msg_idx], r * MESSAGE_ENTRIES * 2 * 4);
+        assert_eq!(otf_both[rel_idx], 16);
+        let dec = sizes_with(
+            BATCH_ROWS,
+            MAX_ATTENTION_STRIDE,
+            VISIT_SLOTS,
+            true,
+            true,
+        );
+        assert_eq!(dec[msg_idx], BATCH_ROWS * MESSAGE_ENTRIES * HIDDEN * 4);
+        assert_eq!(dec[rel_idx], BATCH_ROWS * 24 * EXTENT * 2);
+        assert!(!can_otf(false, false, false));
+        assert!(!can_otf(true, false, true));
+        assert!(!use_otf(512, can_otf(false, false, false)));
+        assert!(!use_otf(512, can_otf(true, false, true)));
+        assert!(can_otf(true, true, true));
+        assert!(!use_otf(64, can_otf(true, true, true)));
+        assert!(use_otf(65, can_otf(true, true, true)));
     }
 
 }

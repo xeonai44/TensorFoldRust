@@ -4,18 +4,22 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tensorfold_safetensors::DType;
+use tensorfold_core::checkpoint_fixture::{self, Entry};
+use tensorfold_core::quant::aggregate;
 use tensorfold_qwen35::cuda_draft_config;
-use tensorfold_qwen35::cuda_drafter::loop_route;
 use tensorfold_qwen35::cuda_drafter::DrafterSelectError;
+use tensorfold_qwen35::cuda_drafter::loop_route;
 use tensorfold_qwen35::cuda_geometry as geometry;
 use tensorfold_qwen35::cuda_mtp_dense_file as mtp_file;
 use tensorfold_qwen35::cuda_mtp_memory::{EngineSizing, EngineTapError};
 use tensorfold_qwen35::cuda_reuse::{Format, Layout};
-use tensorfold_qwen35::cuda_sm110::{Arith, Geometry, Kinds, Rope, Widths};
+use tensorfold_qwen35::cuda_scratch;
 use tensorfold_qwen35::cuda_sm110;
+use tensorfold_qwen35::cuda_sm110::{Arith, Geometry, Kinds, Rope, Widths};
 use tensorfold_qwen35::loop_config;
 use tensorfold_qwen35::loop_weights;
+use tensorfold_qwen35::table::Table;
+use tensorfold_safetensors::DType;
 
 const SETTINGS: &str = "\"loop_settings\":{\"start\":4,\"end\":28,\"eval_count\":2,\"counts\":[2]},\"mhc\":{\"start\":4,\"end\":28,\"streams\":2,\"iterations\":20,\"fixed_identity\":false},";
 
@@ -297,10 +301,7 @@ fn sensenova_loop_taps_require_one_execution_of_a_physical_layer() {
     e.set_taps(&[31]).expect("tap");
     assert_eq!(1, e.n_taps);
     assert_eq!(31, e.taps[0]);
-    assert_eq!(
-        Err(EngineTapError::LoopTapRepeated),
-        e.set_taps(&[10])
-    );
+    assert_eq!(Err(EngineTapError::LoopTapRepeated), e.set_taps(&[10]));
     assert_eq!(Err(EngineTapError::BadTap), e.set_taps(&[32]));
     e.g.whole = 32;
     assert_eq!(Err(EngineTapError::StageTaps), e.set_taps(&[31]));
@@ -528,4 +529,110 @@ fn port_added_with_loops_refuses_a_plain_geometry() {
         Err(tensorfold_qwen35::Error::BadLoops),
         l.with_loops(5).map(|_| ())
     );
+}
+
+/// Mirrors `loop_geometry_test.zig:127  test "SenseNova loop: FP32 routers
+/// check shape and dtype before upload"`.
+#[test]
+fn sensenova_loop_fp32_routers_check_shape_and_dtype_before_upload() {
+    struct MockArena {
+        at: u64,
+        copies: usize,
+    }
+    impl loop_weights::RouterArena for MockArena {
+        fn hidden(&self) -> usize {
+            8
+        }
+        fn alloc(&mut self, bytes: usize) -> Result<u64, tensorfold_qwen35::Error> {
+            let at = self.at;
+            self.at += bytes as u64;
+            Ok(at)
+        }
+        fn upload(&mut self, _at: u64, _bytes: &[u8]) -> Result<(), tensorfold_qwen35::Error> {
+            self.copies += 1;
+            Ok(())
+        }
+    }
+
+    let tmp = TempDir::new();
+    let weight = [0u64; 64];
+    let bias = [0u64; 4];
+    let wbytes: Vec<u8> = weight.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let bbytes: Vec<u8> = bias.iter().flat_map(|v| v.to_le_bytes()).collect();
+    let entries = [
+        Entry {
+            name: "model.language_model.layers.4.mhc_attn.weight",
+            dtype: "F32",
+            shape: &[8, 16],
+            bytes: &wbytes,
+        },
+        Entry {
+            name: "model.language_model.layers.4.mhc_attn.bias",
+            dtype: "F32",
+            shape: &[8],
+            bytes: &bbytes,
+        },
+        Entry {
+            name: "model.language_model.layers.4.mhc_ffn.weight",
+            dtype: "F32",
+            shape: &[8, 16],
+            bytes: &wbytes,
+        },
+        Entry {
+            name: "model.language_model.layers.4.mhc_ffn.bias",
+            dtype: "F32",
+            shape: &[8],
+            bytes: &bbytes,
+        },
+    ];
+    let path = tmp.0.join("model.safetensors");
+    checkpoint_fixture::write(&path, &entries).expect("write safetensors");
+    let ck = Table::open(
+        &[path.to_str().expect("utf8").to_owned()],
+        "",
+        aggregate::Config::Bf16(()),
+    )
+    .expect("table");
+    let mut e = MockArena { at: 0, copies: 0 };
+    let result =
+        loop_weights::load(&mut e, &ck, "model.language_model.layers.4.").expect("routers");
+    assert_eq!(4, e.copies);
+    assert_eq!(0, result.attn_weight);
+    assert_eq!(512, result.attn_bias);
+    assert_eq!(544, result.ffn_weight);
+    assert_eq!(1056, result.ffn_bias);
+    let weight = ck
+        .get("model.language_model.layers.4.mhc_attn.weight")
+        .expect("weight");
+    assert!(!weight.is(DType::BF16, &[8, 16]));
+    assert!(!weight.is(DType::F32, &[8, 18]));
+}
+
+/// Mirrors `loop_geometry_test.zig:276  test "SenseNova loop: mHC scratch is
+/// persistent and counted by capacity"`. Labelled adaptation: the pure host
+/// `scratch_plan` carries the offsets and total instead of a device engine's
+/// `scratch(rows, mode)` carve.
+#[test]
+fn sensenova_loop_mhc_scratch_is_persistent_and_counted_by_capacity() {
+    let bytes = config("sensenova_loop", SETTINGS);
+    let g = geometry::parse(bytes.as_bytes()).expect("geometry");
+    let rows = 17usize;
+    let with_mhc = cuda_scratch::scratch_plan(&g, rows).expect("mhc scratch");
+    let streams = g.loop_.as_ref().and_then(|c| c.mhc).expect("mhc").streams as usize;
+    let post = with_mhc.mhc_post;
+    let mix = with_mhc.mhc_mix;
+    assert!(post >= with_mhc.mhc_streams + rows * 2 * g.hidden * 2);
+    assert!(mix >= post + rows * 2 * 4);
+    assert!(with_mhc.total >= mix + rows * 4 * 4);
+    let mut plain = g;
+    plain.loop_ = None;
+    let without = cuda_scratch::scratch_plan(&plain, rows).expect("plain scratch");
+    let round_up = |v: usize| (v + 255) & !255;
+    assert_eq!(
+        round_up(rows * 2 * g.hidden * 2) + round_up(rows * 2 * 4) + round_up(rows * 4 * 4),
+        with_mhc.total - without.total
+    );
+    // The mHC region precedes the shared mixer carve and its size depends on
+    // the stream count only through the fixed two-stream layout.
+    assert_eq!(2, streams);
 }

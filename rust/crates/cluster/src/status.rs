@@ -343,6 +343,48 @@ mod tests {
         assert!(text.contains("studio4"));
         assert!(!text.contains(" NO"));
         assert!(text.contains("512 prompt") && text.contains("128 rows"));
+        // Upstream's TF_CLUSTER_REPORT block also prints these three
+        // alternative plans; the port computes and checks each one without
+        // the environment gate.
+        let others = [
+            (
+                "experts split by tensor parallelism",
+                plan::Options {
+                    layout: plan::Layout {
+                        tensor: 4,
+                        expert: 1,
+                        ..plan::Layout::default()
+                    },
+                    ..plan::Options::default()
+                },
+            ),
+            (
+                "latent input replicated",
+                plan::Options {
+                    latent_in: plan::LatentIn::Replicate,
+                    ..plan::Options::default()
+                },
+            ),
+            (
+                "pipeline 4",
+                plan::Options {
+                    layout: plan::Layout {
+                        pipeline: 4,
+                        ..plan::Layout::default()
+                    },
+                    ..plan::Options::default()
+                },
+            ),
+        ];
+        for (label, opts) in others {
+            let q = plan::plan(&c, &s, &ns, opts).unwrap();
+            let qn = budget::needs(&q, &c, &s);
+            let qf = budget::fits(&q, &qn);
+            let mut alt = placement(&q, &qn, &qf);
+            alt.push_str(&costs(&q, &qn, &s, 8192));
+            assert!(!alt.contains(" NO"), "{label}: {alt}");
+            assert!(alt.contains("1 row") && alt.contains("128 rows"), "{label}");
+        }
         if std::env::var("TF_CLUSTER_REPORT").is_ok() {
             eprintln!("\n{text}\n");
         }

@@ -556,3 +556,19 @@ impl Transport for TwoSided {
         self.limit_bytes
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mirrors `zig/src/cluster/fabric_link_test.zig:17` test "a cluster's
+    /// window layout is the same on every host: words, pipes and total at
+    /// fixed offsets".
+    #[test]
+    fn a_clusters_window_layout_is_the_same_on_every_host_at_fixed_offsets() {
+        let l = Layout::init(2, 4096, 64 << 10);
+        assert_eq!(32768, l.words);
+        assert_eq!(49152, l.pipes);
+        assert_eq!(638976, l.total);
+    }
+}

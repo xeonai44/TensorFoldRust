@@ -6,6 +6,7 @@
 pub mod attention_plan;
 pub mod config;
 pub mod plan;
+pub mod metal_wave_plan;
 pub mod prefill_warm;
 pub mod attn;
 pub mod attn_bound;
