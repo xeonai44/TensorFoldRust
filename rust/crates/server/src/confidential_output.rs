@@ -10,7 +10,9 @@ use crate::errors;
 use crate::json;
 use crate::wait_reason;
 use serde_json::{Map, Value};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(test))]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
 pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -33,21 +35,41 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
     TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(not(test))]
 static ON: AtomicBool = AtomicBool::new(false);
+#[cfg(test)]
+thread_local! {
+    /// Tests run in parallel on separate threads, so the confinement toggle
+    /// must not leak from one test into another.
+    static TEST_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 static SERIALS: AtomicU64 = AtomicU64::new(0);
 
 /// From here on errors and log lines follow this file's rule.
 pub fn confine() {
+    #[cfg(not(test))]
     ON.store(true, Ordering::Release);
+    #[cfg(test)]
+    TEST_ON.with(|on| on.set(true));
 }
 
 /// Tests only: the rule off again.
 pub fn release() {
+    #[cfg(not(test))]
     ON.store(false, Ordering::Release);
+    #[cfg(test)]
+    TEST_ON.with(|on| on.set(false));
 }
 
 pub fn active() -> bool {
-    ON.load(Ordering::Acquire)
+    #[cfg(not(test))]
+    {
+        ON.load(Ordering::Acquire)
+    }
+    #[cfg(test)]
+    {
+        TEST_ON.with(|on| on.get())
+    }
 }
 
 /// Numbers each request in the process.
