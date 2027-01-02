@@ -208,6 +208,7 @@ pub mod image_progress;
 pub mod image_progress_queue;
 pub mod image_progress_wire;
 pub mod prompt_list;
+pub mod openai_plan;
 pub mod choices;
 pub mod witness;
 pub mod witness_parts;
@@ -663,6 +664,8 @@ mod toml_flat_walks;
 mod auth_scope_walks;
 #[cfg(test)]
 mod cache_salt_walks;
+#[cfg(test)]
+mod fan_walks;
 #[cfg(test)]
 mod cache_flush_walks;
 #[cfg(test)]

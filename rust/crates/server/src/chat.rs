@@ -349,6 +349,9 @@ pub struct StreamStart {
     pub return_token_ids: bool,
     /// Exact rendered message starts for the cache-why `message` field.
     pub message_starts: Vec<u32>,
+    /// `n` above 1: the last/final chunks carry the choice's seed.
+    pub report_seed: bool,
+    pub seed: Option<u64>,
 }
 
 /// Submit for streaming: the same prompt render and request build as
@@ -425,6 +428,8 @@ pub fn submit_prepared_streaming_cancel(
         token_stream,
         return_token_ids,
         message_starts,
+        report_seed,
+        seed,
         ..
     } = prepared;
     let max_tokens = request.max_tokens;
@@ -528,6 +533,8 @@ pub fn submit_prepared_streaming_cancel(
         max_tokens,
         return_token_ids,
         message_starts,
+        report_seed,
+        seed,
     })
 }
 
@@ -835,7 +842,7 @@ const SAMPLING_KEYS: [&str; 16] = [
 
 /// The request's fields object: the sampling-ish passthrough with the
 /// request's thinking fields (openai.zig:139-155).
-fn fields_object(body: &Value, thinking_opts: &crate::fields::Thinking) -> Value {
+pub(crate) fn fields_object(body: &Value, thinking_opts: &crate::fields::Thinking) -> Value {
     let mut fields = serde_json::Map::new();
     for k in SAMPLING_KEYS {
         if let Some(v) = body.get(k) {
@@ -853,7 +860,7 @@ fn fields_object(body: &Value, thinking_opts: &crate::fields::Thinking) -> Value
 
 /// A request seed as the engine's u64: negative and huge ints wrap as two's
 /// complement bits. Upstream: `seedBits` (server.zig:303).
-fn seed_bits(v: Option<&Value>) -> u64 {
+pub(crate) fn seed_bits(v: Option<&Value>) -> u64 {
     match v {
         Some(Value::Number(n)) => n
             .as_u64()
@@ -1336,6 +1343,9 @@ pub struct Prepared {
     /// Exact rendered message starts for the cache-why `message` field and
     /// prompt-cache cuts (upstream `Request.message_starts`).
     pub message_starts: Vec<u32>,
+    /// `n` above 1: the runtime carries the choice's drawn/derived seed.
+    pub report_seed: bool,
+    pub seed: Option<u64>,
 }
 
 /// The failed Reply every refusal path answers with.
@@ -2245,6 +2255,49 @@ fn prompt_text(text: &crate::Text, p: &Value) -> Result<String, crate::errors::R
     }
 }
 
+/// The upstream `openai.plan` prompt checks for a completion body: the
+/// legacy prompt parse (`completion_prompt.legacyPrompt`) and the `suffix`
+/// FIM checks (`completion_fim.prompt`), before the rest of the plan's
+/// fields are read. Kept here beside the renderer's private prompt helpers.
+///
+/// Upstream: `openai.zig:135-142`.
+pub(crate) fn plan_completion_prompt(
+    state: &AppState,
+    body: &Value,
+    has_messages: bool,
+    prompts: &[String],
+) -> Result<(), crate::errors::Refused> {
+    let Some(text) = state.text.as_ref() else {
+        return Ok(());
+    };
+    let chosen = if has_messages {
+        None
+    } else if !prompts.is_empty() {
+        Some(CompletionPrompt::Text(prompts[0].clone()))
+    } else {
+        Some(legacy_prompt(text, body.get("prompt"))?)
+    };
+    if let Some(suffix_val) = body.get("suffix").filter(|v| !v.is_null()) {
+        let echo = body.get("echo").is_some_and(crate::pyrepr::truthy);
+        let has_legacy_prompt = chosen.is_some();
+        let prompt_is_text = matches!(chosen, Some(CompletionPrompt::Text(_)));
+        let has_prompt_text = body.get("prompt").is_none_or(|v| v.is_string());
+        let has_marks = crate::completion_fim::MARKS
+            .iter()
+            .all(|m| text.tokenizer.special_token_id(m).is_some());
+        let request = crate::completion_fim::Request {
+            suffix: Some(suffix_val),
+            echo,
+            has_legacy_prompt,
+            prompt_is_text: prompt_is_text && has_prompt_text,
+            has_marks,
+            encode_masked: true,
+        };
+        crate::completion_fim::suffix_text(&request).map_err(crate::errors::Refused::request)?;
+    }
+    Ok(())
+}
+
 /// The completion route's plan: the body as a completion's input —
 /// messages when a non-empty array came, else the legacy prompt — and the
 /// same shared tail the chat plan runs. Upstream: openai.zig:119's `plan`
@@ -2255,6 +2308,16 @@ pub(crate) fn prepare_completion_with_digest(
     key_digest: Option<[u8; 32]>,
 ) -> Result<Prepared, crate::errors::Refused> {
     prepare_completion_inner(state, raw, key_digest, false)
+}
+
+/// The completion plan for one prompt of a fanned prompt list: the top-level
+/// request log line is written once by the route, not per prompt.
+pub(crate) fn prepare_completion_unlogged(
+    state: &AppState,
+    raw: &Value,
+    key_digest: Option<[u8; 32]>,
+) -> Result<Prepared, crate::errors::Refused> {
+    prepare_completion_inner(state, raw, key_digest, true)
 }
 
 /// The completion route's plan for `serve --check-request`, leaving the
@@ -2696,6 +2759,10 @@ fn finish_prepare(
         )
     };
     let kept_probs = crate::kept_probs::asked(body, logprobs_count)?;
+    let report_seed = crate::fields::choice_count(body)
+        .map(|n| n > 1)
+        .unwrap_or(false);
+    let seed = sampling.map(|s| s.seed);
     let logprob_sampling = sampling;
     // The request's prompt-cache salt (chat.zig:337-340): the engine's request
     // carries the salted key and the salt id; an absent salt keeps today's key.
@@ -2823,6 +2890,8 @@ fn finish_prepare(
         is_chat,
         token_stream,
         message_starts,
+        report_seed,
+        seed,
     })
 }
 
@@ -2915,6 +2984,8 @@ pub(crate) fn generate_prepared_cancel(
     let prompt_only = prepared.prompt_only;
     let return_token_ids = prepared.return_token_ids;
     let message_starts = prepared.message_starts.clone();
+    let report_seed = prepared.report_seed;
+    let seed = prepared.seed;
     let learn_exchange = prepared.learn_exchange.clone();
     let is_chat = prepared.is_chat;
     let prompt_ids = if echo || prompt_logprobs_count.is_some() {
@@ -3036,6 +3107,11 @@ pub(crate) fn generate_prepared_cancel(
         first,
         finished,
     );
+    if report_seed {
+        if let Some(seed) = seed {
+            runtime["seed"] = json!(seed);
+        }
+    }
     if state.config.cache_why {
         crate::cache_why::apply(&mut runtime, stats.prompt_cache.as_ref(), &message_starts, is_chat);
     }
@@ -3223,50 +3299,6 @@ pub async fn chat_completions(
     if let Some(why) = crate::auth_scope::witness_denial(scopes, &body) {
         return crate::request_gate::deny_response(why);
     }
-    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
-    // tensorfold token streams: versions, streaming and Cortheon checked before
-    // anything is submitted (token_stream.zig).
-    if let Err(refused) =
-        crate::token_stream::requested(&body, stream, state.cortheon.is_some())
-    {
-        let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
-        return (
-            code,
-            crate::json_write::PythonJson(crate::errors::wrap_error(
-                crate::errors::error_body(&refused, "messages"),
-            )),
-        )
-            .into_response();
-    }
-    // parallel_tool_calls must be a boolean (openai.zig:164-166): false keeps
-    // one call and filters the streamed prose.
-    if let Some(p) = body.get("parallel_tool_calls") {
-        if p.as_bool().is_none() {
-            return (
-                StatusCode::BAD_REQUEST,
-                crate::json_write::PythonJson(json!({
-                    "error": {"message": "parallel_tool_calls must be a boolean", "type": "invalid_request_error"}
-                })),
-            )
-                .into_response();
-        }
-    }
-    let policy = crate::tool_stream::Policy::new(
-        body.get("parallel_tool_calls").and_then(Value::as_bool) == Some(false),
-    );
-    // The tools the reply's calls parse against (upstream's input.tools:
-    // tool_specs.zig:58's active — none for "none", only the named one for a
-    // named function, so a choice that filters also gates the parse)
-    let tools = match crate::tool_specs::active(body.get("tools"), body.get("tool_choice")) {
-        Ok(tools) => tools,
-        Err(m) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                crate::json_write::PythonJson(crate::errors::wrap_error(json!({"message": m}))),
-            )
-                .into_response()
-        }
-    };
     // The reply's id: the prefix then 32 random hex digits (openai.zig:220's
     // ids.make)
     let id = crate::ids::make("chatcmpl-", 32);
@@ -3295,6 +3327,71 @@ pub async fn chat_completions(
             crate::json_write::PythonJson(body),
         )
             .into_response();
+    }
+    // The unified host plan (openai.zig:119): all plan-stage checks in
+    // upstream order before the prepare/render stage.
+    let plan = match crate::openai_plan::plan(&state, true, &body, None, false) {
+        Ok(plan) => plan,
+        Err(refused) => {
+            let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
+            let payload = crate::errors::wrap_error(crate::errors::error_body(
+                &refused, "messages",
+            ));
+            trace.reply(code.as_u16(), &payload);
+            trace.finish();
+            return (code, crate::json_write::PythonJson(payload)).into_response();
+        }
+    };
+    let stream = plan.stream;
+    let policy = crate::tool_stream::Policy::new(plan.policy_single);
+    // The tools the reply's calls parse against (upstream's input.tools:
+    // tool_specs.zig:58's active — none for "none", only the named one for a
+    // named function, so a choice that filters also gates the parse)
+    let tools = plan.tools.clone();
+    // `n` above 1 fans the one prompt into n engine requests with derived
+    // seeds and merges them (choices.zig; openai.zig:236).
+    if plan.choices > 1 {
+        let children = crate::completions::choice_children(&state, &body, &plan);
+        if stream {
+            return crate::completions::serve_fan_stream_pub(
+                state.clone(),
+                children,
+                plan.separate_usage,
+                true,
+                crate::prompt_list::PromptSum::Once,
+                key_digest,
+                id,
+                model,
+                created,
+                gate_held,
+                cancellation,
+                cancel_entry,
+                trace,
+                tools,
+                policy,
+            );
+        }
+        let (status, payload) = tokio::task::block_in_place(|| {
+            crate::completions::run_fan_whole(
+                &state,
+                &children,
+                &id,
+                &model,
+                created,
+                key_digest,
+                cancel_entry,
+                true,
+                crate::prompt_list::PromptSum::Once,
+                true,
+                &tools,
+                &policy,
+            )
+        });
+        drop(cancellation);
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+        trace.reply(code.as_u16(), &payload);
+        trace.finish();
+        return (code, crate::json_write::PythonJson(payload)).into_response();
     }
     // --cortheon: the request's turn, its input given the note, the tools and
     // earlier hidden messages; None when Cortheon stays out. Upstream
@@ -3669,6 +3766,8 @@ struct Bridge {
     max_tokens: u32,
     return_token_ids: bool,
     message_starts: Vec<u32>,
+    report_seed: bool,
+    seed: Option<u64>,
 }
 
 impl Bridge {
@@ -4069,6 +4168,12 @@ impl Bridge {
             self.first,
             finished,
         );
+        let (mut runtime, speculative) = (runtime, speculative);
+        if self.report_seed {
+            if let Some(seed) = self.seed {
+                runtime["seed"] = json!(seed);
+            }
+        }
         // The compaction object of the stamp (compact.zig:83's stamp, the
         // streamed shape)
         let mut runtime = runtime;
@@ -4164,6 +4269,8 @@ pub(crate) fn bridge(
         max_tokens,
         return_token_ids,
         message_starts,
+        report_seed,
+        seed,
         ..
     } = start;
     let mut receiver = receiver;
@@ -4192,6 +4299,8 @@ pub(crate) fn bridge(
         max_tokens,
         return_token_ids,
         message_starts,
+        report_seed,
+        seed,
         &state,
     );
     if result.is_err() {
@@ -4241,6 +4350,8 @@ fn bridge_inner(
     max_tokens: u32,
     return_token_ids: bool,
     message_starts: Vec<u32>,
+    report_seed: bool,
+    seed: Option<u64>,
     state: &crate::state::AppState,
 ) -> Result<(), SendError> {
     let has_tools = !tools.is_empty();
@@ -4279,6 +4390,8 @@ fn bridge_inner(
         max_tokens,
         return_token_ids,
         message_starts,
+        report_seed,
+        seed,
     };
     if !has_tools {
         b.chunk(json!({"role": "assistant"}), None)?;

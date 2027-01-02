@@ -106,7 +106,7 @@ fn thinking_switch(v: Option<&Value>) -> Option<bool> {
 
 /// A request's thinking switch and effort. Upstream: `Thinking`
 /// (fields.zig:197).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Thinking {
     pub effort: Option<String>,
     pub enable: Option<bool>,
@@ -483,17 +483,12 @@ pub fn validate_modalities(body: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// ``probability_options``: n must be 1; the ``top_logprobs`` count when
+/// ``probability_options``: the ``top_logprobs`` count when
 /// logprobs are asked and ``supported``. Upstream: `probabilityOptions`
 /// (fields.zig:265) — the fields read present-and-non-null; null or absent
 /// means unset.
 pub fn probability_options(body: &Value, supported: bool) -> Result<Option<u8>, String> {
     let field = |k: &str| body.get(k).filter(|v| !v.is_null());
-    if let Some(n) = field("n") {
-        if n.as_u64() != Some(1) {
-            return Err("n must be 1; multiple choices are not supported".into());
-        }
-    }
     let enabled = field("logprobs");
     if let Some(e) = &enabled {
         if e.as_bool().is_none() {
@@ -734,14 +729,14 @@ mod tests {
             probability_options(&json!({"logprobs": true, "top_logprobs": 5}), true).unwrap(),
             Some(5)
         );
-        // n must be 1
+        // n is read by choiceCount/plan (openai.zig:124-152), not here
         assert_eq!(
             probability_options(&json!({"n": 1, "logprobs": true}), true).unwrap(),
             Some(0)
         );
         assert_eq!(
-            probability_options(&json!({"n": 2, "logprobs": true}), true),
-            Err("n must be 1; multiple choices are not supported".to_string())
+            probability_options(&json!({"n": 2, "logprobs": true}), true).unwrap(),
+            Some(0)
         );
         // The unsupported backend
         assert_eq!(

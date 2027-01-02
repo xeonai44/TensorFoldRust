@@ -4124,13 +4124,17 @@ mod tests {
             .collect();
         let requests: Vec<&Value> = values.iter().filter(|v| v["type"] == "request").collect();
         let replies: Vec<&Value> = values.iter().filter(|v| v["type"] == "reply").collect();
-        assert_eq!(requests.len(), 2, "{values:?}");
-        assert_eq!(replies.len(), 2, "{values:?}");
-        for i in 0..2 {
+        // The unified plan runs after runNamed's trace.begin (openai.zig:211),
+        // so the plan-refused token-stream request also pairs a request line
+        // with its 400 reply record.
+        assert_eq!(requests.len(), 3, "{values:?}");
+        assert_eq!(replies.len(), 3, "{values:?}");
+        for i in 0..3 {
             assert_eq!(requests[i]["id"], replies[i]["id"]);
         }
         assert_eq!(replies[0]["text"], "hi");
         assert_eq!(replies[1]["text"], "hi");
+        assert_eq!(replies[2]["status"], 400);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
