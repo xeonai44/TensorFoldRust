@@ -668,6 +668,65 @@ impl crate::prompt_list::Out for SseOut {
     }
 }
 
+/// One child of a streamed fan waiting for its bounded bridge worker.
+struct FanStreamJob {
+    i: usize,
+    start: crate::chat::StreamStart,
+    warm: Option<crate::chat::BridgeWarm>,
+    call_ids: Option<crate::chat::BridgeCallIds>,
+}
+
+/// One bounded streaming worker's loop: takes the next choice's prepared
+/// stream and bridges it straight into the choice until none remain.
+#[allow(clippy::too_many_arguments)]
+fn run_fan_stream_worker(
+    jobs: &[std::sync::Mutex<Option<FanStreamJob>>],
+    next: &std::sync::atomic::AtomicUsize,
+    fan: &Arc<crate::prompt_list::Fan>,
+    state: &Arc<AppState>,
+    text: &Arc<crate::state::Text>,
+    id: &str,
+    model: &str,
+    created: u64,
+    tools: &[Value],
+    policy: &crate::tool_stream::Policy,
+    is_chat: bool,
+    separate_usage: bool,
+    keepalive_every: Option<std::time::Duration>,
+) {
+    loop {
+        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if index >= jobs.len() {
+            return;
+        }
+        let job = {
+            let mut slot = jobs[index].lock().unwrap_or_else(|e| e.into_inner());
+            match slot.take() {
+                Some(job) => job,
+                None => continue,
+            }
+        };
+        let choice =
+            crate::prompt_list::Choice::new(Arc::clone(fan), u32::try_from(job.i).unwrap_or(0));
+        let _ = crate::chat::bridge_to_choice(
+            job.start,
+            choice,
+            keepalive_every,
+            id.to_string(),
+            model.to_string(),
+            created,
+            Arc::clone(text),
+            tools.to_vec(),
+            policy.clone(),
+            is_chat,
+            separate_usage,
+            job.warm,
+            Arc::clone(state),
+            job.call_ids,
+        );
+    }
+}
+
 /// `prompt_list.run`/`choices.run`'s stream branch (prompt_list.zig:137,
 /// choices.zig:38): one head, each child's chunks indexed, held finishes in
 /// index order, one usage chunk and one `[DONE]`.
@@ -856,113 +915,82 @@ fn serve_fan_stream(
                 break;
             }
         }
-        let mut receivers = Vec::new();
-        let mut bridges = Vec::new();
-        for (i, start) in starts.into_iter().enumerate() {
-            let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel::<crate::chat::ChunkOut>(16);
-            receivers.push((i, chunk_rx));
-            bridges.push((start, chunk_tx));
-        }
         let state_for_bridge = Arc::clone(&state);
         let id_for_bridge = id.clone();
         let model_for_bridge = model.clone();
-        let fan_for_workers = Arc::clone(&fan);
-        let chunks_vec = Arc::new(std::sync::Mutex::new(receivers));
         let keepalive_every = (state.config.sse_keepalive_s > 0.0)
             .then(|| std::time::Duration::from_secs_f64(state.config.sse_keepalive_s));
-        std::thread::scope(|scope| {
-            for (i, (start, tx)) in bridges.into_iter().enumerate() {
-                let state_b = Arc::clone(&state_for_bridge);
-                let id_b = id_for_bridge.clone();
-                let model_b = model_for_bridge.clone();
-                let text_b = Arc::clone(&text);
-                let tools_b = tools.clone();
-                let policy_b = policy.clone();
-                let warm_b = if i == 0 {
-                    warm_zero.clone().map(|(conversation, salt)| crate::chat::BridgeWarm {
+        let mut jobs: Vec<std::sync::Mutex<Option<FanStreamJob>>> =
+            Vec::with_capacity(starts.len());
+        for (i, start) in starts.into_iter().enumerate() {
+            let warm = if i == 0 {
+                warm_zero
+                    .clone()
+                    .map(|(conversation, salt)| crate::chat::BridgeWarm {
                         conversation,
                         tools: tools.clone(),
                         salt,
                     })
-                } else {
-                    None
-                };
-                let call_ids_b = if is_chat {
-                    Some(crate::chat::BridgeCallIds {
-                        calls: crate::ids::Calls::new(&state_for_bridge.tool_ids, raw_body.clone()),
-                        choice: if matches!(sum, crate::prompt_list::PromptSum::Once) {
-                            u32::try_from(i).unwrap_or(0)
-                        } else {
-                            0
-                        },
-                    })
-                } else {
-                    None
-                };
-                scope.spawn(move || {
-                    let _ = crate::chat::bridge_with_warm(
-                        start,
-                        tx,
-                        id_b,
-                        model_b,
-                        created,
-                        text_b,
-                        tools_b,
-                        policy_b,
-                        is_chat,
-                        separate_usage,
-                        warm_b,
-                        state_b,
-                        call_ids_b,
-                    );
-                });
-                let fan_i = Arc::clone(&fan_for_workers);
-                let rx = chunks_vec
-                    .lock()
-                    .ok()
-                    .and_then(|list| list.iter().position(|(idx, _)| *idx == i))
-                    .and_then(|pos| {
-                        chunks_vec
-                            .lock()
-                            .ok()
-                            .map(|mut list| list.remove(pos).1)
-                    });
-                if let Some(mut rx) = rx {
-                    scope.spawn(move || {
-                        let choice = crate::prompt_list::Choice::new(
-                            fan_i,
-                            u32::try_from(i).unwrap_or(0),
-                        );
-                        // Per-choice keepalive (prompt_list.zig:130): when
-                        // this choice is silent past the interval and the head
-                        // is open, Choice.keepalive sends through the fan lock.
-                        let mut last = std::time::Instant::now();
-                        loop {
-                            match rx.try_recv() {
-                                Ok(crate::chat::ChunkOut::Chunk(v)) => {
-                                    last = std::time::Instant::now();
-                                    if choice.event(Some(v)).is_err() {
-                                        break;
-                                    }
-                                }
-                                Ok(crate::chat::ChunkOut::Done) => break,
-                                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
-                                    if let Some(every) = keepalive_every {
-                                        if last.elapsed() >= every {
-                                            if choice.keepalive().is_err() {
-                                                break;
-                                            }
-                                            last = std::time::Instant::now();
-                                        }
-                                    }
-                                    std::thread::sleep(std::time::Duration::from_millis(2));
-                                }
-                                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break,
-                            }
-                        }
-                    });
-                }
+            } else {
+                None
+            };
+            let call_ids = if is_chat {
+                Some(crate::chat::BridgeCallIds {
+                    calls: crate::ids::Calls::new(&state_for_bridge.tool_ids, raw_body.clone()),
+                    choice: if matches!(sum, crate::prompt_list::PromptSum::Once) {
+                        u32::try_from(i).unwrap_or(0)
+                    } else {
+                        0
+                    },
+                })
+            } else {
+                None
+            };
+            jobs.push(std::sync::Mutex::new(Some(FanStreamJob {
+                i,
+                start,
+                warm,
+                call_ids,
+            })));
+        }
+        // The streaming side is bounded too: one worker per choice up to the
+        // fan's limit (prompt_list.zig:27's 8 workers; choices.zig caps n at
+        // 16), sequential under admission caps. Each worker runs one bridge
+        // straight into its Choice — no per-choice chunk channel or reader
+        // thread.
+        let capped = state_for_bridge.config.admission.max_inflight > 0
+            || state_for_bridge.config.admission.max_inflight_per_key > 0;
+        let workers = if capped || jobs.len() <= 1 {
+            1
+        } else if matches!(sum, crate::prompt_list::PromptSum::Each) {
+            crate::prompt_list::WORKERS.min(jobs.len())
+        } else {
+            jobs.len().min(crate::choices::MOST)
+        };
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let worker = || {
+            run_fan_stream_worker(
+                &jobs,
+                &next,
+                &fan,
+                &state_for_bridge,
+                &text,
+                &id_for_bridge,
+                &model_for_bridge,
+                created,
+                &tools,
+                &policy,
+                is_chat,
+                separate_usage,
+                keepalive_every,
+            );
+        };
+        std::thread::scope(|scope| {
+            let worker_ref = &worker;
+            for _ in 0..workers.saturating_sub(1) {
+                scope.spawn(worker_ref);
             }
+            worker();
         });
         fan.streamed(separate_usage, sum);
         if let Ok(mut t) = trace_shared.lock() {

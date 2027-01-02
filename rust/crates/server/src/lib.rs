@@ -673,6 +673,8 @@ mod auth_scope_walks;
 #[cfg(test)]
 mod cache_salt_walks;
 #[cfg(test)]
+mod handover_walks;
+#[cfg(test)]
 mod fan_walks;
 #[cfg(test)]
 mod call_ids_walks;

@@ -545,18 +545,27 @@ fn one_note(
             "chat_template_kwargs": {"enable_thinking": false},
         })
     };
-    let mut prepared = match chat::prepare_with_salt(state, &request_body(1024), salt) {
+    // The note renders through the same planned prepare as the route bodies
+    // (openai.plan -> chat.prepare): no request log line (the note is the
+    // server's own) and the compaction salt kept on the engine request.
+    let prepare_note = |max_tokens: u32| -> Result<Prepared, Refused> {
+        let raw = request_body(max_tokens);
+        let plan = crate::openai_plan::plan(state, true, &raw, None, true, None)?;
+        let messages = plan.messages.as_array().cloned().unwrap_or_default();
+        chat::prepare_from_plan_with_messages(state, &raw, &plan, messages, None, Some(salt), true)
+    };
+    let mut prepared = match prepare_note(1024) {
         Ok(p) => p,
         Err(r) if r.kind == Kind::ContextLength => {
             // Measured: max_tokens 1 renders the transcript, the room is
             // what the window has past it (compact.zig:166-172)
-            let mut fitted = match chat::prepare_with_salt(state, &request_body(1), salt) {
+            let mut fitted = match prepare_note(1) {
                 Ok(f) => f,
                 Err(r2) if r2.kind == Kind::ContextLength => {
                     return Ok(Piece {
                         text: prev.to_string(),
                         tokens: 0,
-                    })
+                    });
                 }
                 Err(r2) => return Err(r2),
             };
