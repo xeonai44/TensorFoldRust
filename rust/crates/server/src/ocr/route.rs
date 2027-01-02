@@ -1630,4 +1630,208 @@ mod route_http_tests {
         assert_ne!(seen[0].0[0] & 0x8000_0000, 0);
     }
 
+
+    /// Upstream `cache_salt_test.zig:428`'s `RouteCache` reader: one text block
+    /// whose content is the generated source (`"x"`).
+    struct RouteOcr;
+    impl Ocr for RouteOcr {
+        fn prompt(&self) -> &str {
+            "Read the page."
+        }
+        fn geometry(&self) -> Geometry {
+            Geometry::Block
+        }
+        fn parse(&self, text: &[u8], _original: Size, _frame: Size) -> Result<Vec<OcrBlock>, ParseError> {
+            Ok(vec![OcrBlock {
+                content: text.to_vec(),
+                quad: Some([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]),
+                kind: tensorfold_engine::ocr::Kind::Text,
+            }])
+        }
+    }
+
+    /// Upstream `cache_salt_test.zig:428`'s `RouteCache`: a cache-capable
+    /// engine that keeps every request's cache key and reports a real hit (the
+    /// prompt length) only for a key it already holds, always answering one
+    /// `x` token.
+    struct RouteCacheEngine {
+        keys: Mutex<Vec<Vec<u32>>>,
+        hits: Mutex<Vec<u32>>,
+    }
+
+    impl RouteCacheEngine {
+        fn new() -> std::sync::Arc<Self> {
+            std::sync::Arc::new(RouteCacheEngine {
+                keys: Mutex::new(Vec::new()),
+                hits: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn len(&self) -> usize {
+            self.hits.lock().unwrap().len()
+        }
+
+        fn isolated(&self, from: usize, count: usize, resumed: bool) {
+            let hits = self.hits.lock().unwrap();
+            assert_eq!(from + count, hits.len());
+            for hit in &hits[from..] {
+                assert_eq!(
+                    *hit > 0,
+                    resumed,
+                    "hit {hit} resumed={} expected {resumed}",
+                    *hit > 0
+                );
+            }
+        }
+    }
+
+    impl Engine for RouteCacheEngine {
+        fn info(&self) -> Info {
+            Info {
+                context_window: 4096,
+                prompt_cache: true,
+                cache_salt: true,
+                vision: Some(std::sync::Arc::new(FakeVision {
+                    frame: Some(Size {
+                        width: 100,
+                        height: 50,
+                    }),
+                }) as std::sync::Arc<dyn Vision>),
+                ocr: Some(std::sync::Arc::new(RouteOcr) as std::sync::Arc<dyn Ocr>),
+                ..Info::default()
+            }
+        }
+
+        fn submit(
+            &self,
+            id: Id,
+            request: Box<EngineRequest<'static>>,
+            mut sink: Box<dyn EventSink + Send>,
+        ) -> Result<(), SubmitError> {
+            let key = request.cache_key();
+            let hit = {
+                let mut keys = self.keys.lock().unwrap();
+                let mut hit: u32 = 0;
+                for known in keys.iter() {
+                    if known.as_slice() == key {
+                        hit = request.prompt.len() as u32;
+                        break;
+                    }
+                }
+                if hit == 0 {
+                    keys.push(key.to_vec());
+                }
+                hit
+            };
+            self.hits.lock().unwrap().push(hit);
+            sink.event(id, Event::Prefilled(hit));
+            sink.event(id, Event::Tokens(&[b'x' as u32]));
+            sink.event(
+                id,
+                Event::Finished(Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+
+        fn cancel(&self, _id: Id) {}
+        fn status(&self, _tokens: &mut [u32]) -> Status {
+            Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+
+    /// Mirrors `cache_salt_test.zig:500  test "cache salt isolation: two keys
+    /// OCR pages never resume each other and each key resumes its own page"`.
+    ///
+    /// Labelled adaptation: the upstream `harness.Wire` connection becomes the
+    /// axum `/v1/ocr` route with the authenticated API key; the upstream
+    /// `harness.text()` `"a#b"` render is the port's `a<|image|>b` template
+    /// (leading text token before the image row marker). Each request is one
+    /// salted page generation; the cache hits follow the same key order and
+    /// the page Markdown is stable, contains `x`, and equals the first reply.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn route_envelope_two_keys_ocr_pages_never_resume_each_other() {
+        let engine = RouteCacheEngine::new();
+        let tokenizer = byte_tokenizer(true);
+        let dir = std::env::temp_dir().join(format!(
+            "tf-ocr-cache-salt-route-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("chat_template.jinja"), "a<|image|>b").unwrap();
+        let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+        let text = std::sync::Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = crate::Config::new("m".into());
+        config.enable_thinking = false;
+        config.use_drafts = false;
+        config.cache_salt_per_key = true;
+        let auth = crate::auth::Auth::init(
+            &["sk-one".into(), "sk-two".into()],
+            "",
+            None,
+            false,
+        )
+        .unwrap();
+        let state = std::sync::Arc::new(
+            crate::state::AppState::new(config)
+                .with_auth(auth)
+                .with_engine(engine.clone() as std::sync::Arc<dyn Engine>, text),
+        );
+        let png = crate::ocr::test_support::png(4, 3);
+        let url = crate::pdf::make_data_url("image/png", &png);
+        let body = serde_json::json!({
+            "model": "m",
+            "document": {"type": "image_url", "image_url": url},
+        });
+        let body = serde_json::to_vec(&body).unwrap();
+        let mut first: Option<String> = None;
+        for (key, resumed) in [
+            ("sk-one", false),
+            ("sk-one", true),
+            ("sk-two", false),
+            ("sk-two", true),
+            ("sk-one", true),
+        ] {
+            let from = engine.len();
+            let app = crate::routes::router(state.clone());
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/ocr")
+                        .header("content-type", "application/json")
+                        .header("authorization", format!("Bearer {key}"))
+                        .body(Body::from(body.clone()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status().as_u16();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+            engine.isolated(from, 1, resumed);
+            let reply: Value = serde_json::from_slice(&bytes).unwrap();
+            let markdown = reply["pages"][0]["markdown"]
+                .as_str()
+                .expect("pages[0].markdown")
+                .to_string();
+            assert!(markdown.contains('x'), "{markdown}");
+            if let Some(expected) = &first {
+                assert_eq!(expected, &markdown);
+            } else {
+                first = Some(markdown);
+            }
+        }
+    }
+
 }

@@ -4,16 +4,21 @@
 //! (`:379`, `:393`), the route-level field/per-key keying (`:337`) and the
 //! token-keyed refusal/route behavior (`:393`), plus port-added walks for the
 //! route digest propagation (completions, Anthropic, Ollama, Responses),
-//! compaction notes/rebuild, the OCR Mistral route and warm/prefill requests.
+//! compaction notes/rebuild, the OCR Mistral route and warm/prefill requests,
+//! plus the route-envelope cache-hit walk for `:476` (whole and streamed
+//! completions over a key-tracking `RouteCache`; the `:500` OCR page envelope
+//! is mirrored in `ocr/route.rs`).
 //!
 //! Adaptations: upstream drives a fake engine through `Server.init` and
 //! `openai.run`; these walks drive the axum router with an authenticated
-//! `AppState` and a byte-tokenizer literal `"prompt"` template (the route
-//! harness's byte tokens), capturing the engine's `Request` fields. The
-//! lane-host resume/isolation walks (`:76`, `:161`, `:212`, `:476`, `:500`)
-//! need the lanes prompt-cache store and stay unported; their key behavior is
-//! exercised at the host request seam (the captured salted `cache_key`,
-//! `salted` and `cache_salt`).
+//! `AppState` and a byte-tokenizer `"prompt"` template (the route harness's
+//! byte tokens), capturing the engine's `Request` fields. The lane-host
+//! resume/isolation walks (`:76`, `:161`, `:212`, `:476`, `:500`) need the
+//! lanes prompt-cache store; the server route halves now mirror `:476`/`:500`
+//! (with `:476` sending the two list prompts as two single-prompt requests
+//! because the `prompt_list.Fan` route fan is an unported production gap), and
+//! key behavior is also exercised at the host request seam (the captured
+//! salted `cache_key`, `salted` and `cache_salt`).
 
 use crate::errors::Kind;
 use crate::ids::Key;
@@ -278,7 +283,7 @@ fn base_config(per_key: bool) -> Config {
 fn make_state(
     tag: &str,
     template_src: &str,
-    engine: Arc<Capture>,
+    engine: Arc<dyn Engine>,
     config: Config,
 ) -> Arc<AppState> {
     let dir = template_dir(tag);
@@ -293,12 +298,12 @@ fn make_state(
     )
 }
 
-async fn post_json(
+async fn post_body(
     state: Arc<AppState>,
     path: &str,
     api_key: Option<&str>,
-    body: &Value,
-) -> (u16, Value) {
+    body: Vec<u8>,
+) -> (u16, Vec<u8>) {
     let app = crate::routes::router(state);
     let mut builder = Request::builder()
         .method("POST")
@@ -308,17 +313,23 @@ async fn post_json(
         builder = builder.header("authorization", format!("Bearer {key}"));
     }
     let response = app
-        .oneshot(
-            builder
-                .body(Body::from(serde_json::to_vec(body).unwrap()))
-                .unwrap(),
-        )
+        .oneshot(builder.body(Body::from(body)).unwrap())
         .await
         .unwrap();
     let status = response.status().as_u16();
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
+    (status, bytes.to_vec())
+}
+
+async fn post_json(
+    state: Arc<AppState>,
+    path: &str,
+    api_key: Option<&str>,
+    body: &Value,
+) -> (u16, Value) {
+    let (status, bytes) = post_body(state, path, api_key, serde_json::to_vec(body).unwrap()).await;
     let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     (status, value)
 }
@@ -668,5 +679,179 @@ async fn port_added_compaction_note_and_rebuilt_requests_keep_the_per_key_salt()
     for req in &seen_two {
         assert!(req.salted);
         assert_ne!(req.cache_salt, salt);
+    }
+}
+
+/// Upstream `cache_salt_test.zig:428`'s `RouteCache`: a cache-capable engine
+/// that keeps every request's cache key and reports a real hit (the prompt
+/// length) only for a key it already holds, always answering one `x` token.
+struct RouteCache {
+    keys: Mutex<Vec<Vec<u32>>>,
+    hits: Mutex<Vec<u32>>,
+}
+
+impl RouteCache {
+    fn new() -> Arc<Self> {
+        Arc::new(RouteCache {
+            keys: Mutex::new(Vec::new()),
+            hits: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.hits.lock().unwrap().len()
+    }
+
+    fn isolated(&self, from: usize, count: usize, resumed: bool) {
+        let hits = self.hits.lock().unwrap();
+        assert_eq!(from + count, hits.len());
+        for hit in &hits[from..] {
+            assert_eq!(
+                *hit > 0,
+                resumed,
+                "hit {hit} resumed={} expected {resumed}",
+                *hit > 0
+            );
+        }
+    }
+}
+
+impl Engine for RouteCache {
+    fn info(&self) -> Info {
+        Info {
+            context_window: 4096,
+            prompt_cache: true,
+            cache_salt: true,
+            ..Info::default()
+        }
+    }
+
+    fn submit(
+        &self,
+        id: Id,
+        request: Box<EngineRequest<'static>>,
+        mut sink: Box<dyn EventSink + Send>,
+    ) -> Result<(), SubmitError> {
+        let key = request.cache_key();
+        let hit = {
+            let mut keys = self.keys.lock().unwrap();
+            let mut hit: u32 = 0;
+            for known in keys.iter() {
+                if known.as_slice() == key {
+                    hit = request.prompt.len() as u32;
+                    break;
+                }
+            }
+            if hit == 0 {
+                keys.push(key.to_vec());
+            }
+            hit
+        };
+        self.hits.lock().unwrap().push(hit);
+        sink.event(id, Event::Prefilled(hit));
+        sink.event(id, Event::Tokens(&[b'x' as u32]));
+        sink.event(
+            id,
+            Event::Finished(Finished {
+                reason: Reason::Stop,
+                stats: Stats::default(),
+                message: String::new(),
+                failure_code: None,
+            }),
+        );
+        Ok(())
+    }
+
+    fn cancel(&self, _id: Id) {}
+
+    fn status(&self, _stream_tokens: &mut [u32]) -> Status {
+        Status::default()
+    }
+
+    fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+        None
+    }
+}
+
+/// Mirrors `cache_salt_test.zig:476  test "cache salt isolation: two keys list
+/// completions never resume each other, with whole and streamed replies"`.
+///
+/// Labelled adaptation: Rust's prompt-list fan (`prompt_list.zig`'s `Fan` /
+/// `choices.zig`'s `run`) is the documented unported route gap, so the two
+/// prompts of the upstream prompt list are issued as two single-prompt
+/// `/v1/completions` requests per keyed round instead of one fanned request.
+/// The cache-capable engine sees the same two salted requests per round under
+/// the matched API key and the same per-key resume pattern
+/// `false,true,false,true,true`; the whole reply is parsed (`text_completion`
+/// choice text `x`) and the streamed reply is read to its `[DONE]` event with
+/// the same `x` text chunk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn route_envelope_two_keys_list_completions_never_resume_each_other_whole_and_streamed() {
+    for streaming in [false, true] {
+        let cache = RouteCache::new();
+        let state = make_state(
+            "route-cache-completions",
+            PROMPT_TEMPLATE,
+            cache.clone(),
+            base_config(true),
+        );
+        for (key, resumed) in [
+            ("sk-one", false),
+            ("sk-one", true),
+            ("sk-two", false),
+            ("sk-two", true),
+            ("sk-one", true),
+        ] {
+            let from = cache.len();
+            for prompt in ["first prompt", "second prompt"] {
+                let body = json!({
+                    "model": "m",
+                    "prompt": prompt,
+                    "max_tokens": 1,
+                    "stream": streaming,
+                });
+                let (status, bytes) = post_body(
+                    state.clone(),
+                    "/v1/completions",
+                    Some(key),
+                    serde_json::to_vec(&body).unwrap(),
+                )
+                .await;
+                assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+                if streaming {
+                    let text = String::from_utf8_lossy(&bytes);
+                    let mut saw_x = false;
+                    let mut done = false;
+                    for line in text.lines() {
+                        let Some(data) = line.strip_prefix("data: ") else {
+                            continue;
+                        };
+                        if data == "[DONE]" {
+                            done = true;
+                            continue;
+                        }
+                        let event: Value = serde_json::from_str(data).unwrap();
+                        assert!(
+                            event["object"] == json!("text_completion")
+                                || event["object"] == json!("chat.completion.chunk"),
+                            "{event}"
+                        );
+                        if event["choices"][0]["text"] == json!("x")
+                            || event["choices"][0]["delta"]["content"] == json!("x")
+                        {
+                            saw_x = true;
+                        }
+                    }
+                    assert!(saw_x, "the streamed completion carries x: {text}");
+                    assert!(done, "the streamed completion ends at [DONE]: {text}");
+                } else {
+                    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(reply["object"], json!("text_completion"));
+                    assert_eq!(reply["choices"][0]["text"], json!("x"));
+                    assert_eq!(reply["choices"][0]["finish_reason"], json!("stop"));
+                }
+            }
+            cache.isolated(from, 2, resumed);
+        }
     }
 }

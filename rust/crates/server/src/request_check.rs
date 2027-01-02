@@ -68,11 +68,18 @@ fn plan_refusal(refused: &Refused, field: &str) -> Verdict {
     }
 }
 
-/// The `openai.plan` checks the port keeps outside `chat.prepare`: object and
-/// numeric coercion, modalities, choice count, `parallel_tool_calls`, token
-/// streams and a completion prompt list. Mirrors `openai.zig:121-177`'s
-/// refusal ordering closely enough for the dry run's host walk.
-fn plan_preflight(state: &AppState, is_chat: bool, raw: &Value) -> Result<Vec<String>, Verdict> {
+/// The `openai.plan` head checks the port keeps outside `chat.prepare`:
+/// object and numeric coercion, modalities, choice count, a completion prompt
+/// list (only when no non-empty messages came) and `n > 1` with a prompt
+/// list. Ordered as upstream `openai.zig:121-148`.
+struct PlanHead {
+    body: Value,
+    streamed: bool,
+    n: u32,
+    prompts: Vec<String>,
+}
+
+fn plan_preflight(is_chat: bool, raw: &Value) -> Result<PlanHead, Verdict> {
     let field = if is_chat { "messages" } else { "prompt" };
     crate::fields::require_object(raw).map_err(|r| plan_refusal(&r, field))?;
     let body = match crate::fields::parse_numbers(raw) {
@@ -86,21 +93,11 @@ fn plan_preflight(state: &AppState, is_chat: bool, raw: &Value) -> Result<Vec<St
         Ok(n) => n,
         Err(message) => return Err(plan_refusal(&Refused::request(message), field)),
     };
-    if let Some(p) = body.get("parallel_tool_calls") {
-        if p.as_bool().is_none() {
-            return Err(plan_refusal(
-                &Refused::request("parallel_tool_calls must be a boolean"),
-                field,
-            ));
-        }
-    }
-    let streamed = body.get("stream").is_some_and(crate::pyrepr::truthy);
-    if let Err(refused) =
-        crate::token_stream::requested(&body, streamed, state.config.cortheon && is_chat)
-    {
-        return Err(plan_refusal(&refused, field));
-    }
-    let prompts = if is_chat {
+    let has_messages = body
+        .get("messages")
+        .and_then(Value::as_array)
+        .is_some_and(|list| !list.is_empty());
+    let prompts = if is_chat || has_messages {
         Vec::new()
     } else {
         match crate::prompt_list::texts(body.get("prompt")) {
@@ -114,7 +111,100 @@ fn plan_preflight(state: &AppState, is_chat: bool, raw: &Value) -> Result<Vec<St
             field,
         ));
     }
-    Ok(prompts)
+    let streamed = body.get("stream").is_some_and(crate::pyrepr::truthy);
+    Ok(PlanHead {
+        body,
+        streamed,
+        n,
+        prompts,
+    })
+}
+
+/// The late `openai.plan` checks that are pure host and mirror
+/// `openai.zig:170-183`: streamed `return_progress` over `n > 1` or a prompt
+/// list, a non-boolean `parallel_tool_calls` and token streams. Upstream runs
+/// these after the prepare-plan fields; the port keeps them here so both the
+/// admitted path and the unchecked prompt-list/Cortheon paths see them.
+fn plan_tail(state: &AppState, is_chat: bool, head: &PlanHead) -> Result<(), Verdict> {
+    let field = if is_chat { "messages" } else { "prompt" };
+    if head.streamed
+        && head
+            .body
+            .get("return_progress")
+            .is_some_and(crate::pyrepr::truthy)
+        && (head.n > 1 || !head.prompts.is_empty())
+    {
+        return Err(plan_refusal(
+            &Refused::request(
+                "return_progress cannot be served with n above 1 or a list of prompts",
+            ),
+            field,
+        ));
+    }
+    if let Some(p) = head.body.get("parallel_tool_calls") {
+        if p.as_bool().is_none() {
+            return Err(plan_refusal(
+                &Refused::request("parallel_tool_calls must be a boolean"),
+                field,
+            ));
+        }
+    }
+    if let Err(refused) =
+        crate::token_stream::requested(&head.body, head.streamed, state.config.cortheon && is_chat)
+    {
+        return Err(plan_refusal(&refused, field));
+    }
+    Ok(())
+}
+
+/// The rest of `openai.plan`'s pure-host checks for the verdicts that do not
+/// run `chat.prepare` (`request_check.zig:30-33` still runs the whole plan
+/// before it reports a prompt list or Cortheon unchecked): grammar refusal,
+/// thinking fields, legacy/completion logprobs for `kept_probs`,
+/// `kept_probs`, `completion_echo.plan` and `cache_salt.field`.
+fn plan_unchecked_tail(state: &AppState, is_chat: bool, head: &PlanHead) -> Result<(), Verdict> {
+    let field = if is_chat { "messages" } else { "prompt" };
+    let body = &head.body;
+    if let Err(message) = crate::grammar::refusal(body) {
+        return Err(plan_refusal(&Refused::request(message), field));
+    }
+    let levels: Vec<&str> = state
+        .text
+        .as_ref()
+        .map(|t| t.effort_levels.iter().map(String::as_str).collect())
+        .unwrap_or_default();
+    if let Err(message) = crate::fields::thinking_fields(body, &levels) {
+        return Err(plan_refusal(&Refused::request(message), field));
+    }
+    let exact_bytes = body.get("logprobs").is_some_and(crate::pyrepr::truthy)
+        && state.engine_info.as_ref().is_some_and(|i| i.logprobs)
+        && state
+            .text
+            .as_ref()
+            .is_some_and(|t| t.tokenizer.token_bytes(0).is_some());
+    let logprobs = if is_chat {
+        crate::fields::probability_options(body, exact_bytes)
+    } else {
+        crate::fields::completion_logprobs(body, exact_bytes)
+    };
+    let logprobs = match logprobs {
+        Ok(count) => count,
+        Err(message) => return Err(plan_refusal(&Refused::request(message), field)),
+    };
+    if let Err(refused) = crate::cache_salt::field(&state.tool_ids, body) {
+        return Err(plan_refusal(&refused, field));
+    }
+    if let Err(refused) = crate::kept_probs::asked(body, logprobs) {
+        return Err(plan_refusal(&refused, field));
+    }
+    let prompt_rows = state
+        .engine_info
+        .as_ref()
+        .is_some_and(|i| i.prompt_logprobs);
+    if let Err(message) = crate::completion_echo::plan(body, !is_chat, head.streamed, prompt_rows) {
+        return Err(plan_refusal(&Refused::request(message), field));
+    }
+    plan_tail(state, is_chat, head)
 }
 
 /// The verdict on `raw` as POST /v1/chat/completions (`is_chat`) or
@@ -124,15 +214,22 @@ fn plan_preflight(state: &AppState, is_chat: bool, raw: &Value) -> Result<Vec<St
 #[must_use]
 pub fn check(state: &AppState, is_chat: bool, raw: &Value) -> Verdict {
     let field = if is_chat { "messages" } else { "prompt" };
-    let streamed = raw.get("stream").is_some_and(crate::pyrepr::truthy);
-    let prompts = match plan_preflight(state, is_chat, raw) {
-        Ok(prompts) => prompts,
+    let head = match plan_preflight(is_chat, raw) {
+        Ok(head) => head,
         Err(verdict) => return verdict,
     };
-    if !prompts.is_empty() {
-        return Verdict::Unchecked(UNCHECKED_PROMPT_LIST.to_string());
-    }
-    if state.cortheon.is_some() && is_chat {
+    let unchecked_list = !head.prompts.is_empty();
+    let unchecked_cortheon = state.cortheon.is_some() && is_chat;
+    if unchecked_list || unchecked_cortheon {
+        // Upstream `request_check.zig:30` calls the whole `openai.plan` before
+        // the prompt-list or Cortheon unchecked verdicts; validate the rest of
+        // the plan's pure-host checks before reporting them unchecked.
+        if let Err(verdict) = plan_unchecked_tail(state, is_chat, &head) {
+            return verdict;
+        }
+        if unchecked_list {
+            return Verdict::Unchecked(UNCHECKED_PROMPT_LIST.to_string());
+        }
         return Verdict::Unchecked(UNCHECKED_CORTHEON.to_string());
     }
     let prepared = if is_chat {
@@ -141,11 +238,16 @@ pub fn check(state: &AppState, is_chat: bool, raw: &Value) -> Verdict {
         crate::chat::prepare_completion_for_check(state, raw)
     };
     match prepared {
-        Ok(prepared) => Verdict::Admitted {
-            prompt_tokens: prepared.prompt_len,
-            max_tokens: prepared.request.max_tokens,
-            may_compact: state.config.compact_at.is_some(),
-        },
+        Ok(prepared) => {
+            if let Err(verdict) = plan_tail(state, is_chat, &head) {
+                return verdict;
+            }
+            Verdict::Admitted {
+                prompt_tokens: prepared.prompt_len,
+                max_tokens: prepared.request.max_tokens,
+                may_compact: state.config.compact_at.is_some(),
+            }
+        }
         Err(mut refused) => {
             let context = refused.kind == Kind::ContextLength;
             if context
@@ -160,7 +262,7 @@ pub fn check(state: &AppState, is_chat: bool, raw: &Value) -> Verdict {
             if refused.kind == Kind::Other {
                 refused.kind = Kind::Server;
             }
-            let streamed_error = context && streamed;
+            let streamed_error = context && head.streamed;
             let status = if streamed_error {
                 200
             } else {
@@ -830,5 +932,205 @@ mod tests {
             }
             other => panic!("expected refusal, got {other:?}"),
         }
+    }
+
+    fn refused_message(verdict: Verdict) -> String {
+        match verdict {
+            Verdict::Refused { body, .. } => body["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            other => panic!("expected refusal, got {other:?}"),
+        }
+    }
+
+    /// Port-added: the pure-host `openai.plan` ordering checks (`openai.zig:121-183`)
+    /// at the `--check-request` dry run: object coercion, modalities, choice
+    /// count, prompt-list parse (only without non-empty messages) and `n > 1`
+    /// with a list precede the late `return_progress`, `cache_salt`,
+    /// `kept_probs`, `completion_echo`, `parallel_tool_calls` and token-stream
+    /// refusals, and the prompt-list/Cortheon unchecked verdicts still validate
+    /// the whole plan first (`request_check.zig:30-33`).
+    #[test]
+    fn plan_ordering_checks_hold_before_and_after_the_unchecked_prompt_list_verdict() {
+        let (state, engine) = state_for("plan-order", 64, 4);
+        let list = json!(["a", "b"]);
+        // choiceCount before prompt_list, and prompt_list before parallel_tool_calls.
+        assert_eq!(
+            refused_message(check(
+                &state,
+                false,
+                &json!({"model": "m", "prompt": list, "n": 0})
+            )),
+            "n must be an integer between 1 and 16"
+        );
+        let many: Vec<String> = (0..65).map(|i| format!("p{i}")).collect();
+        assert_eq!(
+            refused_message(check(
+                &state,
+                false,
+                &json!({
+                    "model": "m",
+                    "prompt": many,
+                    "parallel_tool_calls": "yes"
+                })
+            )),
+            "a prompt list holds at most 64 prompts"
+        );
+        // n > 1 with a prompt list, then streamed return_progress with one.
+        assert_eq!(
+            refused_message(check(
+                &state,
+                false,
+                &json!({"model": "m", "prompt": list, "n": 2})
+            )),
+            "n above 1 cannot be served with a list of prompts"
+        );
+        assert_eq!(
+            refused_message(check(
+                &state,
+                false,
+                &json!({
+                    "model": "m",
+                    "prompt": list,
+                    "stream": true,
+                    "return_progress": true
+                })
+            )),
+            "return_progress cannot be served with n above 1 or a list of prompts"
+        );
+        // parallel_tool_calls is checked before token streams; an invalid
+        // token-stream version refuses before the unchecked verdict.
+        assert_eq!(
+            refused_message(check(
+                &state,
+                false,
+                &json!({
+                    "model": "m",
+                    "prompt": list,
+                    "parallel_tool_calls": "yes",
+                    "stream": true,
+                    "stream_options": {"tensorfold_token_stream_version": 1}
+                })
+            )),
+            "parallel_tool_calls must be a boolean"
+        );
+        assert_eq!(
+            refused_message(check(
+                &state,
+                false,
+                &json!({
+                    "model": "m",
+                    "prompt": list,
+                    "stream": true,
+                    "stream_options": {"tensorfold_token_stream_version": 2}
+                })
+            )),
+            "stream_options.tensorfold_token_stream_version must be the integer 1"
+        );
+        // The plan tail over a prompt list: cache_salt before kept_probs and
+        // completion_echo, grammar before the rest.
+        let salt = refused_message(check(
+            &state,
+            false,
+            &json!({
+                "model": "m",
+                "prompt": list,
+                "cache_salt": "",
+                "kept_probs": "yes",
+                "echo": "yes"
+            }),
+        ));
+        assert!(salt.contains("cache_salt"), "{salt}");
+        assert_eq!(
+            refused_message(check(
+                &state,
+                false,
+                &json!({"model": "m", "prompt": list, "kept_probs": "yes"})
+            )),
+            "kept_probs must be a boolean or null"
+        );
+        assert_eq!(
+            refused_message(check(
+                &state,
+                false,
+                &json!({"model": "m", "prompt": list, "echo": "yes"})
+            )),
+            "echo must be a boolean or null"
+        );
+        let grammar = refused_message(check(
+            &state,
+            false,
+            &json!({
+                "model": "m",
+                "prompt": list,
+                "response_format": {"type": "banana"}
+            }),
+        ));
+        assert!(
+            grammar.contains("response_format type must be"),
+            "{grammar}"
+        );
+        // A completion with non-empty messages is not a prompt list.
+        assert!(matches!(
+            check(
+                &state,
+                false,
+                &json!({
+                    "model": "m",
+                    "messages": [{"role": "user", "content": "x"}],
+                    "prompt": list,
+                    "max_tokens": 2
+                })
+            ),
+            Verdict::Admitted { .. }
+        ));
+        // On the non-list path the prepare-stage grammar refusal still comes
+        // before the late parallel_tool_calls plan tail; a valid body reaches
+        // the late tail refusals without submitting.
+        let grammar_first = refused_message(check(
+            &state,
+            true,
+            &json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "x"}],
+                "response_format": {"type": "banana"},
+                "parallel_tool_calls": "yes"
+            }),
+        ));
+        assert!(
+            grammar_first.contains("response_format type must be"),
+            "{grammar_first}"
+        );
+        assert_eq!(
+            refused_message(check(
+                &state,
+                true,
+                &json!({
+                    "model": "m",
+                    "messages": [{"role": "user", "content": "x"}],
+                    "parallel_tool_calls": "yes"
+                })
+            )),
+            "parallel_tool_calls must be a boolean"
+        );
+        assert_eq!(
+            refused_message(check(
+                &state,
+                true,
+                &json!({
+                    "model": "m",
+                    "messages": [{"role": "user", "content": "x"}],
+                    "stream": true,
+                    "stream_options": {"tensorfold_token_stream_version": 2}
+                })
+            )),
+            "stream_options.tensorfold_token_stream_version must be the integer 1"
+        );
+        assert_eq!(
+            engine.submits.load(Ordering::SeqCst),
+            0,
+            "the dry run never submits"
+        );
     }
 }
