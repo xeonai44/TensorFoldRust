@@ -234,6 +234,14 @@ pub fn host_device_room(max_working_set: u64, allocated: u64, cap: Option<&str>)
     crate::prompt_memory::room(real, used, cap).unwrap_or(0) as u64
 }
 
+/// The device's allocated reading used for host room accounting: a caller's
+/// injected accounting value wins, otherwise the device wrapper's own
+/// `device.allocated` reading (`qwen27_served_helpers.zig:15 room`).
+#[must_use]
+pub fn device_allocated_or(device_allocated: u64, injected: Option<u64>) -> u64 {
+    injected.unwrap_or(device_allocated)
+}
+
 /// The host-supplied accounting inputs `enableCache`'s room/later footprint
 /// reads (`qwen27_served.zig:248-251`, `:499-510`, `:216`): the optional
 /// vision tower's first-use bytes, a drafter/MTP slot ring, a loaded ANE
@@ -1182,6 +1190,10 @@ mod tests {
         assert_eq!(host_device_room(16 << 30, 4 << 30, Some("0")), 0);
         assert_eq!(host_device_room(16 << 30, 20 << 30, None), 0);
         assert_eq!(later_footprint(u64::MAX, 1, 0), None);
+        // The metal device wrapper's allocated reading is the default; an
+        // injected accounting reading still wins.
+        assert_eq!(device_allocated_or(7 << 30, None), 7 << 30);
+        assert_eq!(device_allocated_or(7 << 30, Some(3 << 30)), 3 << 30);
     }
 
     /// Port-added: the room/later accounting of `qwen27_served.zig:216`,

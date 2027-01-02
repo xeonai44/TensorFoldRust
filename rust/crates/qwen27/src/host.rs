@@ -354,13 +354,16 @@ impl Qwen27Host {
         // a drafter ring or MTP slot, the GDN pool's unleased rollback bank,
         // the loaded vision tower's first use and the ANE share's priced
         // cache bytes; the device room subtracts the device's allocated bytes
-        // when a caller supplies them (the metal wrapper has no allocated
-        // reading, so it defaults to 0). The room comes from the device
+        // (the metal wrapper's `Device::allocated` reading unless a caller
+        // injects an accounting value). The room comes from the device
         // working set (the OS footprint reading in cache_fit still counts
         // loaded weights).
         let r = unsafe { &*runner };
         let device = r.device();
-        let allocated = cache.accounting.device_allocated.unwrap_or(0);
+        let allocated = crate::qwen27_served::device_allocated_or(
+            device.allocated(),
+            cache.accounting.device_allocated,
+        );
         let device_room =
             crate::qwen27_served::host_device_room(device.max_working_set(), allocated, None);
         let share_bytes =

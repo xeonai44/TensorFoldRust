@@ -377,12 +377,11 @@ fn host_kv_pages_plan(
 ) -> Result<tensorfold_qwen35::paged::HostPagedConfig, String> {
     let total_ram = tensorfold_qwen27::cache_fit::ram().unwrap_or(0);
     let loaded = tensorfold_qwen27::cache_fit::footprint().unwrap_or(0);
-    let device = model.gpu.device();
-    let room = tensorfold_qwen35::paged::host_plan_room(
-        Some(total_ram),
-        Some(loaded),
-        None,
-        device.max_working_set(),
+    let room = host_kv_pages_room(
+        total_ram,
+        loaded,
+        model.gpu.device().max_working_set(),
+        model.gpu.device().allocated(),
     );
     let (lanes, lanes_fixed) = flags.lanes();
     tensorfold_qwen35::paged::host_paged_config(
@@ -397,6 +396,24 @@ fn host_kv_pages_plan(
         flags.prompt_cache_over_cap,
     )
     .map_err(|why| format!("tensorfold: {why}"))
+}
+
+/// The `--host-kv-pages` room from host RAM, loaded footprint, the device
+/// working set and the device's allocated bytes (`native/qwen35.zig:120-123`
+/// `max(footprint, device.allocated)`).
+#[cfg(target_os = "macos")]
+fn host_kv_pages_room(
+    total_ram: u64,
+    loaded: u64,
+    max_working_set: u64,
+    device_allocated: u64,
+) -> u64 {
+    tensorfold_qwen35::paged::host_plan_room(
+        Some(total_ram),
+        Some(loaded),
+        Some(device_allocated),
+        max_working_set,
+    )
 }
 
 /// The Phase 0 serve path: everything up to the engine open, then the open's refusal.
@@ -2668,4 +2685,18 @@ fn serve_host_kv_pages_flag_plans_the_qwen35_host_paged_flow() {
         "{} streams over {} pages",
         config.plan.lanes, config.plan.pages
     )));
+    // The live device allocation reading feeds the room: a loaded device
+    // report larger than the loaded footprint shrinks it, matching
+    // `native/qwen35.zig:120-123` max(footprint, device.allocated).
+    let room_with_allocated = host_kv_pages_room(total, loaded, 48 * gib, 12 * gib);
+    assert_eq!(
+        room_with_allocated,
+        tensorfold_qwen35::paged::host_plan_room(
+            Some(total),
+            Some(loaded),
+            Some(12 * gib),
+            48 * gib
+        )
+    );
+    assert!(room_with_allocated < room);
 }
