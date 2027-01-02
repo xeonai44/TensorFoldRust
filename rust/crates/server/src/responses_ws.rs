@@ -931,15 +931,21 @@ impl Responder for StateResponder {
                 o.insert("response".into(), Value::Object(in_progress_base));
                 out.push(Value::Object(o));
             }
-            // generate: false — the turn's own checks and prompt count, no engine run
-            let prompt_len = match crate::chat::prepare_with_digest(state, &request.chat, owner) {
-                Ok(prepared) => prepared.prompt_len,
-                Err(refused) => {
-                    forget_parent(core, &body, lane);
-                    drop(gate_held);
-                    return refused_outcome(&refused, "input");
-                }
-            };
+            // generate: false — the turn's own checks and prompt count, no
+            // engine run: upstream `openai_prepare.prepare` plans the chat
+            // body then prepares from the plan (openai_prepare.zig:24).
+            let prompt_len =
+                match crate::openai_plan::plan(state, true, &request.chat, None, false, None)
+                    .and_then(|plan| {
+                        crate::chat::prepare_from_plan(state, &request.chat, &plan, owner, false)
+                    }) {
+                    Ok(prepared) => prepared.prompt_len,
+                    Err(refused) => {
+                        forget_parent(core, &body, lane);
+                        drop(gate_held);
+                        return refused_outcome(&refused, "input");
+                    }
+                };
             let mut final_base = base.clone();
             final_base.insert("status".into(), json!("completed"));
             final_base.insert("output".into(), json!([]));

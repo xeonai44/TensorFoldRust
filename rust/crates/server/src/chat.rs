@@ -3246,9 +3246,11 @@ pub(crate) fn generate_prepared_cancel(
             message
         };
         if failure_code == Some(tensorfold_engine::event::FailureCode::HandoverNotLoaded) {
-            return fail(crate::errors::Refused::other(format!(
-                "handover_not_loaded: {said}"
-            )));
+            return fail(crate::errors::Refused::handover(
+                409,
+                "handover_not_loaded",
+                said,
+            ));
         }
         return fail(crate::errors::Refused::other(said));
     }
@@ -3888,7 +3890,8 @@ pub async fn chat_completions(
 /// deltas — then the last chunk with the finish reason and the usage, and
 /// [DONE]. Upstream: chat.zig's streaming loop over its StreamSink
 /// (chat.zig:380-460).
-type SendError = tokio::sync::mpsc::error::SendError<ChunkOut>;
+#[derive(Debug)]
+pub(crate) struct SendError;
 
 /// The text a stream has sent: Python's `streamed = visible`, grown by its
 /// delta while it only grows. Upstream: `Shown` (chat.zig:281) - the pointer
@@ -3933,9 +3936,61 @@ pub enum ChunkOut {
     Done,
 }
 
+/// Where the bridge writes: a route's channel, or a fanned choice directly
+/// (one worker drains and fans a choice without a channel reader thread).
+enum BridgeOut {
+    Channel(tokio::sync::mpsc::Sender<ChunkOut>),
+    Fan {
+        choice: crate::prompt_list::Choice,
+        last: std::time::Instant,
+        keepalive_every: Option<std::time::Duration>,
+    },
+}
+
+impl BridgeOut {
+    fn send(&mut self, out: ChunkOut) -> Result<(), SendError> {
+        match self {
+            BridgeOut::Channel(sender) => sender.blocking_send(out).map_err(|_| SendError),
+            BridgeOut::Fan { choice, last, .. } => {
+                if let ChunkOut::Chunk(body) = out {
+                    choice.event(Some(body)).map_err(|_| SendError)?;
+                }
+                *last = std::time::Instant::now();
+                Ok(())
+            }
+        }
+    }
+
+    /// Per-choice keepalive after a streamed fan's silence (prompt_list.zig:130).
+    fn keepalive(&mut self) -> Result<(), SendError> {
+        if let BridgeOut::Fan {
+            choice,
+            last,
+            keepalive_every: Some(every),
+        } = self
+        {
+            if last.elapsed() >= *every {
+                choice.keepalive().map_err(|_| SendError)?;
+                *last = std::time::Instant::now();
+            }
+        }
+        Ok(())
+    }
+
+    fn polling(&self) -> bool {
+        matches!(
+            self,
+            BridgeOut::Fan {
+                keepalive_every: Some(_),
+                ..
+            }
+        )
+    }
+}
+
 /// The stream's own state: the filters, the streamer, what went out.
 struct Bridge {
-    sender: tokio::sync::mpsc::Sender<ChunkOut>,
+    out: BridgeOut,
     id: String,
     model: String,
     created: u64,
@@ -4000,14 +4055,14 @@ pub(crate) struct BridgeWarm {
 }
 
 impl Bridge {
-    fn send(&self, body: Value) -> Result<(), SendError> {
-        self.sender.blocking_send(ChunkOut::Chunk(body))
+    fn send(&mut self, body: Value) -> Result<(), SendError> {
+        self.out.send(ChunkOut::Chunk(body))
     }
 
     /// The stream's end: the consumer writes its own last line (the chat
     /// route's [DONE], the Messages route's message_stop).
-    fn done(&self) -> Result<(), SendError> {
-        self.sender.blocking_send(ChunkOut::Done)
+    fn done(&mut self) -> Result<(), SendError> {
+        self.out.send(ChunkOut::Done)
     }
 
     fn chunk(&mut self, mut delta: Value, kind: Option<&str>) -> Result<(), SendError> {
@@ -4542,6 +4597,81 @@ pub(crate) fn bridge_with_warm(
     state: Arc<crate::state::AppState>,
     call_ids: Option<BridgeCallIds>,
 ) -> Result<(), SendError> {
+    bridge_with_warm_out(
+        start,
+        BridgeOut::Channel(sender),
+        id,
+        model,
+        created,
+        text,
+        tools,
+        policy,
+        is_chat,
+        separate_usage,
+        warm,
+        state,
+        call_ids,
+    )
+}
+
+/// A fanned choice's bridge: the same streaming loop writing straight into
+/// the choice under the fan lock (upstream's one Run.stream per choice,
+/// `choices.zig:38` / `prompt_list.zig:141`), with optional per-choice
+/// keepalive on silence.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bridge_to_choice(
+    start: StreamStart,
+    choice: crate::prompt_list::Choice,
+    keepalive_every: Option<std::time::Duration>,
+    id: String,
+    model: String,
+    created: u64,
+    text: Arc<crate::Text>,
+    tools: Vec<Value>,
+    policy: crate::tool_stream::Policy,
+    is_chat: bool,
+    separate_usage: bool,
+    warm: Option<BridgeWarm>,
+    state: Arc<crate::state::AppState>,
+    call_ids: Option<BridgeCallIds>,
+) -> Result<(), SendError> {
+    bridge_with_warm_out(
+        start,
+        BridgeOut::Fan {
+            choice,
+            last: std::time::Instant::now(),
+            keepalive_every,
+        },
+        id,
+        model,
+        created,
+        text,
+        tools,
+        policy,
+        is_chat,
+        separate_usage,
+        warm,
+        state,
+        call_ids,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bridge_with_warm_out(
+    start: StreamStart,
+    out: BridgeOut,
+    id: String,
+    model: String,
+    created: u64,
+    text: Arc<crate::Text>,
+    tools: Vec<Value>,
+    policy: crate::tool_stream::Policy,
+    is_chat: bool,
+    separate_usage: bool,
+    warm: Option<BridgeWarm>,
+    state: Arc<crate::state::AppState>,
+    call_ids: Option<BridgeCallIds>,
+) -> Result<(), SendError> {
     let StreamStart {
         id: request_id,
         receiver,
@@ -4567,7 +4697,7 @@ pub(crate) fn bridge_with_warm(
     let mut receiver = receiver;
     let result = bridge_inner(
         &mut receiver,
-        sender,
+        out,
         id,
         model,
         created,
@@ -4620,7 +4750,7 @@ pub(crate) fn bridge_with_warm(
 #[allow(clippy::too_many_arguments)]
 fn bridge_inner(
     receiver: &mut tokio::sync::mpsc::UnboundedReceiver<StreamEvent>,
-    sender: tokio::sync::mpsc::Sender<ChunkOut>,
+    out: BridgeOut,
     id: String,
     model: String,
     created: u64,
@@ -4651,7 +4781,7 @@ fn bridge_inner(
 ) -> Result<(), SendError> {
     let has_tools = !tools.is_empty();
     let mut b = Bridge {
-        sender,
+        out,
         id,
         model,
         created,
@@ -4695,7 +4825,22 @@ fn bridge_inner(
     if !has_tools && is_chat {
         b.chunk(json!({"role": "assistant"}), None)?;
     }
-    while let Some(event) = receiver.blocking_recv() {
+    loop {
+        let event = if b.out.polling() {
+            loop {
+                match receiver.try_recv() {
+                    Ok(event) => break Some(event),
+                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                        b.out.keepalive()?;
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break None,
+                }
+            }
+        } else {
+            receiver.blocking_recv()
+        };
+        let Some(event) = event else { break };
         match event {
             StreamEvent::Prefilled(_) => {
                 b.prefilled = Some(std::time::Instant::now());

@@ -130,6 +130,18 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/v1/messages", post(crate::anthropic::messages))
         .route("/v1/messages/count_tokens", post(crate::anthropic::count_tokens))
+        .route(
+            crate::handover_routes::DELETE_PATH,
+            post(crate::handover_routes::create).delete(crate::handover_routes::delete),
+        )
+        .route(
+            "/v1/imprint/export",
+            post(crate::handover_routes::export_state),
+        )
+        .route(
+            "/v1/imprint/import",
+            post(crate::handover_routes::import_state),
+        )
         .route("/v1/audio/speech", post(crate::speech_route::speech))
         .route("/ocr", post(crate::ocr::route::post))
         .route("/v1/ocr", post(crate::ocr::route::post))

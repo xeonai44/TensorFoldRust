@@ -7,7 +7,19 @@
 
 use crate::errors::Refused;
 use crate::handover::{self, Checked, Registry};
-use serde_json::{json, Map, Value};
+use crate::state::AppState;
+use axum::extract::{OriginalUri, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::{Map, Value, json};
+use std::sync::Arc;
+use tensorfold_lanes::rows_ask::{Ask, Op, Queued};
+
+/// An answer comes from the engine thread between rounds; a long prompt pass
+/// can hold it this long.
+///
+/// Upstream: `handover_routes.zig:17  const wait_ms`.
+pub const WAIT_MS: u32 = 10 * 60 * 1000;
 
 /// Upstream: `handover_routes.zig:20  pub const Route`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,12 +126,7 @@ pub fn parse_pair(v: &Value) -> Result<Pair, Refused> {
 /// `scopeOf` does.
 ///
 /// Upstream: `handover_routes.zig:42  pub fn scopeOf`.
-pub fn scope_of(
-    registry: &Registry,
-    enabled: bool,
-    v: &Value,
-    now: i128,
-) -> Result<u64, Problem> {
+pub fn scope_of(registry: &Registry, enabled: bool, v: &Value, now: i128) -> Result<u64, Problem> {
     if !enabled {
         return Ok(0);
     }
@@ -210,40 +217,65 @@ pub enum EngineError {
 ///
 /// Upstream: `handover_routes.zig:231  fn refuseErr`.
 pub fn refuse_error(err: EngineError, detail: &str) -> Problem {
-    let (status, code, message) = match err {
-        EngineError::HandoverNotFound => (404, "handover_not_found", "no bundle for this handover here"),
-        EngineError::HandoverDenied => (
+    let name = match err {
+        EngineError::HandoverNotFound => "HandoverNotFound",
+        EngineError::HandoverDenied => "HandoverDenied",
+        EngineError::HandoverForeignBuild => "HandoverForeignBuild",
+        EngineError::HandoverCorrupt => "HandoverCorrupt",
+        EngineError::HandoverPromptDiffers => "HandoverPromptDiffers",
+        EngineError::HandoverNoState => "HandoverNoState",
+        EngineError::HandoverNoRoom => "HandoverNoRoom",
+        EngineError::HandoverScopes => "HandoverScopes",
+        EngineError::HandoverUnsupported => "HandoverUnsupported",
+        EngineError::HandoverNoDisk => "HandoverNoDisk",
+        EngineError::Other(name) => name,
+    };
+    engine_refusal(name, detail)
+}
+
+/// The runtime error name and detail an engine ask answers, mapped as
+/// `refuseErr` maps Zig's error set.
+///
+/// Upstream: `handover_routes.zig:231  fn refuseErr`.
+pub fn engine_refusal(name: &str, detail: &str) -> Problem {
+    let (status, code, message) = match name {
+        "HandoverNotFound" => (
+            404,
+            "handover_not_found",
+            "no bundle for this handover here",
+        ),
+        "HandoverDenied" => (
             403,
             "handover_denied",
             "this handover's id and token reach no scope here",
         ),
-        EngineError::HandoverForeignBuild => (
+        "HandoverForeignBuild" => (
             409,
             "handover_foreign_build",
             "the bundle was made by another build or model",
         ),
-        EngineError::HandoverCorrupt => (422, "handover_corrupt", "the bundle failed its check"),
-        EngineError::HandoverPromptDiffers => (
+        "HandoverCorrupt" => (422, "handover_corrupt", "the bundle failed its check"),
+        "HandoverPromptDiffers" => (
             422,
             "handover_corrupt",
             "the bundle's state is not a prefix of this prompt",
         ),
-        EngineError::HandoverNoState => (
+        "HandoverNoState" => (
             404,
             "handover_no_state",
             "this handover's scope holds no state for this prompt",
         ),
-        EngineError::HandoverNoRoom | EngineError::HandoverScopes => (
+        "HandoverNoRoom" | "HandoverScopes" => (
             503,
             "handover_no_room",
             "no room for another handover scope or state",
         ),
-        EngineError::HandoverUnsupported | EngineError::HandoverNoDisk => (
+        "HandoverUnsupported" | "HandoverNoDisk" => (
             501,
             "handover_unsupported",
             "this engine keeps no prompt states it can hand over",
         ),
-        EngineError::Other(name) => (500, "handover_failed", name),
+        other => (500, "handover_failed", other),
     };
     let message = if detail.is_empty() {
         message.to_string()
@@ -263,6 +295,377 @@ pub fn refuse_error(err: EngineError, detail: &str) -> Problem {
 /// Upstream: `handover_routes.zig:254  fn refuseCx`.
 pub fn refuse_body(refused: &Refused) -> Value {
     crate::errors::wrap_error(crate::errors::error_body(refused, "messages"))
+}
+
+/// The time a handover route reads (upstream `nowNs`: the real clock).
+fn now_ns() -> i128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as i128)
+        .unwrap_or(0)
+}
+
+/// A route refusal in `handover_routes.zig:248`'s `refuse` shape:
+/// `{"error": {"message", "code"}}`.
+fn refuse_value(status: u16, code: &str, message: &str) -> Response {
+    reply(status, json!({"error": {"message": message, "code": code}}))
+}
+
+fn problem_response(p: &Problem) -> Response {
+    reply(
+        p.status,
+        json!({"error": {"message": p.message, "code": p.code}}),
+    )
+}
+
+fn refused_response(refused: &Refused) -> Response {
+    let status = refused.status();
+    let body = crate::errors::wrap_error(crate::errors::error_body(refused, "messages"));
+    reply(status, body)
+}
+
+fn reply(status: u16, body: Value) -> Response {
+    (
+        StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        crate::json_write::PythonJson(body),
+    )
+        .into_response()
+}
+
+/// A route body as `readJson` reads it: empty is `{}`; malformed JSON is the
+/// request-scoped parse refusal.
+fn read_json(bytes: &[u8]) -> Result<Value, Refused> {
+    let raw: &[u8] = if bytes.is_empty() { b"{}" } else { bytes };
+    crate::json_parse::parse(raw).map_err(Refused::other)
+}
+
+/// The 32-byte detail buffer's NUL-terminated text.
+fn detail_text(detail: &[u8]) -> &str {
+    let end = detail.iter().position(|&b| b == 0).unwrap_or(detail.len());
+    std::str::from_utf8(&detail[..end]).unwrap_or("")
+}
+
+fn queue_ask(state: &AppState, queued: &Queued, wait_ms: u32) -> Option<Response> {
+    let submitted = state
+        .engine
+        .as_ref()
+        .is_some_and(|engine| engine.imprint(Box::new(queued.clone())));
+    if !submitted {
+        return Some(refuse_value(
+            501,
+            "handover_unsupported",
+            "this engine keeps no prompt states it can hand over",
+        ));
+    }
+    if !queued.wait(wait_ms) {
+        return Some(refuse_value(
+            503,
+            "handover_unanswered",
+            "the engine did not answer in time",
+        ));
+    }
+    None
+}
+
+/// Scopes whose time ran out: their stores and bundles dropped on the engine.
+///
+/// Upstream: `handover_routes.zig:182  fn sweep`.
+fn sweep(state: &AppState, now: i128) {
+    let mut gone = Vec::new();
+    state.handovers.expire(now, &mut gone);
+    for scope in gone {
+        let mut ask = Ask::new(Op::ScopeDrop);
+        ask.scope = scope;
+        let queued = Queued::new(ask);
+        let submitted = state
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.imprint(Box::new(queued.clone())));
+        if submitted {
+            let _ = queued.wait(WAIT_MS);
+        }
+    }
+}
+
+/// One chat request checked as `/v1/imprint`'s `chatInput` checks it (one
+/// reply, then plan, then prepare): the handover routes export/import a
+/// request's rendered prompt without running it.
+fn prepare_chat(state: &AppState, body: &Value) -> Result<crate::chat::Prepared, Refused> {
+    if body.is_object() {
+        crate::fields::single_choice(body).map_err(Refused::request)?;
+    }
+    let plan = crate::openai_plan::plan(state, true, body, None, false, None)?;
+    crate::chat::prepare_from_plan(state, body, &plan, None, false)
+}
+
+/// A pair's id and token hex spellings, the digest and the request slices an
+/// export/import ask carries.
+fn ask_for(op: Op, scope: u64, pair: &Pair, prepared: &crate::chat::Prepared) -> Ask {
+    let mut ask = Ask::new(op);
+    ask.scope = scope;
+    ask.id_hex = handover::hex(&pair.id);
+    ask.token_sha256 = handover::hex(&handover::digest_of(pair.token));
+    ask.prompt = prepared.request.prompt.to_vec();
+    ask.starts = prepared.request.chunks.to_vec();
+    ask.spans = prepared
+        .request
+        .decode_spans
+        .iter()
+        .map(|span| [span.start, span.end])
+        .collect();
+    ask
+}
+
+/// Keeps an imported id unless the import succeeded or proved the token
+/// before failing: `defer if (!keep and !existed) drop`.
+///
+/// Upstream: `handover_routes.zig:159-162`.
+struct ImportKeep<'a> {
+    registry: &'a Registry,
+    pair: Pair,
+    existed: bool,
+    keep: bool,
+}
+
+impl Drop for ImportKeep<'_> {
+    fn drop(&mut self) {
+        if !self.keep && !self.existed {
+            let _ = Registry::drop(self.registry, self.pair.id, self.pair.token);
+        }
+    }
+}
+
+/// POST /v1/imprint/handover: make a scope and ask the engine to open it.
+///
+/// Upstream: `handover_routes.zig:95  fn create`.
+pub async fn create(
+    State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if !state.config.handover {
+        return crate::routes::unknown(uri.path());
+    }
+    let owner = state.auth.key_digest(&headers);
+    let gate = crate::request_gate::enter(
+        &state,
+        owner,
+        crate::load_ledger::RouteGroup::Other,
+        crate::request_gate::RouteKind::default(),
+    );
+    if let Some(refusal) = gate.refusal.clone() {
+        return crate::request_gate::refuse_response(refusal, false);
+    }
+    let _gate = gate.held;
+    let now = now_ns();
+    sweep(&state, now);
+    let made = state.handovers.make(now);
+    let mut ask = Ask::new(Op::ScopeOpen);
+    ask.scope = made.scope;
+    ask.id_hex = handover::hex(&made.id);
+    let queued = Queued::new(ask);
+    if let Some(response) = queue_ask(&state, &queued, WAIT_MS) {
+        let _ = Registry::drop(&state.handovers, made.id, made.token);
+        return response;
+    }
+    let (failed, detail) = {
+        let ask = queued.lock();
+        (ask.failed.clone(), ask.detail)
+    };
+    if let Some(name) = failed {
+        let _ = Registry::drop(&state.handovers, made.id, made.token);
+        let problem = engine_refusal(&name, detail_text(&detail));
+        return problem_response(&problem);
+    }
+    reply(200, plan_create(made))
+}
+
+/// DELETE /v1/imprint/handover: the scope, its store and its bundle
+/// forgotten.
+///
+/// Upstream: `handover_routes.zig:78  fn delete`.
+pub async fn delete(
+    State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
+    body: axum::body::Bytes,
+) -> Response {
+    if !state.config.handover {
+        return crate::routes::unknown(uri.path());
+    }
+    let body = match read_json(&body) {
+        Ok(v) => v,
+        Err(refused) => return refused_response(&refused),
+    };
+    let pair = match parse_pair(&body) {
+        Ok(p) => p,
+        Err(refused) => return refused_response(&refused),
+    };
+    let scope = match Registry::drop(&state.handovers, pair.id, pair.token) {
+        Checked::Scope(scope) => scope,
+        Checked::Refused(r) => return problem_response(&Problem::from_registry(r)),
+    };
+    let mut ask = Ask::new(Op::ScopeDrop);
+    ask.scope = scope;
+    ask.id_hex = handover::hex(&pair.id);
+    let queued = Queued::new(ask);
+    if let Some(response) = queue_ask(&state, &queued, WAIT_MS) {
+        return response;
+    }
+    reply(200, plan_delete())
+}
+
+/// POST /v1/imprint/export: a prepared chat body's longest kept state in its
+/// handover scope written into a bundle.
+///
+/// Upstream: `handover_routes.zig:121  fn exportState`.
+pub async fn export_state(
+    State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !state.config.handover {
+        return crate::routes::unknown(uri.path());
+    }
+    let owner = state.auth.key_digest(&headers);
+    let gate = crate::request_gate::enter(
+        &state,
+        owner,
+        crate::load_ledger::RouteGroup::Other,
+        crate::request_gate::RouteKind::default(),
+    );
+    if let Some(refusal) = gate.refusal.clone() {
+        return crate::request_gate::refuse_response(refusal, false);
+    }
+    let _gate = gate.held;
+    sweep(&state, now_ns());
+    let body = match read_json(&body) {
+        Ok(v) => v,
+        Err(refused) => return refused_response(&refused),
+    };
+    let Some(hv) = body.get("handover") else {
+        return refuse_value(
+            400,
+            "handover_required",
+            "an export names its handover: \"handover\": {\"id\", \"token\"}",
+        );
+    };
+    let pair = match parse_pair(hv) {
+        Ok(p) => p,
+        Err(refused) => return refused_response(&refused),
+    };
+    let prepared = match prepare_chat(&state, &body) {
+        Ok(p) => p,
+        Err(refused) => return refused_response(&refused),
+    };
+    let mut ask = ask_for(Op::ExportState, prepared.request.scope, &pair, &prepared);
+    let (now_ms, expires_ms) = export_times(now_ns());
+    ask.now_ms = now_ms;
+    ask.expires_ms = expires_ms;
+    drop(prepared);
+    let queued = Queued::new(ask);
+    if let Some(response) = queue_ask(&state, &queued, WAIT_MS) {
+        return response;
+    }
+    let (failed, detail, at, identity) = {
+        let ask = queued.lock();
+        (ask.failed.clone(), ask.detail, ask.at, ask.identity)
+    };
+    if let Some(name) = failed {
+        let problem = engine_refusal(&name, detail_text(&detail));
+        return problem_response(&problem);
+    }
+    reply(200, plan_export(pair.id, u64::from(at), identity))
+}
+
+/// POST /v1/imprint/import: adopt the pair, prepare the chat body without
+/// its handover field, and ask the engine to import the checked bundle.
+///
+/// Upstream: `handover_routes.zig:147  fn importState`.
+pub async fn import_state(
+    State(state): State<Arc<AppState>>,
+    OriginalUri(uri): OriginalUri,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !state.config.handover {
+        return crate::routes::unknown(uri.path());
+    }
+    let owner = state.auth.key_digest(&headers);
+    let gate = crate::request_gate::enter(
+        &state,
+        owner,
+        crate::load_ledger::RouteGroup::Other,
+        crate::request_gate::RouteKind::default(),
+    );
+    if let Some(refusal) = gate.refusal.clone() {
+        return crate::request_gate::refuse_response(refusal, false);
+    }
+    let _gate = gate.held;
+    sweep(&state, now_ns());
+    let mut body = match read_json(&body) {
+        Ok(v) => v,
+        Err(refused) => return refused_response(&refused),
+    };
+    let Some(hv) = body.get("handover") else {
+        return refuse_value(
+            400,
+            "handover_required",
+            "an import names its handover: \"handover\": {\"id\", \"token\"}",
+        );
+    };
+    let pair = match parse_pair(hv) {
+        Ok(p) => p,
+        Err(refused) => return refused_response(&refused),
+    };
+    if let Some(obj) = body.as_object_mut() {
+        obj.remove("handover"); // this server may not know the id yet: the import adopts it
+    }
+    let now = now_ns();
+    let existed = matches!(
+        state.handovers.check(pair.id, pair.token, now),
+        Checked::Scope(_)
+    );
+    let scope = match state
+        .handovers
+        .adopt(pair.id, handover::digest_of(pair.token), now)
+    {
+        Ok(scope) => scope,
+        Err(handover::HandoverIdTaken) => {
+            return refuse_value(
+                403,
+                "handover_denied",
+                "this handover's id and token reach no scope here",
+            );
+        }
+    };
+    let mut keep = ImportKeep {
+        registry: &state.handovers,
+        pair,
+        existed,
+        keep: false,
+    };
+    let prepared = match prepare_chat(&state, &body) {
+        Ok(p) => p,
+        Err(refused) => return refused_response(&refused),
+    };
+    let mut ask = ask_for(Op::ImportState, scope, &pair, &prepared);
+    ask.now_ms = (now / 1_000_000) as i64;
+    drop(prepared);
+    let queued = Queued::new(ask);
+    if let Some(response) = queue_ask(&state, &queued, WAIT_MS) {
+        return response;
+    }
+    let (failed, detail, at, proven) = {
+        let ask = queued.lock();
+        (ask.failed.clone(), ask.detail, ask.at, ask.proven)
+    };
+    keep.keep = failed.is_none() || proven;
+    if let Some(name) = failed {
+        let problem = engine_refusal(&name, detail_text(&detail));
+        return problem_response(&problem);
+    }
+    reply(200, plan_import(pair.id, u64::from(at)))
 }
 
 #[cfg(test)]
@@ -292,7 +695,10 @@ mod tests {
         assert_eq!(handover::hex(&pair.token), token);
 
         for (body, message) in [
-            (json!(null), "handover must be an object with \"id\" and \"token\""),
+            (
+                json!(null),
+                "handover must be an object with \"id\" and \"token\"",
+            ),
             (json!({"token": token}), "handover.id is required"),
             (json!({"id": id}), "handover.token is required"),
             (
