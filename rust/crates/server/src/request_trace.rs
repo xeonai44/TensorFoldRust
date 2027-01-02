@@ -360,6 +360,13 @@ impl Trace {
         }
     }
 
+    /// Keepalive bytes sent while the stream is silent.
+    ///
+    /// Upstream: `Trace.keepalive` (request_trace.zig:318).
+    pub fn keepalive(&mut self) {
+        self.keep(b": keepalive\n\n");
+    }
+
     /// One whole reply; a status of 400 and up records its fixed error text.
     ///
     /// Upstream: `Trace.reply`.

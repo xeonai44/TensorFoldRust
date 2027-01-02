@@ -831,20 +831,14 @@ async fn route_envelope_two_keys_list_completions_never_resume_each_other_whole_
                         continue;
                     }
                     let event: Value = serde_json::from_str(data).unwrap();
-                    assert!(
-                        event["object"] == json!("text_completion")
-                            || event["object"] == json!("chat.completion.chunk"),
-                        "{event}"
-                    );
+                    assert_eq!(event["object"], json!("text_completion"), "{event}");
                     let choices = event["choices"].as_array().cloned().unwrap_or_default();
                     if choices.is_empty() {
                         continue;
                     }
                     let index = choices[0]["index"].as_u64().unwrap_or(99) as usize;
                     assert!(index < 2, "{event}");
-                    if choices[0]["text"] == json!("x")
-                        || choices[0]["delta"]["content"] == json!("x")
-                    {
+                    if choices[0]["text"] == json!("x") {
                         saw[index] = true;
                     }
                     if !choices[0]["finish_reason"].is_null() {

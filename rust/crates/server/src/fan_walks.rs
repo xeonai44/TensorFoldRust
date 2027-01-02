@@ -1,9 +1,9 @@
 //! Mirrored host route walks for the prompt-list and choice fans:
 //! `zig/src/server/prompt_list_test.zig` (8 walks) and
-//! `zig/src/server/choices_test.zig` (7 of 8; the streamed tool-call id walk
-//! stays with the ids seam). Drives the authenticated-less axum routes over a
-//! byte tokenizer and a tiny in-process engine, mirroring upstream's fake
-//! `Server`/`Conn`/`Capture` harness.
+//! `zig/src/server/choices_test.zig` (8 of 8; the streamed tool-call id walk
+//! mirrors `openai_calls.streamed`). Drives the authenticated-less axum routes
+//! over a byte tokenizer and a tiny in-process engine, mirroring upstream's
+//! fake `Server`/`Conn`/`Capture` harness.
 
 use crate::state::{AppState, Text};
 use axum::body::Body;
@@ -390,14 +390,16 @@ async fn prompt_list_stream_one_head_indexed_chunks_one_usage_one_done() {
             assert_eq!(e["usage"]["completion_tokens"], json!(6));
             continue;
         }
+        assert_eq!(e["object"], json!("text_completion"), "{e}");
         let i = l[0]["index"].as_u64().unwrap() as usize;
         assert!(i < 3 && !finished[i]);
         if let Some(t) = l[0]["text"].as_str() {
             texts[i].push_str(t);
         }
-        if let Some(t) = l[0]["delta"]["content"].as_str() {
-            texts[i].push_str(t);
-        }
+        assert!(
+            l[0].get("delta").is_none(),
+            "completion chunks carry text: {e}"
+        );
         if l[0]["finish_reason"].is_null() {
             continue;
         }
@@ -816,4 +818,289 @@ async fn choices_under_cortheon_chat_refused_by_name_completion_served() {
         post_json(state, serve_choices_extra(json!({"n": 2, "prompt": [0]}))).await;
     assert_eq!(status, 200, "{reply}");
     assert_eq!(reply["choices"].as_array().unwrap().len(), 2);
+}
+
+/// Mirrors `choices_test.zig:267  test "n choices: a streamed call's id is its own choice's, and choice 0's is the single reply's"`.
+#[test]
+fn choices_streamed_call_id_is_its_own_choices_and_choice_0_is_the_single_replys() {
+    use crate::ids::{Calls, Key, TEST_KEY_TEXT};
+    let key = Key::of(TEST_KEY_TEXT.as_bytes());
+    let body = json!({"messages": [{"role": "user", "content": "x"}]});
+    for i in [0u32, 1, 15] {
+        let mut ids = Calls::new(&key, body.clone());
+        let mut delta = json!({"tool_calls": [{"index": 0, "id": ""}, {"index": 1, "id": ""}]});
+        crate::openai_calls::streamed(&mut delta, &mut ids, i);
+        for (at, c) in delta["tool_calls"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(c["id"], json!(ids.id(i, at as u64)));
+        }
+    }
+}
+
+/// Upstream: `choices.zig:49 warm = i == 0` and `openai.zig:370 warmNext`:
+/// a chat choice fan runs the choice-0 warm prefill pass once, whole and
+/// streamed, after the choice replies.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn choices_chat_fan_runs_choice_0_warm_prefill_once_whole_and_streamed() {
+    struct WarmEngine {
+        saw: Mutex<Vec<(bool, u32, Vec<u32>)>>,
+    }
+    impl Engine for WarmEngine {
+        fn info(&self) -> Info {
+            Info {
+                context_window: 4096,
+                warm_turns: true,
+                ..Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: Id,
+            request: Box<EngineRequest<'static>>,
+            mut sink: Box<dyn EventSink + Send>,
+        ) -> Result<(), SubmitError> {
+            self.saw.lock().unwrap().push((
+                request.background,
+                request.max_tokens,
+                request.prompt.to_vec(),
+            ));
+            sink.event(id, Event::Prefilled(0));
+            sink.event(id, Event::Tokens(&[b'K' as u32]));
+            sink.event(
+                id,
+                Event::Finished(Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+        fn cancel(&self, _id: Id) {}
+        fn status(&self, _tokens: &mut [u32]) -> Status {
+            Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+    for streamed in [false, true] {
+        let engine = Arc::new(WarmEngine {
+            saw: Mutex::new(Vec::new()),
+        });
+        let state = make_state(
+            if streamed {
+                "choices-warm-stream"
+            } else {
+                "choices-warm-whole"
+            },
+            engine.clone(),
+            base_config(),
+        );
+        let (status, _) = post_chat(
+            state,
+            json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "x"}],
+                "max_tokens": 4,
+                "n": 3,
+                "stream": streamed,
+            }),
+        )
+        .await;
+        assert_eq!(status, 200, "streamed={streamed}");
+        let saw = engine.saw.lock().unwrap();
+        assert_eq!(saw.len(), 4, "three choices and one warm pass: {saw:?}");
+        let warm: Vec<_> = saw
+            .iter()
+            .filter(|(background, _, _)| *background)
+            .collect();
+        assert_eq!(warm.len(), 1, "only choice 0 warms next turn");
+        assert_eq!(warm[0].1, 0, "the warm pass is prompt-only");
+        assert!(
+            warm[0].2.contains(&(b'K' as u32)),
+            "the warm prompt carries choice 0's reply"
+        );
+    }
+}
+
+/// Upstream: `choices.zig:47` each choice is its own Run, so `Run.whole`'s
+/// compact-aware `chat.run` compacts each choice when the server compacts
+/// (`openai.zig:364`, `chat.zig:458`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn choices_chat_fan_whole_compacts_each_choice_when_configured() {
+    struct OkEngine {
+        prompts: Mutex<Vec<Vec<u8>>>,
+    }
+    impl Engine for OkEngine {
+        fn info(&self) -> Info {
+            Info {
+                context_window: 2000,
+                ..Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: Id,
+            request: Box<EngineRequest<'static>>,
+            mut sink: Box<dyn EventSink + Send>,
+        ) -> Result<(), SubmitError> {
+            self.prompts
+                .lock()
+                .unwrap()
+                .push(request.prompt.iter().map(|&t| t as u8).collect());
+            sink.event(id, Event::Prefilled(0));
+            sink.event(id, Event::Tokens(&[b'O' as u32, b'K' as u32]));
+            sink.event(
+                id,
+                Event::Finished(Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            Ok(())
+        }
+        fn cancel(&self, _id: Id) {}
+        fn status(&self, _tokens: &mut [u32]) -> Status {
+            Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+    let engine = Arc::new(OkEngine {
+        prompts: Mutex::new(Vec::new()),
+    });
+    let mut config = base_config();
+    config.compact_at = Some(crate::CompactAt::Fraction(0.5));
+    config.compact_keep = Some(8);
+    config.default_max_tokens = 8;
+    let state = make_state("choices-compact-whole", engine.clone(), config);
+    let big = format!("BIG-{}", "x".repeat(1200));
+    let (status, reply) = post_chat(
+        state,
+        json!({
+            "model": "m",
+            "messages": [
+                {"role": "user", "content": big},
+                {"role": "user", "content": "TAIL"}
+            ],
+            "max_tokens": 8,
+            "temperature": 0,
+            "n": 2,
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{reply}");
+    let choices = reply["choices"].as_array().unwrap();
+    assert_eq!(choices.len(), 2);
+    for c in choices {
+        assert!(
+            c["tensorfold"].get("compaction").is_some(),
+            "each choice carries its compaction stamp: {c}"
+        );
+    }
+    let prompts = engine.prompts.lock().unwrap();
+    assert!(
+        prompts
+            .iter()
+            .any(|p| p.windows(23).any(|w| w == b"Rewrite the memory note")),
+        "the summarizer ran for the choices"
+    );
+}
+
+/// Port-added: a streamed fan's silent choices receive per-choice keepalive
+/// comments through the fan lock after the head opens (`prompt_list.zig:130`,
+/// `openai.zig:529`), and completion chunks are text_completion throughout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn choices_streamed_fan_sends_per_choice_keepalive_comments() {
+    /// Sends its keeper token after a short post-submit silence, so the
+    /// choice's stream is open and silent long enough to beat.
+    struct SlowEngine;
+    impl Engine for SlowEngine {
+        fn info(&self) -> Info {
+            Info {
+                context_window: 4096,
+                ..Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: Id,
+            request: Box<EngineRequest<'static>>,
+            mut sink: Box<dyn EventSink + Send>,
+        ) -> Result<(), SubmitError> {
+            let tok = request.prompt.first().copied().unwrap_or(0);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                sink.event(id, Event::Prefilled(0));
+                sink.event(id, Event::Tokens(&[tok]));
+                sink.event(
+                    id,
+                    Event::Finished(Finished {
+                        reason: Reason::Stop,
+                        stats: Stats::default(),
+                        message: String::new(),
+                        failure_code: None,
+                    }),
+                );
+            });
+            Ok(())
+        }
+        fn cancel(&self, _id: Id) {}
+        fn status(&self, _tokens: &mut [u32]) -> Status {
+            Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+    let engine: Arc<dyn Engine> = Arc::new(SlowEngine);
+    let mut config = base_config();
+    config.sse_keepalive_s = 0.01;
+    let state = make_state("choices-keepalive", engine, config);
+    let app = crate::routes::router(state);
+    let body = json!({
+        "model": "m",
+        "prompt": [0],
+        "max_tokens": 4,
+        "n": 2,
+        "stream": true,
+    });
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/completions")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains(": keepalive"),
+        "a silent choice streamed a keepalive comment: {text}"
+    );
+    for line in text.lines() {
+        let Some(data) = line.strip_prefix("data: ") else {
+            continue;
+        };
+        if data == "[DONE]" {
+            continue;
+        }
+        let event: Value = serde_json::from_str(data).unwrap();
+        assert_eq!(event["object"], json!("text_completion"), "{event}");
+        let choices = event["choices"].as_array().cloned().unwrap_or_default();
+        if !choices.is_empty() {
+            assert!(choices[0].get("delta").is_none(), "{event}");
+        }
+    }
 }

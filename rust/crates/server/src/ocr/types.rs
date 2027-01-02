@@ -192,6 +192,8 @@ mod tests {
             let refused = Refused {
                 kind,
                 message: text.clone(),
+                code: None,
+                handover_status: None,
             };
             let mut fault = Fault::default();
             assert_eq!(

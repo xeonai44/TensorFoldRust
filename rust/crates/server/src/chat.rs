@@ -1767,6 +1767,7 @@ pub(crate) fn prepare(state: &AppState, raw: &Value) -> Result<Prepared, crate::
 
 /// `prepare` for `serve --check-request`: the request log stays untouched
 /// (upstream `request_check.zig:31`'s `skip_request_log = true`).
+#[cfg(test)]
 pub(crate) fn prepare_for_check(
     state: &AppState,
     raw: &Value,
@@ -2093,7 +2094,249 @@ fn prepare_messages_with(
         false,
         false,
         salt,
+        0,
     )
+}
+
+/// `prepare` over a body already validated by `openai_plan::plan`: the
+/// route's plan-stage checks (numbers, messages, deferred/active tools,
+/// logprobs, thinking, prefill, grammar, fields) are not repeated; the plan's
+/// resolved messages, tools, fields, prefill, scope and salt feed the render.
+pub(crate) fn prepare_from_plan(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+    key_digest: Option<[u8; 32]>,
+    skip_request_log: bool,
+) -> Result<Prepared, crate::errors::Refused> {
+    let received = std::time::Instant::now();
+    let Some(text) = state.text.as_ref() else {
+        return Err(crate::errors::Refused::request(state.engineless_problem.clone()));
+    };
+    if state.engine.is_none() {
+        return Err(crate::errors::Refused::request(state.engineless_problem.clone()));
+    }
+    let body = &plan.body;
+    if !skip_request_log && !state.config.request_log_replies {
+        if let Some(path) = &state.config.request_log {
+            crate::request_log::append(path, body, crate::request_log::FILE_LIMIT);
+        }
+    }
+    let salt = crate::cache_salt::of_request(
+        &state.tool_ids,
+        state.config.cache_salt_per_key,
+        plan.cache_salt,
+        key_digest,
+    );
+    let normalized_owned: Vec<Value> = plan
+        .messages
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let messages: &[Value] = &normalized_owned;
+    let active_tools = plan.tools.clone();
+    let logprobs_count = plan.logprobs;
+    if logprobs_count.is_some()
+        && (body.get("stream").is_some_and(crate::pyrepr::truthy)
+            || !active_tools.is_empty()
+            || body.get("stop").is_some_and(crate::pyrepr::truthy)
+            || body.get("thinking_budget").is_some_and(crate::pyrepr::truthy)
+            || crate::grammar::FIELDS
+                .iter()
+                .any(|k| body.get(k).is_some_and(crate::pyrepr::truthy)))
+    {
+        return Err(crate::errors::Refused::request(
+            "logprobs support nonstreamed chat without tools, stop strings, structured output or a thinking budget",
+        ));
+    }
+    let levels: Vec<&str> = text.effort_levels.iter().map(String::as_str).collect();
+    let thinking_opts = &plan.thinking;
+    let prefill = plan.prefill;
+    let thinking = thinking_opts
+        .enable
+        .unwrap_or(state.config.enable_thinking && !prefill);
+    let effort = thinking_opts
+        .effort
+        .as_deref()
+        .or(state.config.reasoning_effort.as_deref())
+        .map(|e| crate::fields::coerce_effort(e, &levels).to_string());
+    let fields = plan.fields.clone();
+    let _ = raw;
+    let (named_max, max_tokens) = max_tokens_of(state, body);
+    let (rendered_ids, mut message_starts) = if prefill {
+        (
+            prefill_ids(state, text, messages, &active_tools, thinking, effort.as_deref())?,
+            Vec::new(),
+        )
+    } else {
+        render_prompt_with_starts(
+            text,
+            messages,
+            thinking,
+            effort.as_deref(),
+            true,
+            &active_tools,
+        )?
+    };
+    if rendered_ids.is_empty() {
+        return Err(crate::errors::Refused::request("the rendered prompt is empty"));
+    }
+    let base_history = if prefill {
+        prefill_history(
+            text,
+            messages,
+            &active_tools,
+            thinking,
+            effort.as_deref(),
+            &rendered_ids,
+        )
+    } else {
+        let no_generation =
+            render_prompt(text, messages, thinking, effort.as_deref(), false, &active_tools)?;
+        history_len(&rendered_ids, &no_generation)
+    };
+    let (ids, history, images, cache_key, frames) =
+        expand_images(state, messages, rendered_ids, base_history)?;
+    if !images.is_empty() {
+        message_starts.clear();
+    }
+    let rewind = if images.is_empty() && state.engine_info.as_ref().is_some_and(|i| i.prompt_cache) {
+        rewind_len(text, messages, &active_tools, &ids, thinking, effort.as_deref())
+    } else {
+        0
+    };
+    let system_len = system_prefix_len(
+        text,
+        messages,
+        &active_tools,
+        &ids,
+        thinking,
+        effort.as_deref(),
+    );
+    let shared: Vec<u32> = [system_len as i64 - 2048, system_len as i64 - 512, system_len as i64]
+        .into_iter()
+        .filter(|cut| *cut >= 512)
+        .map(|cut| cut as u32)
+        .collect();
+    let chunk_starts = state.chunk_plan.starts(&ids);
+    let cut = if state.chunk_plan.step > 0 && system_len > 0 {
+        (system_len as u32).saturating_sub(1)
+    } else {
+        0
+    };
+    let chunks = crate::chunk_plan::with_cut(
+        &chunk_starts,
+        cut,
+        ids.len(),
+        state.chunk_plan.min_chunk,
+    );
+    let spans: Vec<tensorfold_engine::Span> = reply_spans(text, &ids)
+        .into_iter()
+        .map(|[start, end]| tensorfold_engine::Span { start, end })
+        .collect();
+    let learn_exchange = if !normalized_owned.is_empty()
+        && body.get("untaught").and_then(Value::as_bool) != Some(true)
+        && body.get("priority").and_then(Value::as_str) != Some("background")
+    {
+        last_exchange(messages).map(|(prev_assistant, user)| LearnExchange {
+            prev_assistant,
+            user,
+            fields: body.clone(),
+        })
+    } else {
+        None
+    };
+    finish_prepare(
+        state,
+        body,
+        text,
+        fields,
+        ids,
+        history,
+        rewind,
+        shared,
+        chunks,
+        spans,
+        message_starts,
+        thinking,
+        effort,
+        active_tools,
+        named_max,
+        max_tokens,
+        logprobs_count,
+        received,
+        learn_exchange,
+        images,
+        cache_key,
+        frames,
+        true,
+        Vec::new(),
+        None,
+        false,
+        false,
+        salt,
+        plan.scope,
+    )
+}
+
+/// `serve --check-request`'s planned chat prepare: no request-log write.
+pub(crate) fn prepare_from_plan_for_check(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+) -> Result<Prepared, crate::errors::Refused> {
+    prepare_from_plan(state, raw, plan, None, true)
+}
+
+/// The streaming submit over the route's already-validated plan: the plan's
+/// checks are not repeated on the plain path; compaction keeps its own
+/// rebuild prepare (`compact.zig:88`).
+pub(crate) fn submit_streaming_planned(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+    key_digest: Option<[u8; 32]>,
+) -> Result<StreamStart, crate::errors::Refused> {
+    let (prepared, compaction) = match state.config.compact_at {
+        Some(at) => match crate::compact::prepare_compact_with_digest(state, raw, at, key_digest) {
+            Ok((p, stamp)) => (p, stamp.object()),
+            Err(refused) => return Err(refused),
+        },
+        None => (
+            prepare_from_plan(state, raw, plan, key_digest, false)?,
+            Value::Null,
+        ),
+    };
+    submit_prepared_streaming_cancel(state, prepared, compaction, cancel)
+}
+
+/// The whole reply over the route's already-validated plan.
+pub(crate) fn generate_planned_cancel(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+    key_digest: Option<[u8; 32]>,
+) -> Result<Reply, crate::errors::Refused> {
+    let mut reply = match state.config.compact_at {
+        Some(at) => crate::compact::run_cancel_with_digest(state, raw, at, cancel, key_digest),
+        None => match prepare_from_plan(state, raw, plan, key_digest, false) {
+            Ok(prepared) => generate_prepared_cancel(state, prepared, cancel),
+            Err(refused) => failed_reply(refused),
+        },
+    };
+    if let Some(refused) = reply.failed.clone() {
+        return Err(refused);
+    }
+    reply.usage = Some(json!({
+        "prompt_tokens": reply.prompt_tokens,
+        "completion_tokens": reply.completion_tokens,
+        "total_tokens": reply.prompt_tokens + reply.completion_tokens,
+        "prompt_tokens_details": {"cached_tokens": reply.cached_tokens},
+        "completion_tokens_details": {"reasoning_tokens": reply.reasoning_tokens},
+    }));
+    Ok(reply)
 }
 
 /// The FIM prompt ids: the tokenizer's lead tokens, then the marks around
@@ -2599,6 +2842,7 @@ fn prepare_completion_inner(
         echo_plan.echo,
         echo_plan.prompt_only,
         salt,
+        0,
     )
 }
 
@@ -2636,6 +2880,7 @@ fn finish_prepare(
     echo: bool,
     prompt_only: bool,
     salt: u64,
+    scope: u64,
 ) -> Result<Prepared, crate::errors::Refused> {
     if prompt_only {
         // the engine still draws one token, which the reply drops
@@ -2788,7 +3033,7 @@ fn finish_prepare(
         cache_key: Box::leak(cache_key.into_boxed_slice()),
         salted,
         cache_salt: salt,
-        scope: 0,
+        scope,
         max_tokens,
         sampling,
         eos: Box::leak(
@@ -3471,9 +3716,10 @@ pub async fn chat_completions(
         // content chunk a round through the incremental decode, the last chunk
         // with the finish reason and the usage, then [DONE].
         let start = match tokio::task::block_in_place(|| {
-            submit_streaming_cancel_with_digest(
+            submit_streaming_planned(
                 &state,
                 &body,
+                &plan,
                 Some(cancel_entry.clone()),
                 key_digest,
             )
@@ -3619,7 +3865,7 @@ pub async fn chat_completions(
         (reply, calls)
     } else {
         let mut reply = match tokio::task::block_in_place(|| {
-            generate_with_cancel_with_digest(&state, &body, Some(cancel_entry), key_digest)
+            generate_planned_cancel(&state, &body, &plan, Some(cancel_entry), key_digest)
         }) {
             Ok(reply) => reply,
             Err(refused) => {
@@ -3768,6 +4014,16 @@ struct Bridge {
     message_starts: Vec<u32>,
     report_seed: bool,
     seed: Option<u64>,
+    /// Choice 0 of a chat fan: prefill the next turn after the reply (openai.zig:374 warmNext).
+    warm: Option<BridgeWarm>,
+}
+
+/// The warm-prefill inputs a streamed choice-0 chat bridge needs after its reply.
+#[derive(Clone)]
+pub(crate) struct BridgeWarm {
+    pub conversation: Vec<Value>,
+    pub tools: Vec<Value>,
+    pub salt: u64,
 }
 
 impl Bridge {
@@ -3788,7 +4044,7 @@ impl Bridge {
             self.created,
             delta.clone(),
             kind,
-            true,
+            self.is_chat,
         );
         if self.token_stream {
             if let Some(o) = body.as_object_mut() {
@@ -3975,6 +4231,7 @@ impl Bridge {
         stats: &tensorfold_engine::Stats,
         cache_why: bool,
         metrics: &crate::metrics::Metrics,
+        state: &crate::state::AppState,
     ) -> Result<(), SendError> {
         let finished = std::time::Instant::now();
         // The eos the model wrote ends the reply: the strip before the
@@ -4057,6 +4314,7 @@ impl Bridge {
         }
         // The end-of-stream calls (openai.zig:495-520)
         let mut kept_runtime: Option<Value> = None;
+        let mut final_calls: Option<Vec<Value>> = None;
         if self.has_tools {
             let parsed =
                 crate::tool_parse::parse(&content, &self.tools, self.policy.max_calls());
@@ -4071,6 +4329,7 @@ impl Bridge {
                     c
                 }
             });
+            final_calls = calls.clone();
             // `attach_calls`: the parsed content replaces the reply's only when
             // calls exist or the one-call policy filters it (openai_calls.zig:37).
             let reply_content = if calls.is_some() || self.policy.single {
@@ -4225,6 +4484,24 @@ impl Bridge {
             self.send(extra)?;
         }
         self.done()?;
+        if let Some(warm) = &self.warm {
+            let message = if let Some(calls) = &final_calls {
+                let mut m = json!({"role": "assistant", "content": Value::Null});
+                m["tool_calls"] = Value::Array(calls.clone());
+                m
+            } else {
+                json!({"role": "assistant", "content": content})
+            };
+            crate::warm::reply(
+                state,
+                &warm.conversation,
+                &warm.tools,
+                &message,
+                self.thinking,
+                self.effort.as_deref(),
+                warm.salt,
+            );
+        }
         Ok(())
     }
 }
@@ -4249,6 +4526,38 @@ pub(crate) fn bridge(
     policy: crate::tool_stream::Policy,
     is_chat: bool,
     separate_usage: bool,
+    state: Arc<crate::state::AppState>,
+) -> Result<(), SendError> {
+    bridge_with_warm(
+        start,
+        sender,
+        id,
+        model,
+        created,
+        text,
+        tools,
+        policy,
+        is_chat,
+        separate_usage,
+        None,
+        state,
+    )
+}
+
+/// `bridge` with an optional choice-0 chat warm-prefill context (choices.zig:49's `warm = i == 0`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bridge_with_warm(
+    start: StreamStart,
+    sender: tokio::sync::mpsc::Sender<ChunkOut>,
+    id: String,
+    model: String,
+    created: u64,
+    text: Arc<crate::Text>,
+    tools: Vec<Value>,
+    policy: crate::tool_stream::Policy,
+    is_chat: bool,
+    separate_usage: bool,
+    warm: Option<BridgeWarm>,
     state: Arc<crate::state::AppState>,
 ) -> Result<(), SendError> {
     let StreamStart {
@@ -4301,6 +4610,7 @@ pub(crate) fn bridge(
         message_starts,
         report_seed,
         seed,
+        warm,
         &state,
     );
     if result.is_err() {
@@ -4352,6 +4662,7 @@ fn bridge_inner(
     message_starts: Vec<u32>,
     report_seed: bool,
     seed: Option<u64>,
+    warm: Option<BridgeWarm>,
     state: &crate::state::AppState,
 ) -> Result<(), SendError> {
     let has_tools = !tools.is_empty();
@@ -4392,8 +4703,11 @@ fn bridge_inner(
         message_starts,
         report_seed,
         seed,
+        warm,
     };
-    if !has_tools {
+    // Upstream StreamSink.begin (openai.zig:423): only a chat stream opens
+    // with the assistant role chunk; a completion stream starts at its text.
+    if !has_tools && is_chat {
         b.chunk(json!({"role": "assistant"}), None)?;
     }
     while let Some(event) = receiver.blocking_recv() {
@@ -4424,6 +4738,7 @@ fn bridge_inner(
                     &stats,
                     state.config.cache_why,
                     &state.metrics,
+                    state,
                 )?;
                 return Ok(());
             }
@@ -4468,14 +4783,22 @@ fn chunk_body(
             }),
         )
     } else {
+        // Upstream openai.zig:271-285: a completion chunk's delta is the bare
+        // prose string or an object carrying `content` (and `logprobs`).
+        let text = match &delta {
+            Value::String(s) => Value::String(s.clone()),
+            Value::Object(o) => o
+                .get("content")
+                .and_then(Value::as_str)
+                .map(|s| Value::String(s.to_string()))
+                .unwrap_or_else(|| Value::String(String::new())),
+            _ => Value::String(String::new()),
+        };
         (
             "text_completion",
             json!({
                 "index": 0,
-                "text": match delta {
-                    Value::String(s) => Value::String(s),
-                    _ => Value::String(String::new()),
-                },
+                "text": text,
                 "finish_reason": kind.map(|k| Value::String(k.to_string())).unwrap_or(Value::Null),
                 "logprobs": Value::Null,
             }),

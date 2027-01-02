@@ -284,6 +284,8 @@ pub struct AppState {
     /// Cortheon's web reader state when --cortheon is on (upstream
     /// server.zig:124 `srv.cortheon`).
     pub cortheon: Option<Arc<crate::cortheon::cortheon::State>>,
+    /// Prompt-cache handover scopes (upstream `server.zig:135 srv.handovers`).
+    pub handovers: Arc<crate::handover::Registry>,
 }
 
 impl AppState {
@@ -391,6 +393,7 @@ impl AppState {
             snapshot_checked: std::sync::atomic::AtomicBool::new(false),
             fetcher: None,
             cortheon,
+            handovers: Arc::new(crate::handover::Registry::default()),
         }
     }
 

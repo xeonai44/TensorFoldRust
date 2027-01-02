@@ -556,6 +556,8 @@ fn score_all(state: &AppState, prepared: &[Prepared]) -> Result<Vec<Scored>, Ref
                 return Err(Refused {
                     kind: crate::errors::Kind::Server,
                     message: "decision scoring failed".into(),
+                    code: None,
+                    handover_status: None,
                 })
             }
         }

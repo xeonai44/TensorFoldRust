@@ -470,38 +470,89 @@ pub(crate) fn run_fan_whole(
         let choice =
             crate::prompt_list::Choice::new(Arc::clone(&fan), u32::try_from(i).unwrap_or(0));
         let field = if is_chat { "messages" } else { "prompt" };
-        let prepared = if is_chat {
-            crate::chat::prepare_with_digest(state, &children[i], key_digest)
-        } else {
-            crate::chat::prepare_completion_unlogged(state, &children[i], key_digest)
-        };
-        let prepared = match prepared {
-            Ok(p) => p,
-            Err(refused) => {
-                let (status, body) = child_refusal(refused, field);
-                choice.reply(status, body);
-                return;
+        let mut reply = if is_chat {
+            match state.config.compact_at {
+                // Each choice is its own Run: when the server compacts, every
+                // choice goes through compact.run (openai.zig:364/510,
+                // choices.zig:47). Upstream chat::prepare is compact-aware.
+                Some(at) => crate::compact::run_cancel_with_digest(
+                    state,
+                    &children[i],
+                    at,
+                    Some(cancel.clone()),
+                    key_digest,
+                ),
+                None => {
+                    let prepared =
+                        match crate::chat::prepare_with_digest(state, &children[i], key_digest) {
+                            Ok(p) => p,
+                            Err(refused) => {
+                                let (status, body) = child_refusal(refused, field);
+                                choice.reply(status, body);
+                                return;
+                            }
+                        };
+                    crate::chat::generate_prepared_cancel(state, prepared, Some(cancel.clone()))
+                }
             }
+        } else {
+            let prepared = match crate::chat::prepare_completion_unlogged(
+                state,
+                &children[i],
+                key_digest,
+            ) {
+                Ok(p) => p,
+                Err(refused) => {
+                    let (status, body) = child_refusal(refused, field);
+                    choice.reply(status, body);
+                    return;
+                }
+            };
+            crate::chat::generate_prepared_cancel(state, prepared, Some(cancel.clone()))
         };
-        let mut reply =
-            crate::chat::generate_prepared_cancel(state, prepared, Some(cancel.clone()));
         if let Some(refused) = reply.failed.clone() {
             let (status, body) = child_refusal(refused, field);
             choice.reply(status, body);
             return;
         }
-        let body = if is_chat {
+        let (body, calls) = if is_chat {
             let calls = crate::chat::attach_calls_with_metrics(
                 &mut reply,
                 tools,
                 policy,
                 Some(&state.metrics),
             );
-            crate::chat::whole_body(id, model, created, &reply, calls.as_deref())
+            let body = crate::chat::whole_body(id, model, created, &reply, calls.as_deref());
+            (body, calls)
         } else {
-            completion_body(id, model, created, &reply, false)
+            (completion_body(id, model, created, &reply, false), None)
         };
         choice.reply(200, body);
+        // choices.zig:49 `warm = i == 0`: only choice 0 prefills the next
+        // turn (openai.zig:370 warmNext).
+        if is_chat && i == 0 {
+            let conversation = children[i]
+                .get("messages")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let salt = crate::cache_salt::request_salt(
+                &state.tool_ids,
+                state.config.cache_salt_per_key,
+                &children[i],
+                key_digest,
+            )
+            .unwrap_or(0);
+            crate::warm::reply(
+                state,
+                &conversation,
+                tools,
+                &crate::warm::message_of(&reply, calls.as_ref()),
+                reply.thinking,
+                reply.effort.as_deref(),
+                salt,
+            );
+        }
     };
     if capped || children.len() <= 1 {
         for i in 0..children.len() {
@@ -577,6 +628,16 @@ impl crate::prompt_list::Out for SseOut {
             trace.reply(status, &payload);
         }
     }
+    /// Per-choice keepalive (prompt_list.zig:130 Choice.keepalive): one SSE
+    /// comment, recorded on the trace. The fan lock serializes it with events.
+    fn keepalive(&mut self) -> Result<(), crate::prompt_list::Closed> {
+        if let Ok(mut trace) = self.trace.lock() {
+            trace.keepalive();
+        }
+        self.tx
+            .blocking_send(Ok(SseEvent::default().comment("keepalive")))
+            .map_err(|_| crate::prompt_list::Closed)
+    }
 }
 
 /// `prompt_list.run`/`choices.run`'s stream branch (prompt_list.zig:137,
@@ -602,42 +663,57 @@ fn serve_fan_stream(
     policy: crate::tool_stream::Policy,
 ) -> axum::response::Response {
     let field = if is_chat { "messages" } else { "prompt" };
+    // Each choice prepares and submits on its own thread (choices.zig:38,
+    // prompt_list.zig:142): the children are not pre-prepared one by one.
+    let results: Vec<Result<crate::chat::StreamStart, crate::errors::Refused>> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = children
+                .iter()
+                .map(|child| {
+                    let state = Arc::clone(&state);
+                    let cancel_entry = Arc::clone(&cancel_entry);
+                    scope.spawn(move || {
+                        let prepared = if is_chat {
+                            match state.config.compact_at {
+                                Some(at) => match crate::compact::prepare_compact_with_digest(
+                                    &state, child, at, key_digest,
+                                ) {
+                                    Ok((p, stamp)) => Ok((p, stamp.object())),
+                                    Err(refused) => Err(refused),
+                                },
+                                None => crate::chat::prepare_with_digest(&state, child, key_digest)
+                                    .map(|p| (p, Value::Null)),
+                            }
+                        } else {
+                            crate::chat::prepare_completion_unlogged(&state, child, key_digest)
+                                .map(|p| (p, Value::Null))
+                        };
+                        match prepared {
+                            Ok((prepared, compaction)) => {
+                                crate::chat::submit_prepared_streaming_cancel(
+                                    &state,
+                                    prepared,
+                                    compaction,
+                                    Some(cancel_entry),
+                                )
+                            }
+                            Err(refused) => Err(refused),
+                        }
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join().unwrap_or_else(|_| {
+                        Err(crate::errors::Refused::server("the reply failed"))
+                    })
+                })
+                .collect()
+        });
     let mut starts = Vec::new();
-    for child in &children {
-        let prepared = match tokio::task::block_in_place(|| {
-            if is_chat {
-                crate::chat::prepare_with_digest(&state, child, key_digest)
-            } else {
-                crate::chat::prepare_completion_unlogged(&state, child, key_digest)
-            }
-        }) {
-            Ok(p) => p,
-            Err(refused) => {
-                if refused.kind == crate::errors::Kind::ContextLength {
-                    let body = crate::errors::wrap_error(crate::errors::error_body(
-                        &refused, field,
-                    ));
-                    trace.open();
-                    trace.event(Some(&body));
-                    trace.event(None);
-                    trace.finish();
-                    return context_refused_stream(refused);
-                }
-                let (status, body) = child_refusal(refused, field);
-                let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
-                trace.reply(code.as_u16(), &body);
-                trace.finish();
-                return (code, Json(body)).into_response();
-            }
-        };
-        let start = match tokio::task::block_in_place(|| {
-            crate::chat::submit_prepared_streaming_cancel(
-                &state,
-                prepared,
-                Value::Null,
-                Some(cancel_entry.clone()),
-            )
-        }) {
+    for result in results {
+        let start = match result {
             Ok(start) => start,
             Err(refused) => {
                 if refused.kind == crate::errors::Kind::ContextLength {
@@ -659,6 +735,24 @@ fn serve_fan_stream(
         };
         starts.push(start);
     }
+    // Choice 0's warm-prefill inputs (choices.zig:49 warm = i == 0).
+    let warm_zero = if is_chat && !children.is_empty() {
+        let conversation = children[0]
+            .get("messages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let salt = crate::cache_salt::request_salt(
+            &state.tool_ids,
+            state.config.cache_salt_per_key,
+            &children[0],
+            key_digest,
+        )
+        .unwrap_or(0);
+        Some((conversation, salt))
+    } else {
+        None
+    };
     let _ = prompt_logprobs;
     let (sse_tx, sse_rx) =
         tokio::sync::mpsc::channel::<Result<SseEvent, std::convert::Infallible>>(16);
@@ -693,6 +787,8 @@ fn serve_fan_stream(
         let model_for_bridge = model.clone();
         let fan_for_workers = Arc::clone(&fan);
         let chunks_vec = Arc::new(std::sync::Mutex::new(receivers));
+        let keepalive_every = (state.config.sse_keepalive_s > 0.0)
+            .then(|| std::time::Duration::from_secs_f64(state.config.sse_keepalive_s));
         std::thread::scope(|scope| {
             for (i, (start, tx)) in bridges.into_iter().enumerate() {
                 let state_b = Arc::clone(&state_for_bridge);
@@ -701,8 +797,17 @@ fn serve_fan_stream(
                 let text_b = Arc::clone(&text);
                 let tools_b = tools.clone();
                 let policy_b = policy.clone();
+                let warm_b = if i == 0 {
+                    warm_zero.clone().map(|(conversation, salt)| crate::chat::BridgeWarm {
+                        conversation,
+                        tools: tools.clone(),
+                        salt,
+                    })
+                } else {
+                    None
+                };
                 scope.spawn(move || {
-                    let _ = crate::chat::bridge(
+                    let _ = crate::chat::bridge_with_warm(
                         start,
                         tx,
                         id_b,
@@ -713,6 +818,7 @@ fn serve_fan_stream(
                         policy_b,
                         is_chat,
                         separate_usage,
+                        warm_b,
                         state_b,
                     );
                 });
@@ -733,14 +839,31 @@ fn serve_fan_stream(
                             fan_i,
                             u32::try_from(i).unwrap_or(0),
                         );
-                        while let Some(out) = rx.blocking_recv() {
-                            match out {
-                                crate::chat::ChunkOut::Chunk(v) => {
+                        // Per-choice keepalive (prompt_list.zig:130): when
+                        // this choice is silent past the interval and the head
+                        // is open, Choice.keepalive sends through the fan lock.
+                        let mut last = std::time::Instant::now();
+                        loop {
+                            match rx.try_recv() {
+                                Ok(crate::chat::ChunkOut::Chunk(v)) => {
+                                    last = std::time::Instant::now();
                                     if choice.event(Some(v)).is_err() {
                                         break;
                                     }
                                 }
-                                crate::chat::ChunkOut::Done => break,
+                                Ok(crate::chat::ChunkOut::Done) => break,
+                                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                                    if let Some(every) = keepalive_every {
+                                        if last.elapsed() >= every {
+                                            if choice.keepalive().is_err() {
+                                                break;
+                                            }
+                                            last = std::time::Instant::now();
+                                        }
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_millis(2));
+                                }
+                                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break,
                             }
                         }
                     });

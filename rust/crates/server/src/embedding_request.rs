@@ -147,6 +147,8 @@ pub fn parse(
                                 message: format!(
                                     "embedding input at index {i} must not be empty or whitespace only"
                                 ),
+                                code: None,
+                                handover_status: None,
                             });
                         }
                     }
@@ -290,6 +292,8 @@ fn token(cap: Info<'_>, id: u32, tokens: &mut Vec<u32>) -> Result<(), Refused> {
                 "the embedding batch exceeds the admitted {} tokens",
                 cap.max_batch_tokens
             ),
+            code: None,
+            handover_status: None,
         });
     }
     tokens.push(id);
