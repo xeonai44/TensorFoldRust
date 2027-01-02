@@ -52,6 +52,7 @@ pub mod block_admission;
 pub mod block_calls;
 pub mod block_prefill;
 pub mod block_emit_host;
+pub mod block_window;
 pub mod block_prefill_emit_host;
 pub mod prefill_heads_emit;
 pub mod branches;
@@ -187,6 +188,8 @@ pub mod world3_emit_host;
 pub mod env_startup_extra_host;
 pub mod metal_admission_host;
 pub mod prompt_cone;
+#[cfg(test)]
+mod block_window_walks;
 #[cfg(test)]
 mod published_admission_walks;
 #[cfg(test)]

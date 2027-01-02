@@ -1,14 +1,11 @@
 //! A decode window as calls: every launch with its arguments and role-named
 //! tensors ("s." / "w." / "L." lifetimes).
 //!
-//! Partial port of `zig/src/families/deepseek_v41/block.zig` (550 lines): the
-//! standalone pure pieces whose dependencies are only maps and arithmetic —
-//! [`Widths`], [`Pool`], [`k2_range`] and [`dec`]. The emitter (`Emitter`,
-//! `Options`, `emit`, `window`, `fused`, the L2 prefetch and attention/index
-//! re-exports) is skipped: it depends on `dsv41_kernels` (`dense`),
-//! `block_moe`, `block_prefetch`, `block_attn`, `block_index`, `partition`,
-//! `float_linear`, `knob_types`, `block_admission`, `buffers` and
-//! `widths_listing` with its fixtures, none of which are ported yet.
+//! Port of `zig/src/families/deepseek_v41/block.zig` (550 lines): the
+//! standalone pure pieces ([`Widths`], [`Pool`], [`Options`], `k2_range`,
+//! [`dec`]) here and the full decode emitter (`Emitter`, `window`, `fused`,
+//! L2 prefetch and attention/index call emission) in [`crate::block_window`].
+//! Device driver / fatbin loading remains excluded.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -338,58 +335,7 @@ mod tests {
         assert_eq!(dec(0.0f32), 0.0f64);
     }
 
-    /// Mirrors block_test.zig:14: skipped, needs `block.emit`, the `Emitter`
-    /// (which calls `block_admission`), and dense/expert fixture widths.
-    #[test]
-    #[ignore = "requires block.emit/Emitter and block_admission (not ported)"]
-    fn decode_emitter_rejects_zero_world_before_divisions() {}
-
-    /// Mirrors block_test.zig:25: skipped, needs `block.emit`/`Emitter`.
-    #[test]
-    #[ignore = "requires block.emit/Emitter and block_admission (not ported)"]
-    fn decode_emitter_rejects_empty_row_windows() {}
-
-    /// Mirrors block_test.zig:35: skipped, needs the full emitter over all 40
-    /// backbone and 3 DSpark layers plus `buffers.Plan`.
-    #[test]
-    #[ignore = "requires block.emit over block_moe/block_attn/block_index/block_prefetch/dsv41_kernels and buffers.Plan (not ported)"]
-    fn whole_backbone_and_dspark_emit_named_calls_and_bounded_reusable_buffer_plans() {}
-
-    /// Mirrors block_test.zig:66: skipped, needs `block_admission.options`,
-    /// `block.emit` and fixture widths.
-    #[test]
-    #[ignore = "requires block.emit, block_admission and fixture widths (not ported)"]
-    fn expert_scratch_admission_covers_backbone_and_dspark_windows() {}
-
-    /// Mirrors block_test.zig:98: skipped, needs `block_moe` routing and the
-    /// emitter's `_prune` launch.
-    #[test]
-    #[ignore = "requires block.emit/block_moe expert routing (not ported)"]
-    fn default_expert_routing_is_exact_and_pruning_is_explicit() {}
-
-    /// Mirrors block_test.zig:117: skipped, needs `block_attn.branching` via the
-    /// emitter.
-    #[test]
-    #[ignore = "requires block.emit and block_attn branching (not ported)"]
-    fn branch_row_threshold_falls_back_to_the_main_stream_above_its_limit() {}
-
-    /// Mirrors block_test.zig:159: skipped, needs `float_linear.projections`,
-    /// `block.emit` and `block_prefill.emitPrefill`.
-    #[test]
-    #[ignore = "requires float_linear, block.emit, block_prefill and fixture widths (not ported)"]
-    fn a_float_projection_runs_on_plain_into_its_own_columns_in_a_decode_window_and_in_a_prompt_segment()
-    {
-    }
-
-    /// Mirrors block_test.zig:189: skipped, needs `Emitter.l2pfSources` from
-    /// `block_prefetch` and `float_linear.projections`.
-    #[test]
-    #[ignore = "requires Emitter.l2pfSources/block_prefetch and float_linear (not ported)"]
-    fn a_float_projections_l2_prefetch_source_is_its_fp32_matrix_whole_never_its_exl3_parts() {}
-
-    /// Mirrors block_test.zig:217: skipped, needs `block.emit` with `r1` over
-    /// float projections.
-    #[test]
-    #[ignore = "requires block.emit with r1 and float_linear projections (not ported)"]
-    fn with_r1_a_float_ix_wq_b_reads_the_q_rows_its_own_rms_launch_normed() {}
+    // Mirrors of `block_test.zig` and the emitter walks live in
+    // `crate::block_window_walks` now that `block_window` carries the full
+    // decode emitter.
 }
