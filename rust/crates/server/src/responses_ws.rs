@@ -932,7 +932,7 @@ impl Responder for StateResponder {
                 out.push(Value::Object(o));
             }
             // generate: false — the turn's own checks and prompt count, no engine run
-            let prompt_len = match crate::chat::prepare(state, &request.chat) {
+            let prompt_len = match crate::chat::prepare_with_digest(state, &request.chat, owner) {
                 Ok(prepared) => prepared.prompt_len,
                 Err(refused) => {
                     forget_parent(core, &body, lane);

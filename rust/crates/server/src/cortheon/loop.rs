@@ -58,8 +58,9 @@ fn prepare(
 ) -> Result<crate::chat::Prepared, Refused> {
     let raw = body_of(input);
     match app.config.compact_at {
-        Some(at) => crate::compact::prepare_compact(app, &raw, at).map(|(p, _)| p),
-        None => crate::chat::prepare(app, &raw),
+        Some(at) => crate::compact::prepare_compact_with_salt(app, &raw, at, input.cache_salt)
+            .map(|(p, _)| p),
+        None => crate::chat::prepare_with_salt(app, &raw, input.cache_salt),
     }
 }
 

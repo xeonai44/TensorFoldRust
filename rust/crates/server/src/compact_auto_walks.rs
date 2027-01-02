@@ -101,6 +101,7 @@ impl Engine for Eng {
     fn info(&self) -> Info {
         Info {
             context_window: self.window,
+            cache_salt: true,
             ..Info::default()
         }
     }

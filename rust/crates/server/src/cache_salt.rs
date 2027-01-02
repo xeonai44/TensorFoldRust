@@ -31,7 +31,7 @@ pub fn field(secret: &Key, body: &Value) -> Result<u64, Refused> {
     }
 }
 
-/// --cache-salt-per-key: the salt mixed with the matched key's digest (no key matched: the salt as it is).
+/// --cache-salt-per-key: the salt mixed with the matched API key's digest (no key matched: the salt as it is).
 ///
 /// Upstream: `withKey` (cache_salt.zig:21).
 pub fn with_key(secret: &Key, per_key: bool, salt: u64, digest: Option<[u8; 32]>) -> u64 {
@@ -53,6 +53,22 @@ pub fn of_request(
     digest: Option<[u8; 32]>,
 ) -> u64 {
     with_key(secret, cache_salt_per_key, salt, digest)
+}
+
+/// The request's body `cache_salt` field resolved as this server keys it:
+/// `field` then `of_request` (upstream `openai.plan` + `openai.runNamed`'s
+/// `ofRequest(srv, field(...), conn.key_digest)`).
+///
+/// # Errors
+/// [`Refused`] for a malformed `cache_salt` field.
+pub fn request_salt(
+    secret: &Key,
+    cache_salt_per_key: bool,
+    body: &Value,
+    digest: Option<[u8; 32]>,
+) -> Result<u64, Refused> {
+    let salt = field(secret, body)?;
+    Ok(of_request(secret, cache_salt_per_key, salt, digest))
 }
 
 /// HMAC-SHA-256 under the server's secret over a domain, the earlier salt and one part; never 0 (0 is no salt).

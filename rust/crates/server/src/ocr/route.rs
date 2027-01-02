@@ -320,7 +320,8 @@ pub async fn post(
         }
     };
     if is_mistral {
-        return tokio::task::block_in_place(|| mistral_post(&state, &bytes));
+        let key_digest = state.auth.key_digest(&headers);
+        return tokio::task::block_in_place(|| mistral_post(&state, &bytes, key_digest));
     }
     let ct = headers.get("content-type").and_then(|v| v.to_str().ok());
     let selected = select(&raw_path, ct, &bytes);
@@ -523,9 +524,13 @@ fn liteparse_handle(
     Ok(enc.reply())
 }
 
-fn mistral_post(state: &Arc<crate::state::AppState>, body: &[u8]) -> Response {
+fn mistral_post(
+    state: &Arc<crate::state::AppState>,
+    body: &[u8],
+    key_digest: Option<[u8; 32]>,
+) -> Response {
     let mut fault = Fault::internal();
-    match mistral_handle(state, body, &mut fault) {
+    match mistral_handle(state, body, &mut fault, key_digest) {
         Ok(out) => json_response(200, &out),
         Err(StepError::Cancelled) => cancelled(),
         Err(StepError::Faulted(_)) => mistral_fault(&fault),
@@ -536,8 +541,17 @@ fn mistral_handle(
     state: &Arc<crate::state::AppState>,
     body: &[u8],
     fault: &mut Fault,
+    key_digest: Option<[u8; 32]>,
 ) -> Result<String, StepError> {
     run::gate_state(state, fault)?;
+    // The API key's prompt-cache salt (upstream mistral.zig:45:
+    // `ofRequest(srv, 0, conn.key_digest)`).
+    let salt = crate::cache_salt::of_request(
+        &state.tool_ids,
+        state.config.cache_salt_per_key,
+        0,
+        key_digest,
+    );
     let raw: Value = match crate::json_parse::parse(body) {
         Ok(v) => v,
         Err(m) => {
@@ -577,7 +591,7 @@ fn mistral_handle(
         &mut generator,
         fault,
         &gone,
-        0,
+        salt,
     );
     result?;
     Ok(enc.reply(&crate::chat::reply_model(state, &raw), req.doc_size))
@@ -764,6 +778,8 @@ mod route_http_tests {
         replies: Mutex<std::collections::VecDeque<String>>,
         vision: bool,
         ocr: bool,
+        /// Each submitted request's (cache_key, salted, cache_salt).
+        seen: Mutex<Vec<(Vec<u32>, bool, u64)>>,
     }
     impl FakeEngine {
         fn make(reply: &str) -> std::sync::Arc<dyn Engine> {
@@ -771,6 +787,7 @@ mod route_http_tests {
                 replies: Mutex::new(std::collections::VecDeque::from([reply.to_string()])),
                 vision: true,
                 ocr: true,
+                seen: Mutex::new(Vec::new()),
             })
         }
     }
@@ -778,6 +795,7 @@ mod route_http_tests {
         fn info(&self) -> Info {
             Info {
                 context_window: 4096,
+                cache_salt: true,
                 ocr: self.ocr.then(|| std::sync::Arc::new(FakeOcr) as std::sync::Arc<dyn Ocr>),
                 vision: self.vision.then(|| {
                     std::sync::Arc::new(FakeVision {
@@ -790,9 +808,14 @@ mod route_http_tests {
         fn submit(
             &self,
             id: Id,
-            _request: Box<EngineRequest<'static>>,
+            request: Box<EngineRequest<'static>>,
             mut sink: Box<dyn EventSink + Send>,
         ) -> Result<(), SubmitError> {
+            self.seen.lock().unwrap().push((
+                request.cache_key.to_vec(),
+                request.salted,
+                request.cache_salt,
+            ));
             let reply = self
                 .replies
                 .lock()
@@ -947,6 +970,7 @@ mod route_http_tests {
             replies: Mutex::new(Default::default()),
             vision: false,
             ocr: true,
+            seen: Mutex::new(Vec::new()),
         });
         let tokenizer = byte_tokenizer(false);
         let template = tensorfold_core::ChatTemplate::open(&fixture_dir("gate")).unwrap();
@@ -1528,6 +1552,82 @@ mod route_http_tests {
             }
         }
         assert_eq!(seen.len(), 10);
+    }
+
+    /// Port-added: the OCR Mistral route resolves the API key's salt with the
+    /// matched digest under `--cache-salt-per-key` and salts every page's
+    /// request (upstream `ocr/mistral.zig:45` `ofRequest(srv, 0,
+    /// conn.key_digest)`; the host route half of `cache_salt_test.zig:500`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn port_added_ocr_mistral_route_salts_pages_by_matched_key() {
+        let engine = Arc::new(FakeEngine {
+            replies: Mutex::new(std::collections::VecDeque::from([
+                "text 0 0 100 50\nHello".to_string(),
+                "text 0 0 100 50\nHello".to_string(),
+                "text 0 0 100 50\nHello".to_string(),
+            ])),
+            vision: true,
+            ocr: true,
+            seen: Mutex::new(Vec::new()),
+        });
+        let tokenizer = byte_tokenizer(true);
+        let dir = fixture_dir("mistral_salt");
+        // A leading text token before the image, as the upstream OCR harness
+        // renders "a#b": the first cache-key word is the text token, not the
+        // image row marker.
+        std::fs::write(dir.join("chat_template.jinja"), "a<|image|>b").unwrap();
+        let template = tensorfold_core::ChatTemplate::open(&dir).unwrap();
+        let text = Arc::new(crate::Text::read(tokenizer, template, vec![301]));
+        let mut config = crate::Config::new("m".into());
+        config.enable_thinking = false;
+        config.use_drafts = false;
+        config.cache_salt_per_key = true;
+        let auth = crate::auth::Auth::init(
+            &["sk-one".into(), "sk-two".into()],
+            "",
+            None,
+            false,
+        )
+        .unwrap();
+        let state = Arc::new(
+            crate::state::AppState::new(config)
+                .with_auth(auth)
+                .with_engine(engine.clone() as Arc<dyn Engine>, text),
+        );
+        let png = crate::ocr::test_support::png(4, 3);
+        let url = crate::pdf::make_data_url("image/png", &png);
+        let body = serde_json::json!({
+            "model": "m",
+            "document": {"type": "image_url", "image_url": url},
+        });
+        for key in ["sk-one", "sk-one", "sk-two"] {
+            let app = crate::routes::router(state.clone());
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/ocr")
+                        .header("content-type", "application/json")
+                        .header("authorization", format!("Bearer {key}"))
+                        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status().as_u16();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+        }
+        let seen = engine.seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[0].1 && seen[1].1 && seen[2].1);
+        assert_eq!(seen[0].2, seen[1].2, "the same key salts together");
+        assert_ne!(seen[0].2, seen[2].2, "two keys salt apart");
+        assert_eq!(seen[0].0, seen[1].0);
+        assert_ne!(seen[0].0, seen[2].0);
+        assert_ne!(seen[0].0[0] & 0x8000_0000, 0);
     }
 
 }

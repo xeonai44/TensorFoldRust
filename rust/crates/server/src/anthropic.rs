@@ -9,7 +9,7 @@
 
 use crate::state::AppState;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::IntoResponse;
 use axum::Json;
@@ -80,6 +80,7 @@ fn stream_messages(
     state: Arc<AppState>,
     body: &Value,
     model: String,
+    key_digest: Option<[u8; 32]>,
 ) -> Result<axum::response::Response, String> {
     let chat = crate::anthropic_translate::translate(body, false)?;
     // The stream's own options from the translated body: the tools the
@@ -90,7 +91,8 @@ fn stream_messages(
     );
     let tools =
         crate::tool_specs::active(chat.get("tools"), chat.get("tool_choice"))?;
-    let start = match crate::chat::submit_streaming(&state, &chat) {
+    let start = match crate::chat::submit_streaming_cancel_with_digest(&state, &chat, None, key_digest)
+    {
         Ok(start) => start,
         // A context refusal reaches the client inside the stream the way
         // upstream's does (openai.zig:348 streamedContext through the Wire):
@@ -507,8 +509,10 @@ impl Reply {
 /// one Messages reply (anthropic.zig:52 `post`'s non-streaming path).
 pub async fn messages(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> axum::response::Response {
+    let key_digest = state.auth.key_digest(&headers);
     let count = std::env::var("TF_ANTHROPIC_PATH").is_ok(); // never set; the count route is separate
     let _ = count;
     // The engine check first, upstream's order: the engine-less build refuses
@@ -520,7 +524,7 @@ pub async fn messages(
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     if stream {
         let model = state.config.model_ids[0].clone();
-        return match stream_messages(state.clone(), &body, model) {
+        return match stream_messages(state.clone(), &body, model, key_digest) {
             Ok(response) => response,
             Err(message) => {
                 let code = if message == state.engineless_problem
@@ -539,7 +543,9 @@ pub async fn messages(
         Ok(chat) => chat,
         Err(message) => return send_error(&message, 400),
     };
-    let mut reply = match tokio::task::block_in_place(|| crate::chat::generate_with(&state, &chat)) {
+    let mut reply = match tokio::task::block_in_place(|| {
+        crate::chat::generate_with_digest(&state, &chat, key_digest)
+    }) {
         Ok(reply) => reply,
         Err(refused) => return send_error(&refused.message, refused.status()),
     };
