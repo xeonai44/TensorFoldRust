@@ -573,10 +573,28 @@ pub fn record_transport_failure_with(url: &str, err: &ureq::Error, s: &Settings)
             })
             .unwrap_or(Failure::None),
         ureq::ErrorKind::ProxyConnect | ureq::ErrorKind::InvalidProxyUrl => match proxy {
-            Some(p) => Failure::ProxyUnreachable {
-                proxy: p,
-                err: sanitize_error_text(&t.to_string()),
-            },
+            Some(p) => {
+                // ureq maps every CONNECT refusal other than 401/407 to a bare
+                // ProxyConnect error without the status. One bounded probe
+                // recovers the proxy's status so the refusal text names it as
+                // upstream's Failure.ProxyStatus does.
+                let status = if matches!(t.kind(), ureq::ErrorKind::ProxyConnect) {
+                    probe_proxy_status(
+                        &p,
+                        url,
+                        Duration::from_secs(u64::from(s.connect_s.min(2))),
+                    )
+                } else {
+                    None
+                };
+                match status {
+                    Some(status) => Failure::ProxyStatus { proxy: p, status },
+                    None => Failure::ProxyUnreachable {
+                        proxy: p,
+                        err: sanitize_error_text(&t.to_string()),
+                    },
+                }
+            }
             None => Failure::None,
         },
         ureq::ErrorKind::Io | ureq::ErrorKind::ConnectionFailed | ureq::ErrorKind::Dns => {
@@ -595,6 +613,63 @@ pub fn record_transport_failure_with(url: &str, err: &ureq::Error, s: &Settings)
         _ => Failure::None,
     };
     fail(failure);
+}
+
+/// One bounded CONNECT probe that recovers the HTTP status a refused proxy
+/// tunnel answered with, since ureq discards it for non-401/407 refusals.
+///
+/// Port-added: mirrors the status branch pull_tunnel.zig records on a failed
+/// handshake.
+fn probe_proxy_status(proxy: &Proxy, url: &str, timeout: Duration) -> Option<u16> {
+    use std::io::{Read as _, Write as _};
+    use std::net::{TcpStream, ToSocketAddrs};
+    let origin = origin_of(url)?;
+    if !origin.tls {
+        return None;
+    }
+    let mut stream = None;
+    for addr in (proxy.host.as_str(), proxy.port).to_socket_addrs().ok()? {
+        if let Ok(s) = TcpStream::connect_timeout(&addr, timeout) {
+            stream = Some(s);
+            break;
+        }
+    }
+    let mut stream = stream?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let authority = if origin.host.contains(':') {
+        format!("[{}]:{}", origin.host, origin.port)
+    } else {
+        format!("{}:{}", origin.host, origin.port)
+    };
+    let mut request = format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n");
+    if let Some(auth) = &proxy.auth {
+        request.push_str(&format!("Proxy-Authorization: {auth}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).ok()?;
+    let _ = stream.flush();
+    let mut reply = Vec::new();
+    let mut byte = [0u8; 1];
+    while reply.len() < 16 << 10 {
+        if stream.read(&mut byte).ok()? == 0 {
+            return None;
+        }
+        reply.push(byte[0]);
+        if reply.ends_with(b"\r\n\r\n") {
+            let text = std::str::from_utf8(&reply).ok()?;
+            let first = text.split("\r\n").next()?;
+            if !first.starts_with("HTTP/1.") || first.len() < 12 {
+                return None;
+            }
+            let status = std::str::from_utf8(first.as_bytes().get(9..12)?)
+                .ok()?
+                .parse::<u16>()
+                .ok()?;
+            return (status != 200).then_some(status);
+        }
+    }
+    None
 }
 
 fn source_is_timeout(err: &(dyn std::error::Error + 'static)) -> bool {

@@ -1,11 +1,10 @@
 //! Loopback transport-seam walks of the remaining proxy tests in
 //! `zig/src/cli/pull_proxy_test.zig`.
 //!
-//! The full `pull.run` tests need proxy routing wired into the single-stream
-//! download and a stall deadline that the port's live `pull.rs` path does not
-//! have yet, so these mirror the proxy-routing half against the existing
-//! `pull_route` + `ureq` transport seam with in-process loopback hub/proxy
-//! servers:
+//! These mirror the proxy-routing half against the existing `pull_route` +
+//! `ureq` transport seam with in-process loopback hub/proxy servers; the live
+//! `pull::run_with` walks for the same three upstream tests now live in
+//! `crates/cli/tests/pull_live_proxy_walks.rs`:
 //! - `pull_proxy_test.zig:257` (http_proxy carries the hub request and the
 //!   storage redirect hop, beating HTTP_PROXY);
 //! - `pull_proxy_test.zig:285` (HTTPS_PROXY carries an https hub request, a

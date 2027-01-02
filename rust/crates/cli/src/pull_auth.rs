@@ -671,10 +671,11 @@ mod tests {
         assert!(token(Some(&none)).unwrap().is_none());
     }
 
-    /// Upstream: `pull_auth_test.zig:350  test "security: a token pull cannot send is refused by its source, and never shown"`.
+    /// Upstream: `pull_auth_test.zig:383  test "security: a token pull cannot send is refused by its source, and never shown"`.
     ///
-    /// The final live-loopback `pull.run` refusal is skipped here (the auth
-    /// init refusal in front of it is the same message).
+    /// The final live-loopback `pull.run` refusal is mirrored in
+    /// `tests/pull_live_auth_walks.rs` (the auth init refusal in front of it
+    /// is the same message).
     #[test]
     fn security_a_token_pull_cannot_send_is_refused_by_its_source_and_never_shown() {
         let tmp = TempDir::new("unsendable");

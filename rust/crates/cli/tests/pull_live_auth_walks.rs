@@ -5,15 +5,18 @@
 //! token in a tree path refused before output or URL use), `:266` (gated large
 //! file comes down as pieces, each redirected to the CDN without the token),
 //! `:289` (gated/private refusals by name, wrong-token naming) and `:423`
-//! (endpoint userinfo never appears in connection errors).
+//! (endpoint userinfo never appears in connection errors), the live local
+//! refusal half of `:383` (a token pull cannot send stops before the hub), plus
+//! port-added live companions for `:336` (a token read from `HF_TOKEN_PATH` is
+//! trimmed and sent to the hub, and its source path names a wrong-token
+//! refusal) and `:223` (a reflected redirect through `pull::run_with`).
 //!
 //! Labelled adaptations: an in-process `127.0.0.1:0` fake hub replaces the Zig
 //! `FakeHub`; Rust `pull::run_with` writes progress and errors to its single
 //! writer instead of separate `out`/`err_out`; the direct refused-download
 //! halves of `:266`/`:289` go through `pull_meta::send` (the live transport
-//! seam) instead of `ranged.fetch`/`single.downloadRetrying`; one port-added
-//! walk drives `pull::run_with` through a reflected redirect as a live
-//! companion to `:223`. No external network and no fixture files.
+//! seam) instead of `ranged.fetch`/`single.downloadRetrying`. No external
+//! network and no fixture files.
 
 use sha1::Digest as _;
 use sha2::Sha256;
@@ -646,4 +649,111 @@ fn port_added_live_pull_refuses_a_reflected_redirect_before_collecting() {
     assert_eq!(code, 1, "{text}");
     assert!(!text.contains(TOKEN), "{text}");
     assert_eq!(collected.load(Ordering::SeqCst), 0);
+}
+
+/// Upstream: `pull_auth_test.zig:383  test "security: a token pull cannot send is refused by its source, and never shown"` (the final live `pull.run` refusal half).
+#[test]
+fn security_a_token_pull_cannot_send_is_refused_before_any_hub_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let scratch = Scratch::new("unsendable-live");
+    let env = env(&[
+        ("HF_ENDPOINT", &format!("http://127.0.0.1:{port}")),
+        ("HF_TOKEN", "hf_Example Spaced"),
+    ]);
+    let mut out = Vec::new();
+    let code = pull::run_with(&mut out, Some(&env), Some(scratch.str()), "Org/Name");
+    let text = String::from_utf8_lossy(&out);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("in HF_TOKEN has a space"), "{text}");
+    assert!(!text.contains("hf_Example"), "{text}");
+    assert!(!text.contains("unreachable"), "{text}");
+}
+
+/// Port-added live companion to `pull_auth_test.zig:336`: a token read from
+/// `HF_TOKEN_PATH` (after a blank `HF_TOKEN`) is trimmed and sent to the hub.
+#[test]
+fn port_added_live_pull_sends_a_token_trimmed_from_hf_token_path() {
+    const FILE_TOKEN: &str = "hf_FromTokenPath0001";
+    let seen = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&seen);
+    let config_git = git_hex(CONFIG.as_bytes());
+    let hub = FakeHub::start(move |request| {
+        let want = format!("Bearer {FILE_TOKEN}");
+        if request.header("authorization") != Some(want.as_str()) {
+            return Response::status("401 Unauthorized");
+        }
+        match request.path.as_str() {
+            "/api/models/Org/Flash/revision/main" => {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Response::ok(format!("{{\"sha\":\"{FLASH_SHA}\"}}").into_bytes())
+            }
+            path if path == format!("/api/models/Org/Flash/tree/{FLASH_SHA}") => {
+                Response::ok(
+                    format!(
+                        "[{{\"type\":\"file\",\"oid\":\"{config_git}\",\"path\":\"config.json\",\"size\":{}}}]",
+                        CONFIG.len()
+                    )
+                    .into_bytes(),
+                )
+            }
+            path if path == format!("/Org/Flash/resolve/{FLASH_SHA}/config.json") => {
+                Response::ok(CONFIG.as_bytes().to_vec())
+            }
+            _ => Response::status("404 Not Found"),
+        }
+    });
+    let secrets = Scratch::new("token-path-home");
+    let token_path = secrets.0.join("token");
+    fs::write(&token_path, format!("  {FILE_TOKEN}\n")).unwrap();
+    let token_path = token_path.to_string_lossy().into_owned();
+    let scratch = Scratch::new("token-path-cache");
+    let env = env(&[
+        ("HF_ENDPOINT", &hub.endpoint()),
+        ("HF_TOKEN", " \t\n"),
+        ("HF_TOKEN_PATH", &token_path),
+    ]);
+    let mut out = Vec::new();
+    let code = pull::run_with(&mut out, Some(&env), Some(scratch.str()), "Org/Flash");
+    let text = String::from_utf8_lossy(&out);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        snapshot(&scratch.0, "models--Org--Flash", FLASH_SHA, "config.json"),
+        CONFIG.as_bytes()
+    );
+    assert!(seen.load(Ordering::SeqCst) > 0);
+    assert!(!text.contains(FILE_TOKEN), "{text}");
+    expect_no_file_holds(&scratch.0, FILE_TOKEN);
+}
+
+/// Port-added live companion to `pull_auth_test.zig:336`: a refusal names the
+/// token file it came from, never the token.
+#[test]
+fn port_added_live_token_file_source_names_a_wrong_token_refusal() {
+    const FILE_TOKEN: &str = "hf_ExampleWrongFile0003";
+    let hub = FakeHub::start(|request| match request.path.as_str() {
+        "/api/models/Org/Gated/revision/main" => Response::status("403 Forbidden"),
+        _ => Response::status("404 Not Found"),
+    });
+    let secrets = Scratch::new("token-source-refusal");
+    let token_path = secrets.0.join("token");
+    fs::write(&token_path, format!("{FILE_TOKEN}\n")).unwrap();
+    let token_path = token_path.to_string_lossy().into_owned();
+    let scratch = Scratch::new("token-source-refusal-cache");
+    let env = env(&[
+        ("HF_ENDPOINT", &hub.endpoint()),
+        ("HF_TOKEN_PATH", &token_path),
+    ]);
+    let mut out = Vec::new();
+    let code = pull::run_with(&mut out, Some(&env), Some(scratch.str()), "Org/Gated");
+    let text = String::from_utf8_lossy(&out);
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains(&format!(
+            "Org/Gated is gated or private, and the token from {token_path} lacks access"
+        )),
+        "{text}"
+    );
+    assert!(!text.contains(FILE_TOKEN), "{text}");
 }
