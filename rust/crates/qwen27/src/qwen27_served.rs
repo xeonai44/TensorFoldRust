@@ -106,12 +106,199 @@ pub fn advertise_cache(info: &mut Info, armed: bool, plan: Option<PromptCachePla
     }
 }
 
+/// Vision tower first-use bytes (`qwen27_images.zig:33 Vision.firstUse`):
+/// the tower's scratch and the image rows buffer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VisionInputs {
+    pub tower_scratch_bytes: u64,
+    pub image_rows_bytes: u64,
+}
+
+/// The image rows buffer's bytes: `capacity` image tokens by the model's
+/// width in bf16 (`qwen27_images.zig:20 Vision.rows`).
+#[must_use]
+pub fn vision_image_rows_bytes(image_tokens: u32, hidden: usize) -> u64 {
+    u64::from(image_tokens)
+        .saturating_mul(hidden as u64)
+        .saturating_mul(2)
+}
+
+/// The tower's first-use bytes: scratch plus image rows
+/// (`qwen27_images.zig:33`).
+#[must_use]
+pub fn vision_first_use(inputs: VisionInputs) -> u64 {
+    inputs
+        .tower_scratch_bytes
+        .saturating_add(inputs.image_rows_bytes)
+}
+
+/// Vision inputs priced from the checkpoint's vision config and image budget:
+/// the tower plan's scratch (`core/qwen_vl/tower.zig:91 memoryPlan`) and the
+/// bf16 rows buffer.
+///
+/// # Errors
+/// [`crate::qwen_vl::weights::Error::Overflow`] on a size that does not fit.
+pub fn vision_inputs_for(
+    vision: &crate::qwen_vl::config::Config,
+    image_tokens: u32,
+    hidden: usize,
+) -> Result<VisionInputs, crate::qwen_vl::weights::Error> {
+    let memory = crate::qwen_vl::tower::memory_plan(vision, image_tokens)?;
+    Ok(VisionInputs {
+        tower_scratch_bytes: memory.scratch as u64,
+        image_rows_bytes: vision_image_rows_bytes(image_tokens, hidden),
+    })
+}
+
+/// A drafter ring's per-slot bytes: `window * stride` with the ring's span
+/// and row stride (`dflash/runtime_model.zig:150 ring`, `qwen27_served.zig:250
+/// laterBytes`).
+#[must_use]
+pub fn draft_ring_bytes(config: &crate::dflash::config::Config) -> u64 {
+    u64::from(config.span()).saturating_mul(u64::from(config.ring_width()).saturating_mul(2))
+}
+
+/// The SenseNova-Loop MTP drafter's per-stream slot bytes (`sn_mtp.zig:71
+/// slotBytes` over `:67 kvSlotBytes`) at `capacity` tokens.
+#[must_use]
+pub fn mtp_slot_bytes(config: &crate::config::Config, capacity: usize) -> u64 {
+    crate::sn_mtp::kv_slot_bytes(config, capacity) as u64
+}
+
+/// The per-unready-slot ring selection of `laterBytes` (`qwen27_served.zig:250`):
+/// a loaded DFlash drafter's ring, else a loaded MTP head's slot, else none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SlotRing {
+    #[default]
+    None,
+    Draft {
+        window: u32,
+        stride: u64,
+    },
+    Mtp {
+        slot_bytes: u64,
+    },
+}
+
+impl SlotRing {
+    /// The drafter ring of `config` (`runtime_model.zig:150`).
+    #[must_use]
+    pub fn from_draft(config: &crate::dflash::config::Config) -> SlotRing {
+        SlotRing::Draft {
+            window: config.span(),
+            stride: u64::from(config.ring_width()).saturating_mul(2),
+        }
+    }
+
+    /// The MTP head's slot bytes at `capacity` tokens (`sn_mtp.zig:71`).
+    #[must_use]
+    pub fn from_mtp(config: &crate::config::Config, capacity: usize) -> SlotRing {
+        SlotRing::Mtp {
+            slot_bytes: mtp_slot_bytes(config, capacity),
+        }
+    }
+
+    /// Bytes each slot past the ready ones takes.
+    #[must_use]
+    pub fn bytes(self) -> u64 {
+        match self {
+            SlotRing::None => 0,
+            SlotRing::Draft { window, stride } => u64::from(window).saturating_mul(stride),
+            SlotRing::Mtp { slot_bytes } => slot_bytes,
+        }
+    }
+}
+
+/// The loaded ANE share's priced cache bytes (`model.zig:277 shareCacheBytes`):
+/// no loaded share reserves nothing.
+///
+/// # Errors
+/// [`crate::ane_mlp::Error`] from the share pricing.
+pub fn share_cache_bytes(
+    share: Option<&crate::ane_mlp::Share>,
+    config: &crate::config::Config,
+) -> Result<u64, crate::ane_mlp::Error> {
+    match share {
+        Some(share) => share.cache_bytes(config),
+        None => Ok(0),
+    }
+}
+
+/// The host's remaining device room beside the weights and margin
+/// (`qwen27_served_helpers.zig:15 room`): `prompt_memory.room` with the
+/// device's allocated reading; a bad cap or zero room refuses to 0.
+#[must_use]
+pub fn host_device_room(max_working_set: u64, allocated: u64, cap: Option<&str>) -> u64 {
+    let real = usize::try_from(max_working_set).unwrap_or(usize::MAX);
+    let used = usize::try_from(allocated).unwrap_or(usize::MAX);
+    crate::prompt_memory::room(real, used, cap).unwrap_or(0) as u64
+}
+
+/// The host-supplied accounting inputs `enableCache`'s room/later footprint
+/// reads (`qwen27_served.zig:248-251`, `:499-510`, `:216`): the optional
+/// vision tower's first-use bytes, a drafter/MTP slot ring, a loaded ANE
+/// share's cache bytes and the device's allocated reading. The direct host
+/// supplies none by default (their live construction stays a device gap).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostAccounting {
+    pub vision: Option<VisionInputs>,
+    pub ring: SlotRing,
+    pub share: Option<crate::ane_mlp::Share>,
+    pub device_allocated: Option<u64>,
+}
+
+impl HostAccounting {
+    /// The loaded tower's first-use bytes (0 when no vision tower is loaded).
+    #[must_use]
+    pub fn tower_first_use(&self) -> u64 {
+        self.vision.map_or(0, vision_first_use)
+    }
+
+    /// The later slots' bytes with this accounting's ring
+    /// (`qwen27_served.zig:248-251 laterBytes`).
+    #[must_use]
+    pub fn later_bytes(
+        &self,
+        slots: u32,
+        ready: u32,
+        slot_bytes: u64,
+        missing_before_bytes: u64,
+    ) -> u64 {
+        later_bytes(
+            slots,
+            ready,
+            slot_bytes,
+            self.ring.bytes(),
+            missing_before_bytes,
+        )
+    }
+
+    /// The future slot, tower and loaded-share footprint
+    /// (`qwen27_served.zig:505 laterFootprint`); share pricing or checked
+    /// overflow refuses.
+    ///
+    /// # Errors
+    /// [`crate::ane_mlp::Error`] from the share pricing, or
+    /// [`crate::ane_mlp::Error::Overflow`] when `later + tower + share`
+    /// overflows.
+    pub fn later_footprint(
+        &self,
+        config: &crate::config::Config,
+        slots: u32,
+        ready: u32,
+        slot_bytes: u64,
+        missing_before_bytes: u64,
+    ) -> Result<u64, crate::ane_mlp::Error> {
+        let later = self.later_bytes(slots, ready, slot_bytes, missing_before_bytes);
+        let share = share_cache_bytes(self.share.as_ref(), config)?;
+        later_footprint(later, self.tower_first_use(), share).ok_or(crate::ane_mlp::Error::Overflow)
+    }
+}
+
 /// The memory readings and host-visible pieces `enableCache`'s room/later
 /// accounting combines (upstream `qwen27_served.zig:216`, `:248-251`,
 /// `:499-510`): device room, later slots/ring/missing-before bytes, and the
-/// optional vision tower and loaded share bytes. Rust's direct host has no
-/// vision tower, ANE share, MTP head, or draft slots, so those inputs are
-/// passed as zero by `Qwen27Host::open_with_cache`.
+/// optional vision tower and loaded share bytes.
 #[derive(Clone, Copy, Debug)]
 pub struct HostRoomInputs {
     pub ram: Option<u64>,
@@ -878,6 +1065,123 @@ mod tests {
                 assert_eq!(store.entries().len(), 1);
             }
         }
+    }
+
+    /// Port-added: the vision/tower, draft-ring, MTP-slot and ANE-share
+    /// inputs to `enableCache`'s `laterFootprint` (`qwen27_served.zig:248-251`,
+    /// `:499-510`, `:216`; `qwen27_images.zig:33`; `dflash/runtime_model.zig:150`;
+    /// `sn_mtp.zig:67-71`; `model.zig:277`) price and combine with checked
+    /// arithmetic, and `host_device_room` mirrors `qwen27_served_helpers.zig:15`.
+    #[test]
+    fn vision_mtp_draft_and_share_accounting_inputs_feed_later_and_room() {
+        let config = crate::config::Config::default();
+        let draft = crate::dflash::config::Config::default();
+        let ring = draft_ring_bytes(&draft);
+        assert_eq!(
+            ring,
+            u64::from(draft.span()) * u64::from(draft.ring_width()) * 2
+        );
+        assert!(ring > 0);
+        assert_eq!(SlotRing::from_draft(&draft).bytes(), ring);
+
+        let capacity = 8192usize;
+        let mtp = mtp_slot_bytes(&config, capacity);
+        assert_eq!(mtp, crate::sn_mtp::kv_slot_bytes(&config, capacity) as u64);
+        assert_eq!(
+            mtp,
+            (2 * config.kv_dim() * capacity * 2
+                + crate::sn_mtp_scratch::MAX_DEPTH as usize * 16
+                + (crate::sn_mtp_scratch::MAX_DEPTH as usize + 1) * config.hidden * 2)
+                as u64
+        );
+        assert_eq!(SlotRing::from_mtp(&config, capacity).bytes(), mtp);
+
+        let vc = crate::qwen_vl::config::Config::parse(
+            crate::qwen_vl::config::SAMPLE_CONFIG,
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        let vision = vision_inputs_for(&vc, 4096, config.hidden).unwrap();
+        assert_eq!(vision.tower_scratch_bytes, 961_675_264);
+        assert_eq!(vision.image_rows_bytes, 4096 * config.hidden as u64 * 2);
+        assert_eq!(
+            vision_first_use(vision),
+            vision.tower_scratch_bytes + vision.image_rows_bytes
+        );
+        assert_eq!(vision_image_rows_bytes(128, 5120), 128 * 5120 * 2);
+
+        let share = crate::ane_mlp::Share {
+            columns: 3072,
+            slices: 4,
+            footprint_growth: None,
+        };
+        assert_eq!(share_cache_bytes(None, &config), Ok(0));
+        assert_eq!(
+            share_cache_bytes(Some(&share), &config),
+            share.cache_bytes(&config)
+        );
+        let bad_share = crate::ane_mlp::Share {
+            columns: 0,
+            ..share
+        };
+        assert_eq!(
+            share_cache_bytes(Some(&bad_share), &config),
+            Err(crate::ane_mlp::Error::BadAneShare)
+        );
+
+        let inputs = HostAccounting {
+            vision: Some(vision),
+            ring: SlotRing::from_mtp(&config, capacity),
+            share: Some(share),
+            device_allocated: Some(6 << 30),
+        };
+        let slots = 4;
+        let ready = 2;
+        let slot_bytes = 2 << 30;
+        let missing = 256 << 20;
+        let expected_later = u64::from(slots - ready) * (slot_bytes + mtp) + missing;
+        let expected =
+            expected_later + vision_first_use(vision) + share.cache_bytes(&config).unwrap();
+        assert_eq!(
+            inputs.later_footprint(&config, slots, ready, slot_bytes, missing),
+            Ok(expected)
+        );
+        let guarded = crate::share_fit::Guards {
+            ram_cap: Some(64 << 30),
+            footprint_floor: Some(20 << 30),
+        };
+        let room_inputs = HostRoomInputs {
+            ram: Some(64 << 30),
+            footprint: Some(18 << 30),
+            device_room: host_device_room(48 << 30, inputs.device_allocated.unwrap(), None),
+            slots,
+            ready,
+            slot_bytes,
+            ring_bytes: inputs.ring.bytes(),
+            missing_before_bytes: missing,
+            tower_first_use: inputs.tower_first_use(),
+            share_cache_bytes: share.cache_bytes(&config).unwrap(),
+            guards: guarded,
+        };
+        let room = host_room(&room_inputs).unwrap();
+        assert_eq!(room.later, expected);
+        assert_eq!(room.room, room_inputs.device_room - expected);
+        assert_eq!(
+            room.share_room,
+            share_room_with(Some(64 << 30), Some(18 << 30), expected, guarded)
+        );
+        assert_eq!(room.rewind_room, room.share_room);
+
+        // qwen27_served_helpers.zig:15 room: working set minus allocated and margin.
+        assert_eq!(
+            host_device_room(16 << 30, 4 << 30, None),
+            16 * (1 << 30) - 4 * (1 << 30) - crate::prompt_memory::margin(16 << 30) as u64
+        );
+        assert_eq!(host_device_room(16 << 30, 4 << 30, Some("0")), 0);
+        assert_eq!(host_device_room(16 << 30, 20 << 30, None), 0);
+        assert_eq!(later_footprint(u64::MAX, 1, 0), None);
     }
 
     /// Port-added: the room/later accounting of `qwen27_served.zig:216`,

@@ -705,6 +705,101 @@ impl HostServe {
     }
 }
 
+/// Why planning the host paged serve configuration refused
+/// (`native/qwen35.zig:118-135` page plan, `:184-196` cache arm).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostPagedConfigError {
+    Plan(PagePlanError),
+    Cache(String),
+}
+
+impl std::fmt::Display for HostPagedConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HostPagedConfigError::Plan(e) => e.fmt(f),
+            HostPagedConfigError::Cache(s) => f.write_str(s),
+        }
+    }
+}
+
+impl std::error::Error for HostPagedConfigError {}
+
+impl From<PagePlanError> for HostPagedConfigError {
+    fn from(e: PagePlanError) -> Self {
+        HostPagedConfigError::Plan(e)
+    }
+}
+
+/// The host room left under the load ceiling beside the process footprint
+/// and the device's allocated bytes (`native/qwen35.zig:120-123`):
+/// `limit = min(ram, maxWorkingSet, 70% of ram)`, `used = max(footprint,
+/// device.allocated)`, `room = limit - used` saturating at zero. Unknown
+/// readings count as 0, matching upstream's `orelse 0`/`orelse` defaults.
+#[must_use]
+pub fn host_plan_room(
+    ram: Option<u64>,
+    footprint: Option<u64>,
+    device_allocated: Option<u64>,
+    max_working_set: u64,
+) -> u64 {
+    let total = ram.unwrap_or(0);
+    let default = total / 100 * tensorfold_qwen27::cache_fit::SHARE_PERCENT;
+    let ceiling = total.min(max_working_set).min(default);
+    let used = footprint.unwrap_or(0).max(device_allocated.unwrap_or(0));
+    ceiling.saturating_sub(used)
+}
+
+/// The host-serve paged configuration that pairs `planPages` with the
+/// `--prompt-cache-gib` arm: the page plan, its later bytes and the cache
+/// arm planned with `paged = true`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HostPagedConfig {
+    pub plan: PagePlan,
+    pub later: u64,
+    pub cache_arm: Option<crate::cache_arm::CacheArm>,
+}
+
+/// Plan the Qwen3.5 host paged serve configuration without allocating device
+/// or host arena bytes (`native/qwen35.zig:118-135` then `:184-196`): the
+/// page plan sets the stream count, `later` prices each stream's paged fixed
+/// bytes, and the cache arm uses `paged = true` beside `plan.lanes`.
+///
+/// # Errors
+/// [`HostPagedConfigError::Plan`] for the page plan's refusals or
+/// [`HostPagedConfigError::Cache`] for the cache arm's budget refusal.
+#[allow(clippy::too_many_arguments)] // upstream's planPages/cache-arm inputs
+pub fn host_paged_config(
+    room: u64,
+    lanes: u32,
+    lanes_fixed: bool,
+    window: u64,
+    chunk: usize,
+    total_ram: u64,
+    loaded: u64,
+    gib: Option<f64>,
+    over_cap: bool,
+) -> Result<HostPagedConfig, HostPagedConfigError> {
+    let plan = plan_pages_with(room, lanes, lanes_fixed, window)?;
+    let later = crate::cache_arm::later_bytes(plan.lanes, window as usize, true);
+    let cache_arm = crate::cache_arm::arm_plan_with(
+        total_ram,
+        loaded,
+        None,
+        gib,
+        over_cap,
+        plan.lanes,
+        window as usize,
+        true,
+        chunk as u32,
+    )
+    .map_err(HostPagedConfigError::Cache)?;
+    Ok(HostPagedConfig {
+        plan,
+        later,
+        cache_arm,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1140,5 +1235,91 @@ mod tests {
             save_host(&mut source, 256).unwrap_err(),
             Error::QwenSnapshotPosition
         );
+    }
+
+    /// Port-added: the CLI/host paged serve configuration mirrors
+    /// `native/qwen35.zig:118-135 planPages`'s room arithmetic and cache arm
+    /// (`:184-196`) without allocating device or host arena bytes; its plan
+    /// agrees with `HostServe::open`'s planned/attached pool.
+    #[test]
+    fn host_paged_room_and_config_match_plan_pages_and_the_cache_arm() {
+        let gib = 1u64 << 30;
+        let total = 64 * gib;
+        let default = total / 100 * tensorfold_qwen27::cache_fit::SHARE_PERCENT;
+        let max_ws = 48 * gib;
+        assert_eq!(
+            host_plan_room(Some(total), Some(8 * gib), None, max_ws),
+            default.min(max_ws).saturating_sub(8 * gib)
+        );
+        assert_eq!(
+            host_plan_room(Some(total), Some(8 * gib), Some(30 * gib), max_ws),
+            default.min(max_ws).saturating_sub(30 * gib)
+        );
+        assert_eq!(host_plan_room(None, Some(8 * gib), None, max_ws), 0);
+        assert_eq!(host_plan_room(Some(0), Some(8 * gib), None, max_ws), 0);
+        assert_eq!(
+            host_plan_room(Some(16 * gib), Some(20 * gib), None, max_ws),
+            0
+        );
+
+        let window = 512u64;
+        let room = 8 * gib;
+        let config = host_paged_config(
+            room,
+            2,
+            false,
+            window,
+            128,
+            total,
+            4 * gib,
+            Some(4.0),
+            false,
+        )
+        .unwrap();
+        let expected = plan_pages_with(room, 2, false, window).unwrap();
+        assert_eq!(config.plan, expected);
+        assert_eq!(
+            config.later,
+            crate::cache_arm::later_bytes(expected.lanes, window as usize, true)
+        );
+        assert_eq!(
+            config.later,
+            u64::from(expected.lanes) * state::paged_fixed_bytes()
+        );
+        let arm = config.cache_arm.expect("explicit arm");
+        assert_eq!(arm.plan.budget_bytes, 4 * gib);
+        assert_eq!(arm.rules.grid, 128);
+        assert_eq!(arm.rules.chunk, 128);
+        assert!(arm.rules.warm_usable);
+
+        // Without --prompt-cache-gib the plan still carries the paged layout,
+        // but no store arm attaches (`qwen35.zig:184-196`).
+        let no_arm =
+            host_paged_config(room, 2, false, window, 128, total, 4 * gib, None, false).unwrap();
+        assert!(no_arm.cache_arm.is_none());
+        assert_eq!(no_arm.plan, expected);
+
+        // A budget past the 70% cap propagates the cache arm's refusal.
+        let refused = host_paged_config(
+            room,
+            2,
+            false,
+            window,
+            128,
+            total,
+            4 * gib,
+            Some(60.0),
+            false,
+        )
+        .expect_err("past cap");
+        assert!(matches!(refused, HostPagedConfigError::Cache(_)));
+        assert!(refused.to_string().contains("--prompt-cache-gib 60"));
+
+        // The config's plan equals a HostServe opening the same page pool.
+        let serve = HostServe::open(room, 2, false, window, u64::MAX, 128).unwrap();
+        assert_eq!(serve.pool.streams, config.plan.lanes);
+        assert_eq!(serve.pool.arena_bytes, config.plan.arena_bytes);
+        assert_eq!(serve.pool.tables_bytes, config.plan.tables_bytes);
+        assert_eq!(serve.later_bytes(serve.pool.streams), config.later);
     }
 }
