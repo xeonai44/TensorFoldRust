@@ -709,4 +709,182 @@ mod tests {
             .to_string()
             .contains("available memory is unknown and critical memory pressure. Wait for memory pressure to ease before starting."));
     }
+
+    /// Mirrors the bounded top-level walks of `qwen27_memory_test.zig`: the
+    /// live warning readings' edge cases (`:77`), pressure-only text (`:101`),
+    /// recommendation fit (`:119`), known/unavailable warning text (`:143`),
+    /// override fits (`:157`), the 32 GB Mac fit and wired raise (`:240`) and
+    /// every exact refusal-advice text (`:252`).
+    #[test]
+    fn qwen27_memory_test_exact_warning_and_refusal_advice_walks() {
+        let mib = 1usize << 20;
+        let g = 1usize << 30;
+        let real = 22_870_000_000usize;
+        let used = 11_381_000_000usize;
+        let one = 4_617_000_000usize;
+        let big = 10_000_000_000usize;
+        assert!(one <= room(real, used, None).unwrap());
+        assert!(big > room(real, used, None).unwrap());
+        assert_eq!(wired_raise(used, big, 32 * g), Some(23975));
+        assert_eq!(wired_raise(used, big, 16 * g), None);
+        let sixty = 60 * g;
+        let five = 5 * g;
+        let total = sixty + five + 8 * g;
+        let least = total + 4 * g;
+        assert_eq!(wired_raise(sixty, five, least), Some(total / mib));
+        assert_eq!(wired_raise(sixty, five, least - 1), None);
+        assert_eq!(wired_raise(sixty, five, total + g), None);
+        assert_eq!(
+            wired_raise(sixty, five + 1, least + mib),
+            Some(total / mib + 1)
+        );
+        let cases = [
+            (
+                advice(real, used, None, one, Some(32 * g)),
+                ": lower --parallel or --context",
+            ),
+            (
+                advice(real, used, None, big, Some(32 * g)),
+                ": Metal lets this Mac use 21.3 GiB; sudo sysctl iogpu.wired_limit_mb=23975 raises that limit enough for one stream at this context until reboot (or lower --context)",
+            ),
+            (
+                advice(real, used, None, big, Some(16 * g)),
+                ": no wired-limit raise fits one stream and leaves 4 GiB of this Mac's 16.0 GiB of RAM to the system: lower --context",
+            ),
+            (
+                advice(real, used, None, big, Some(26 * g)),
+                ": no wired-limit raise fits one stream and leaves 4 GiB of this Mac's 26.0 GiB of RAM to the system: lower --context",
+            ),
+            (
+                advice(real, used, Some("10737418240"), big, Some(32 * g)),
+                ": lower --parallel or --context",
+            ),
+            (
+                advice(real, used, Some("1.5"), big, Some(32 * g)),
+                ": lower --parallel or --context",
+            ),
+            (
+                advice(real, used, Some("274877906944"), big, Some(32 * g)),
+                ": Metal lets this Mac use 21.3 GiB; sudo sysctl iogpu.wired_limit_mb=23975 raises that limit enough for one stream at this context until reboot (or lower --context)",
+            ),
+            (
+                advice(real, used, None, big, None),
+                ": no wired-limit raise is known to fit one stream: lower --context",
+            ),
+        ];
+        for (a, text) in cases {
+            assert_eq!(a.to_string(), text);
+        }
+        let warning_cases = [
+            (
+                Warning {
+                    reserve: 8 * g,
+                    available: Some(4 * g),
+                    pressure: Some(1),
+                    streams: Some(1),
+                    context: Some(8192),
+                },
+                ["4.0 GiB available", "8.0 GiB"],
+            ),
+            (
+                Warning {
+                    reserve: 8 * g,
+                    available: None,
+                    pressure: Some(4),
+                    streams: None,
+                    context: None,
+                },
+                ["8.0 GiB", "available memory is unknown"],
+            ),
+            (
+                Warning {
+                    reserve: 8 * g,
+                    available: Some(0),
+                    pressure: None,
+                    streams: Some(0),
+                    context: Some(0),
+                },
+                ["8.0 GiB", "make memory available before starting"],
+            ),
+        ];
+        for (warning, needles) in warning_cases {
+            let message = warning.to_string();
+            for needle in needles {
+                assert!(message.contains(needle), "{message}");
+            }
+        }
+        // :77 live startup readings warn only past available memory or pressure.
+        let c = two_attention_config();
+        let mut fit = Fit {
+            config: c,
+            context: 4096,
+            slots: 2,
+            shared: true,
+            ring: 0,
+            planes: 5,
+            tap_row: 0,
+            current_rows: 128,
+            left: 0,
+        };
+        fit.left = fit.cost(128, 2).unwrap();
+        let page_size = 16384usize;
+        let pages = fit.left.div_ceil(page_size);
+        let reclaimed =
+            tensorfold_core::memory_policy::available_bytes(1, pages - 1, page_size).unwrap();
+        assert!(fit.left > page_size);
+        assert_eq!(
+            fit.warning(128, 2, 128, Some(reclaimed), Some(1)).unwrap(),
+            None
+        );
+        assert_eq!(
+            fit.warning(128, 2, 128, Some(fit.left), Some(1)).unwrap(),
+            None
+        );
+        assert_eq!(fit.warning(128, 2, 128, None, None).unwrap(), None);
+        let short = fit
+            .warning(128, 2, 128, Some(fit.left - 1), Some(1))
+            .unwrap()
+            .unwrap();
+        assert_eq!(short.reserve, fit.left);
+        assert_eq!(short.streams, Some(1));
+        assert!(short.context.unwrap() < fit.context - 128);
+        for pressure in [2u32, 4] {
+            let pressured = fit
+                .warning(128, 2, 128, Some(fit.left), Some(pressure))
+                .unwrap()
+                .unwrap();
+            assert_eq!(pressured.streams, None);
+            assert_eq!(pressured.context, None);
+        }
+        let unknown = fit.warning(128, 2, 128, None, Some(4)).unwrap().unwrap();
+        assert_eq!(unknown.context, None);
+        assert_eq!(unknown.streams, None);
+        // :101 pressure-only warnings omit --parallel/--context recommendations.
+        for pressure in [2u32, 4] {
+            for available in [fit.left, fit.left + g] {
+                let warning = fit
+                    .warning(128, 2, 128, Some(available), Some(pressure))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(warning.streams, None);
+                assert_eq!(warning.context, None);
+                let message = warning.to_string();
+                assert!(!message.contains("--parallel"), "{message}");
+                assert!(!message.contains("--context"), "{message}");
+                assert!(message.contains("settings fit available memory"));
+                assert!(message.contains("about memory pressure"));
+            }
+        }
+        // :157 overrides keep their width and still refuse an unaffordable startup.
+        fit.left = fit.cost(512, 2).unwrap();
+        for (text, width) in [("16", 16u32), ("512", 512), ("1024", 1024), ("2048", 2048)] {
+            let requested = crate::prompt_rows::requested(17, false, Some(text));
+            let explicit = crate::prompt_rows::override_rows(Some(text)).is_some();
+            assert_eq!(fit.choose(requested, explicit).unwrap(), width);
+        }
+        let invalid = crate::prompt_rows::requested(17, false, Some("invalid"));
+        let explicit = crate::prompt_rows::override_rows(Some("invalid")).is_some();
+        assert_eq!(fit.choose(invalid, explicit).unwrap(), 512);
+        assert_eq!(fit.streams(2048, true), Err(Error::TooManyStreams));
+    }
 }

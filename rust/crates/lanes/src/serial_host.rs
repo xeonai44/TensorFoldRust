@@ -422,7 +422,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             .iter()
             .map(|s| [s.start, s.end])
             .collect();
-        let plan = Plan::default();
+        let plan = self.open_plan(job, &decode_spans);
         // the cache's beginRewind rides the family's Snapshots; the driver's
         // own cache hook carries it (the port's Store borrows its rules)
         let start = Instant::now();
@@ -683,6 +683,48 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             "",
         );
         Ok(())
+    }
+
+    /// The store lookup and restore at request opening (upstream
+    /// `core/lane_stream.zig:105 kept` + `core/lane_cache_queue.zig:57
+    /// lookup`, and the backend restore `qwen27_slots.zig:29 opening`): the
+    /// store's `beginUser` restores the family's snapshot through
+    /// `Snapshots::restore` and returns the marks/from; a refused restore
+    /// falls back to a fresh pass inside the store. Requests the cache does
+    /// not key (untaught, prompt-only, prompt logprobs, scoped, or with
+    /// images/audio) keep the plain from-0 plan.
+    fn open_plan(&self, job: &Job, spans: &[[u32; 2]]) -> Plan {
+        let Some(store) = &self.cache else {
+            return Plan::default();
+        };
+        let r = &job.request;
+        if r.untaught
+            || r.prompt_only()
+            || r.prompt_logprobs.is_some()
+            || r.scope != 0
+            || !r.images.is_empty()
+            || !r.audios.is_empty()
+        {
+            return Plan::default();
+        }
+        let mut store = store.lock().unwrap();
+        let previous_salt = store.salt;
+        store.salt = r.cache_salt();
+        let previous_messages =
+            std::mem::replace(&mut store.message_starts, r.message_starts.to_vec());
+        let plan = store.begin_user(
+            r.cache_key(),
+            r.born_len(),
+            r.rewind_len,
+            r.user_end,
+            r.shared_prefixes,
+            r.chunks,
+            std::ptr::null_mut(),
+            spans,
+        );
+        store.salt = previous_salt;
+        store.message_starts = previous_messages;
+        plan
     }
 
     fn drafts_enabled(&self, job: &Job) -> bool {
@@ -1223,6 +1265,7 @@ mod tests {
         tokens: Vec<u32>,
         done: Option<Reason>,
         prefilled: bool,
+        prefilled_from: Option<u32>,
     }
 
     impl tensorfold_engine::engine::EventSink for ReplySink {
@@ -1230,7 +1273,10 @@ mod tests {
             let mut g = self.inner.lock().unwrap();
             match e {
                 Event::Tokens(t) => g.tokens.extend_from_slice(t),
-                Event::Prefilled(_) => g.prefilled = true,
+                Event::Prefilled(n) => {
+                    g.prefilled = true;
+                    g.prefilled_from = Some(n);
+                }
                 Event::Finished(f) => g.done = Some(f.reason),
                 _ => {}
             }
@@ -1904,6 +1950,197 @@ mod tests {
             self.calls.lock().unwrap().push(("release".into(), stands));
             true
         }
+    }
+
+    struct LookupSnapshot {
+        at: u32,
+    }
+
+    #[derive(Default)]
+    struct LookupFamilyState {
+        restored: Vec<u32>,
+        saved: Vec<u32>,
+    }
+
+    #[derive(Clone)]
+    struct LookupFamily {
+        inner: Arc<std::sync::Mutex<LookupFamilyState>>,
+    }
+
+    impl crate::prompt_cache::Snapshots for LookupFamily {
+        fn bytes(&self, _at: u32) -> u64 {
+            1024
+        }
+
+        fn save(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            at: u32,
+        ) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> {
+            self.inner.lock().unwrap().saved.push(at);
+            Ok(Box::new(LookupSnapshot { at }))
+        }
+
+        fn restore(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            saved: &crate::prompt_cache::Saved,
+        ) -> Result<(), crate::prompt_cache::StoreError> {
+            let st = saved
+                .downcast_ref::<LookupSnapshot>()
+                .ok_or(crate::prompt_cache::StoreError::RestoreRejected)?;
+            self.inner.lock().unwrap().restored.push(st.at);
+            Ok(())
+        }
+
+        fn drop_saved(&mut self, _saved: crate::prompt_cache::Saved) {}
+
+        fn saved_ptr(saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void {
+            saved
+                .downcast_ref::<LookupSnapshot>()
+                .map_or(std::ptr::null_mut(), |s| {
+                    s as *const LookupSnapshot as *mut _
+                })
+        }
+    }
+
+    #[derive(Default)]
+    struct LookupDriverLog {
+        resets: u32,
+        chunks: Vec<Vec<u32>>,
+    }
+
+    #[derive(Clone)]
+    struct LookupDriver {
+        log: Arc<std::sync::Mutex<LookupDriverLog>>,
+    }
+
+    impl Driver for LookupDriver {
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn info(&self) -> Info {
+            Info {
+                name: "lookup".into(),
+                context_window: 64,
+                prefill_step: 4,
+                ..Info::default()
+            }
+        }
+        fn reset(&mut self) -> Result<(), String> {
+            self.log.lock().unwrap().resets += 1;
+            Ok(())
+        }
+        fn prompt_chunk(&mut self, ids: &[u32], _last: bool) -> Result<(), String> {
+            self.log.lock().unwrap().chunks.push(ids.to_vec());
+            Ok(())
+        }
+        fn draw(
+            &mut self,
+            _sampling: Option<tensorfold_engine::sampling::Sampling>,
+        ) -> Result<u32, String> {
+            Ok(7)
+        }
+        fn advance(&mut self, _token: u32) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    /// Port-added adaptation of upstream `core/lane_stream.zig:105 kept` /
+    /// `core/lane_cache_queue.zig:57 lookup` to the direct serial host:
+    /// a request opening with a kept prefix restores that state through the
+    /// store (`qwen27_slots.zig:29 opening`) and prefills only the suffix;
+    /// salted or mismatched prompts fall back to a fresh reset pass. The
+    /// serial host has no lane `Stream`, so the test observes the restore
+    /// call, the driver's reset count and the chunk slices.
+    #[test]
+    fn opening_looks_up_and_restores_a_kept_prefix_then_falls_back_when_it_misses() {
+        let state = Arc::new(std::sync::Mutex::new(LookupFamilyState::default()));
+        let mut store = Store::new(
+            LookupFamily {
+                inner: Arc::clone(&state),
+            },
+            crate::prompt_cache::Rules {
+                warm: tensorfold_core::prompt_rules::Warm::On,
+                min_prompt: 1,
+                ..Default::default()
+            },
+            1 << 20,
+        );
+        let prompt = vec![1u32, 2, 3, 4, 5, 6, 7, 8];
+        assert!(store.keep(&prompt, 4, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(state.lock().unwrap().saved, vec![4]);
+
+        let log = Arc::new(std::sync::Mutex::new(LookupDriverLog::default()));
+        let host = Host::init(
+            Box::new(LookupDriver {
+                log: Arc::clone(&log),
+            }),
+            Some(store),
+        )
+        .unwrap();
+        let sink = ReplySink::new();
+        host.submit(
+            1,
+            Request {
+                prompt: Box::leak(prompt.clone().into_boxed_slice()),
+                max_tokens: 1,
+                ..Request::default()
+            },
+            Box::new(sink.clone()),
+        )
+        .unwrap();
+        assert_eq!(sink.wait(), Reason::Length);
+        assert_eq!(state.lock().unwrap().restored, vec![4]);
+        {
+            let g = log.lock().unwrap();
+            assert_eq!(g.resets, 0);
+            assert_eq!(g.chunks, vec![vec![5u32, 6, 7, 8]]);
+        }
+        assert_eq!(sink.inner.lock().unwrap().prefilled_from, Some(4));
+
+        // A salted request keys a different tenant: the unsalted entry misses,
+        // the driver resets and the whole prompt prefills.
+        let salted = ReplySink::new();
+        host.submit(
+            2,
+            Request {
+                prompt: Box::leak(prompt.into_boxed_slice()),
+                max_tokens: 1,
+                salted: true,
+                cache_salt: 9,
+                ..Request::default()
+            },
+            Box::new(salted.clone()),
+        )
+        .unwrap();
+        assert_eq!(salted.wait(), Reason::Length);
+        {
+            let g = log.lock().unwrap();
+            assert_eq!(g.resets, 1);
+            assert_eq!(g.chunks[1..], [vec![1u32, 2, 3, 4], vec![5u32, 6, 7, 8]]);
+        }
+        assert_eq!(state.lock().unwrap().restored, vec![4]);
+
+        // A prompt with no matching kept state resets fresh as well.
+        let other = ReplySink::new();
+        host.submit(
+            3,
+            Request {
+                prompt: Box::leak(vec![9u32, 10].into_boxed_slice()),
+                max_tokens: 1,
+                ..Request::default()
+            },
+            Box::new(other.clone()),
+        )
+        .unwrap();
+        assert_eq!(other.wait(), Reason::Length);
+        {
+            let g = log.lock().unwrap();
+            assert_eq!(g.resets, 2);
+            assert_eq!(g.chunks.last().unwrap(), &vec![9u32, 10]);
+        }
+        host.stop();
     }
 
     /// Port-added: the serial host wires a family's cache hooks into its

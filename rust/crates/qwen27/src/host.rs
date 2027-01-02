@@ -290,11 +290,14 @@ impl Driver for Qwen27Driver {
 
 /// `--prompt-cache-gib` and its override for the Qwen27 direct host
 /// (upstream `qwen27_served.zig:44-45  Options.cache_gib` /
-/// `cache_over_cap`).
+/// `cache_over_cap`), plus the host accounting inputs
+/// (`qwen27_served.zig:248-251`, `:499-510`) the direct host's room/later
+/// footprint reads when a caller supplies them.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CacheOptions {
     pub gib: Option<f64>,
     pub over_cap: bool,
+    pub accounting: crate::qwen27_served::HostAccounting,
 }
 
 /// The host's pieces (upstream qwen27_host.zig's Host; the serial host
@@ -348,18 +351,21 @@ impl Qwen27Host {
         let driver = Qwen27Driver::attach(runner, context)?;
         // Host room/later accounting (qwen27_served.zig:248-251, :499-510,
         // :519): the later footprint counts every unready slot's K/V rows and
-        // ring plus the GDN pool's unleased rollback bank; the direct host has
-        // no vision tower, ANE share, MTP head or draft slots at this seam, so
-        // those inputs are zero. The room comes from the device working set
-        // (the OS footprint reading in cache_fit still counts loaded weights).
+        // a drafter ring or MTP slot, the GDN pool's unleased rollback bank,
+        // the loaded vision tower's first use and the ANE share's priced
+        // cache bytes; the device room subtracts the device's allocated bytes
+        // when a caller supplies them (the metal wrapper has no allocated
+        // reading, so it defaults to 0). The room comes from the device
+        // working set (the OS footprint reading in cache_fit still counts
+        // loaded weights).
         let r = unsafe { &*runner };
         let device = r.device();
-        let device_room = crate::prompt_memory::room(
-            usize::try_from(device.max_working_set()).unwrap_or(usize::MAX),
-            0,
-            None,
-        )
-        .unwrap_or(0) as u64;
+        let allocated = cache.accounting.device_allocated.unwrap_or(0);
+        let device_room =
+            crate::qwen27_served::host_device_room(device.max_working_set(), allocated, None);
+        let share_bytes =
+            crate::qwen27_served::share_cache_bytes(cache.accounting.share.as_ref(), &model.config)
+                .unwrap_or(0);
         let room_inputs = crate::qwen27_served::HostRoomInputs {
             ram: crate::cache_fit::ram(),
             footprint: crate::cache_fit::footprint(),
@@ -367,10 +373,10 @@ impl Qwen27Host {
             slots: r.slots(),
             ready: r.slots(),
             slot_bytes: r.slot_bytes(),
-            ring_bytes: 0,
+            ring_bytes: cache.accounting.ring.bytes(),
             missing_before_bytes: r.missing_before_bytes(),
-            tower_first_use: 0,
-            share_cache_bytes: 0,
+            tower_first_use: cache.accounting.tower_first_use(),
+            share_cache_bytes: share_bytes,
             guards: crate::share_fit::Guards::read().unwrap_or_default(),
         };
         let accounting = crate::qwen27_served::host_room(&room_inputs);

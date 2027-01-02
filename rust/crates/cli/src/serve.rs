@@ -125,6 +125,10 @@ pub struct ServeFlags {
     /// A --prompt-cache-gib past the 70% cap is kept, not refused.
     #[arg(long = "prompt-cache-over-cap")]
     pub prompt_cache_over_cap: bool,
+    /// Plan the Qwen3.5 host paged KV flow from host readings (host-only;
+    /// the live Metal backend still executes contiguous caches).
+    #[arg(long = "host-kv-pages")]
+    pub host_kv_pages: bool,
     /// Sliding Weights: /v1/slide/learn writes what it is told into the
     /// served weights, live (the nemotron Metal host alone).
     #[arg(long)]
@@ -344,6 +348,55 @@ pub fn expand_config_args(args: &[String]) -> Result<Vec<String>, String> {
             usage.message.clone()
         }),
     }
+}
+
+/// The `--host-kv-pages` line: the host paged plan's geometry and the
+/// refusal to start live paged Metal serving (`native/qwen35.zig:118-135`;
+/// the live Metal backend still executes contiguous caches).
+#[cfg(target_os = "macos")]
+fn host_kv_pages_line(config: &tensorfold_qwen35::paged::HostPagedConfig) -> String {
+    let page_bytes = config.plan.page_bytes;
+    format!(
+        "tensorfold: --host-kv-pages: host page plan ready: {} streams over {} pages of 256 rows ({:.2} GiB, {:.2} MiB a page); the live Metal backend still executes contiguous caches, so paged serving is not wired",
+        config.plan.lanes,
+        config.plan.pages,
+        page_bytes as f64 / (1u64 << 30) as f64,
+        page_bytes as f64 / (1u64 << 20) as f64,
+    )
+}
+
+/// The `--host-kv-pages` host-serve setup: plan pages from host readings and
+/// the device working set, pair them with the paged cache arm, then refuse
+/// the live Metal execution path.
+#[cfg(target_os = "macos")]
+fn host_kv_pages_plan(
+    flags: &ServeFlags,
+    window: u64,
+    chunk: usize,
+    model: &tensorfold_qwen35::model::Model,
+) -> Result<tensorfold_qwen35::paged::HostPagedConfig, String> {
+    let total_ram = tensorfold_qwen27::cache_fit::ram().unwrap_or(0);
+    let loaded = tensorfold_qwen27::cache_fit::footprint().unwrap_or(0);
+    let device = model.gpu.device();
+    let room = tensorfold_qwen35::paged::host_plan_room(
+        Some(total_ram),
+        Some(loaded),
+        None,
+        device.max_working_set(),
+    );
+    let (lanes, lanes_fixed) = flags.lanes();
+    tensorfold_qwen35::paged::host_paged_config(
+        room,
+        lanes,
+        lanes_fixed,
+        window,
+        chunk,
+        total_ram,
+        loaded,
+        flags.prompt_cache_gib,
+        flags.prompt_cache_over_cap,
+    )
+    .map_err(|why| format!("tensorfold: {why}"))
 }
 
 /// The Phase 0 serve path: everything up to the engine open, then the open's refusal.
@@ -740,6 +793,23 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
             if window < 1 || window > native_window {
                 eprintln!("tensorfold: --context must fit the Qwen checkpoint's positive context window");
                 return Err(tensorfold_server::startup::StartupError::EngineFailed);
+            }
+            // --host-kv-pages: the host paged page plan and cache arm
+            // (native/qwen35.zig:118-135, :184-196) are host-only; the live
+            // Metal backend below still serves contiguous caches, so the
+            // host plan refuses before the backend opens.
+            if flags.host_kv_pages {
+                let step = tensorfold_qwen35::backend::Options::DEFAULT_CHUNK;
+                match host_kv_pages_plan(flags, window as u64, step, &model) {
+                    Ok(config) => {
+                        eprintln!("{}", host_kv_pages_line(&config));
+                        return Err(tensorfold_server::startup::StartupError::EngineFailed);
+                    }
+                    Err(why) => {
+                        eprintln!("{why}");
+                        return Err(tensorfold_server::startup::StartupError::EngineFailed);
+                    }
+                }
             }
             let options =
                 tensorfold_qwen35::backend::Options::new(window as usize).with_streams(lanes);
@@ -1293,6 +1363,7 @@ fn serve_metal_qwen27(
     let cache = tensorfold_qwen27::host::CacheOptions {
         gib: flags.prompt_cache_gib,
         over_cap: flags.prompt_cache_over_cap,
+        ..tensorfold_qwen27::host::CacheOptions::default()
     };
     let host = match Qwen27Host::open_with_cache(model, context, cache) {
         Ok(h) => h,
@@ -2546,4 +2617,55 @@ fn serve_instruct_sampling_flag_and_default_sampling_use_family_sampling() {
     assert_eq!(sampling["top_k"], serde_json::json!(20));
     let plain = Wrap::parse_from(["serve", "m"]).flags;
     assert!(default_sampling(&plain, "glm5_next", None).is_none());
+}
+
+/// Port-added: `--host-kv-pages` parses onto `ServeFlags`, and the host paged
+/// serve configuration (`native/qwen35.zig:118-135`, `:184-196`) plans its
+/// page geometry and paged cache arm while refusing live paged serving.
+#[cfg(target_os = "macos")]
+#[test]
+fn serve_host_kv_pages_flag_plans_the_qwen35_host_paged_flow() {
+    use clap::Parser as _;
+    #[derive(clap::Parser)]
+    struct Wrap {
+        #[arg(hide = true)]
+        model: Option<String>,
+        #[command(flatten)]
+        flags: ServeFlags,
+    }
+    let plain = Wrap::parse_from(["serve", "m"]).flags;
+    assert!(!plain.host_kv_pages);
+    let flags = Wrap::parse_from(["serve", "--host-kv-pages", "m"]).flags;
+    assert!(flags.host_kv_pages);
+
+    let gib = 1u64 << 30;
+    let total = 64 * gib;
+    let loaded = 4 * gib;
+    let room = tensorfold_qwen35::paged::host_plan_room(Some(total), Some(loaded), None, 48 * gib);
+    let config = tensorfold_qwen35::paged::host_paged_config(
+        room,
+        2,
+        false,
+        512,
+        tensorfold_qwen35::backend::Options::DEFAULT_CHUNK,
+        total,
+        loaded,
+        Some(4.0),
+        false,
+    )
+    .expect("roomy host paged plan");
+    assert!(config.plan.lanes >= 2);
+    assert!(config.plan.pages > 0);
+    assert_eq!(
+        config.later,
+        u64::from(config.plan.lanes) * tensorfold_qwen35::state::paged_fixed_bytes()
+    );
+    assert!(config.cache_arm.is_some());
+    let line = host_kv_pages_line(&config);
+    assert!(line.contains("--host-kv-pages: host page plan ready"));
+    assert!(line.contains("the live Metal backend still executes contiguous caches"));
+    assert!(line.contains(&format!(
+        "{} streams over {} pages",
+        config.plan.lanes, config.plan.pages
+    )));
 }
