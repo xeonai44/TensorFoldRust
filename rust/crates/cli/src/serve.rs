@@ -84,6 +84,9 @@ pub struct ServeFlags {
     /// Close a short repeated reasoning cycle where the engine supports it.
     #[arg(long)]
     pub loop_guard: bool,
+    /// Mix the matched API key's digest into each request's prompt cache salt.
+    #[arg(long = "cache-salt-per-key")]
+    pub cache_salt_per_key: bool,
     /// Produce the plain reference through the same engine.
     #[arg(long = "no-drafts")]
     pub no_drafts: bool,
@@ -166,6 +169,39 @@ pub struct ServeFlags {
     /// Keep no request content on disk and refuse stored or external-media features.
     #[arg(long)]
     pub confidential: bool,
+}
+
+/// Map `--cache-salt-per-key` onto the server config (upstream `serve.zig:247`
+/// fills `server_config.zig:58` from `args.cache_salt_per_key`).
+fn apply_cache_salt(flags: &ServeFlags, config: &mut Config) {
+    config.cache_salt_per_key = flags.cache_salt_per_key;
+}
+
+/// The `--cache-salt-per-key` checks after the engine opens: the capability
+/// refusal (upstream `serve.zig:301`, exit 2) and the no-API-keys notice
+/// (`serve.zig:306`). A pure host check over the built server state.
+pub(crate) fn cache_salt_startup(state: &AppState) -> Result<(), i32> {
+    let info = state.engine_info.as_ref();
+    let supported = info.is_some_and(|i| i.capability(tensorfold_engine::Capability::CacheSalt));
+    let backend = tensorfold_server::serve_setup::backend_name(
+        info.map_or("", |i| i.name.as_str()),
+        &state.config.identity_backend,
+    );
+    if let Some(line) = tensorfold_server::serve_setup::cache_salt_refusal(
+        state.config.cache_salt_per_key,
+        supported,
+        backend,
+    ) {
+        eprintln!("{line}");
+        return Err(2);
+    }
+    if let Some(line) = tensorfold_server::serve_setup::cache_salt_keyless_notice(
+        state.config.cache_salt_per_key,
+        state.auth.enabled(),
+    ) {
+        println!("[tensorfold] {line}");
+    }
+    Ok(())
 }
 
 /// The admission limits from the serve flags, validated with the ported
@@ -403,6 +439,7 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     server_config.reasoning_effort = flags.reasoning_effort.clone();
     server_config.thinking_budget = flags.thinking_budget;
     server_config.loop_guard = flags.loop_guard;
+    apply_cache_salt(flags, &mut server_config);
     server_config.keep_warm_s = flags.keep_warm.unwrap_or(900);
     let idle_max = i64::MAX / 1_000_000_000;
     if flags.idle_unload < 0 || flags.idle_unload > idle_max {
@@ -739,6 +776,9 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
             return 1;
         }
         state = state.with_auth(auth);
+        if let Err(code) = cache_salt_startup(&state) {
+            return code;
+        }
         // The idle keepalive on the engine's queue, armed by --keep-warm
         // (server.zig:93 — the ticker commits while idle and stops once
         // the window has passed; 0 never starts).
@@ -1013,6 +1053,9 @@ fn serve_metal_glm(
         return 1;
     }
     state = state.with_auth(auth);
+    if let Err(code) = cache_salt_startup(&state) {
+        return code;
+    }
     if let Some(graph) = &flags.slide_graph {
         state.config.slide_graph = Some(graph.clone());
         state.slide = tensorfold_server::slide_graph::Graph::init(Some(graph.clone()));
@@ -1215,6 +1258,9 @@ fn serve_metal_qwen27(
         return 1;
     }
     state = state.with_auth(auth);
+    if let Err(code) = cache_salt_startup(&state) {
+        return code;
+    }
     if keep_warm_s > 0 {
         if let Some(tick) = state.engine.as_ref().and_then(|e| e.keepalive()) {
             *state.keepalive.lock().unwrap() = Some(tensorfold_core::keepalive::Keepalive::start(
@@ -1606,6 +1652,9 @@ fn serve_metal_nemotron(
         return 1;
     }
     state = state.with_auth(auth);
+    if let Err(code) = cache_salt_startup(&state) {
+        return code;
+    }
     // The Folded Memory engine-thread operations (engine.memoryOp).
     state = state.with_memory(std::sync::Arc::new(HostMemory(host.clone())));
     // The slide graph's file (server.zig:55's slide_graph config).
@@ -1980,6 +2029,9 @@ fn serve_linux_cuda(
         return 1;
     }
     state = state.with_auth(auth);
+    if let Err(code) = cache_salt_startup(&state) {
+        return code;
+    }
     // The idle keepalive, armed by --keep-warm when the engine has a
     // queue target (server.zig:93).
     if keep_warm_s > 0 {
@@ -2183,6 +2235,76 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         assert_eq!(expand_config_args(&argv).unwrap(), argv);
+    }
+
+    /// Port-added: `--cache-salt-per-key` parses onto `ServeFlags`, maps into
+    /// `Config::cache_salt_per_key` (upstream `serve.zig:247` /
+    /// `server_config.zig:58`), and the config file spelling
+    /// `cache_salt_per_key` expands to the same switch (`cli.zig:71/425`).
+    #[test]
+    fn serve_cache_salt_per_key_flag_maps_to_config_and_toml() {
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[arg(hide = true)]
+            model: Option<String>,
+            #[command(flatten)]
+            flags: ServeFlags,
+        }
+        let plain = Wrap::parse_from(["serve", "m"]).flags;
+        assert!(!plain.cache_salt_per_key);
+        let mut config = Config::new("m".into());
+        apply_cache_salt(&plain, &mut config);
+        assert!(!config.cache_salt_per_key);
+        let on = Wrap::parse_from(["serve", "--cache-salt-per-key", "m"]).flags;
+        assert!(on.cache_salt_per_key);
+        apply_cache_salt(&on, &mut config);
+        assert!(config.cache_salt_per_key);
+
+        let path = temp_file("cache-salt", "cache_salt_per_key = true\n", 0o600);
+        let path_text = path.to_string_lossy().into_owned();
+        let argv: Vec<String> = ["m", "--config", &path_text]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let expanded = expand_config_args(&argv).unwrap();
+        assert!(expanded.iter().any(|s| s == "--cache-salt-per-key"));
+        let parsed = Wrap::parse_from(std::iter::once("serve".to_string()).chain(expanded)).flags;
+        assert!(parsed.cache_salt_per_key);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Port-added: the startup checks (`serve.zig:301` capability refusal,
+    /// `serve.zig:306` no-API-keys notice) over the built server state.
+    #[test]
+    fn serve_cache_salt_startup_checks_capability_and_keyless_state() {
+        let mut config = Config::new("m".into());
+        config.cache_salt_per_key = true;
+        let unsupported = AppState::new(config.clone()).with_engine_info(tensorfold_engine::Info {
+            name: "qwen27".into(),
+            ..tensorfold_engine::Info::default()
+        });
+        assert_eq!(cache_salt_startup(&unsupported), Err(2));
+        let capable = AppState::new(config.clone()).with_engine_info(tensorfold_engine::Info {
+            name: "lanes".into(),
+            cache_salt: true,
+            ..tensorfold_engine::Info::default()
+        });
+        assert_eq!(cache_salt_startup(&capable), Ok(()));
+        let keyed = AppState::new(config)
+            .with_auth(Auth::init(&["sk-one".to_string()], "", None, false).expect("auth"));
+        let keyed = keyed.with_engine_info(tensorfold_engine::Info {
+            name: "lanes".into(),
+            cache_salt: true,
+            ..tensorfold_engine::Info::default()
+        });
+        assert_eq!(cache_salt_startup(&keyed), Ok(()));
+        // Flag off: neither refusal nor notice, even on an unsupported engine.
+        let off =
+            AppState::new(Config::new("m".into())).with_engine_info(tensorfold_engine::Info {
+                name: "qwen27".into(),
+                ..tensorfold_engine::Info::default()
+            });
+        assert_eq!(cache_salt_startup(&off), Ok(()));
     }
 }
 
