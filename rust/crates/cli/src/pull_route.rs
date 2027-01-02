@@ -553,7 +553,15 @@ pub fn ureq_agent(s: &Settings, url: &str) -> Option<ureq::Agent> {
 /// table so [`explain`] formats them the way it formats socket failures.
 pub fn record_transport_failure(url: &str, err: &ureq::Error) {
     let s = settings();
-    let proxy = proxy_for_url(&s, url);
+    record_transport_failure_with(url, err, &s);
+}
+
+/// [`record_transport_failure`] against explicit settings, for live callers
+/// that captured the configured route before a request.
+///
+/// Port-added.
+pub fn record_transport_failure_with(url: &str, err: &ureq::Error, s: &Settings) {
+    let proxy = proxy_for_url(s, url);
     let ureq::Error::Transport(t) = err else {
         return;
     };
@@ -887,19 +895,21 @@ pub fn address_deadline(address: IpAddr, port: u16) -> Option<Instant> {
         .map(|a| a.2)
 }
 
+/// Shared stall-read counter, as upstream's one `stall_count` global
+/// (pull_route.zig:294-298).
+static STALL_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Counts a socket read that saw no bytes within the stall timeout.
 ///
 /// Upstream: `pull_route.zig:294  pub fn stalled`.
 pub fn stalled() {
-    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    STALL_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Upstream: `pull_route.zig:298  pub fn stalls`.
 #[must_use]
 pub fn stalls() -> u64 {
-    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    COUNT.load(std::sync::atomic::Ordering::Relaxed)
+    STALL_COUNT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// What the last failed connect met, for the message pull prints instead of
@@ -1011,6 +1021,13 @@ fn proxy_text(p: &Proxy) -> String {
 /// The writer's error.
 pub fn proxy_in_use(w: &mut dyn Write) -> std::io::Result<()> {
     let s = settings();
+    proxy_in_use_with(&s, w)
+}
+
+/// [`proxy_in_use`] against explicit settings, without credentials.
+///
+/// Port-added.
+pub fn proxy_in_use_with(s: &Settings, w: &mut dyn Write) -> std::io::Result<()> {
     if s.https.is_none() && s.http.is_none() {
         return w.write_all(b"no proxy is set (HTTPS_PROXY, HTTP_PROXY, ALL_PROXY)");
     }
