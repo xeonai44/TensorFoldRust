@@ -560,4 +560,67 @@ mod tests {
         let ns = budget::needs(&p, &c, &s);
         Setup { s, p, ns }
     }
+    /// Mirrors `zig/src/cluster/admission_test.zig:118` test "the admission
+    /// tables for CLUSTER.md (TF_CLUSTER_REPORT=1)". Upstream prints the
+    /// table only when that environment variable is set and asserts nothing;
+    /// this host walk runs every row without an environment gate or external
+    /// table and pins the computed values.
+    #[test]
+    fn the_admission_tables_for_cluster_md_are_bounded_host_reports() {
+        for glm in [false, true] {
+            for mla in [plan::MlaSplit::Heads, plan::MlaSplit::Streams] {
+                let x = setup(
+                    glm,
+                    Options {
+                        streams: 32,
+                        context: 8192,
+                        mla,
+                        ..Options::default()
+                    },
+                );
+                let max_8k = max_streams(&x.p, &x.ns, &x.s, 8192);
+                let max_32k = max_streams(&x.p, &x.ns, &x.s, 32768);
+                let max_ctx = max_context(&x.p, &x.ns, &x.s, 32);
+                assert!(max_8k >= 128, "glm={glm} mla={mla:?} max_8k={max_8k}");
+                assert!(max_32k >= 32, "glm={glm} mla={mla:?} max_32k={max_32k}");
+                assert!(max_ctx > 65536, "glm={glm} mla={mla:?} max_ctx={max_ctx}");
+                for ctx in [8192u64, 32768] {
+                    for n in [32u32, 64, 128] {
+                        let mut q = x.p.clone();
+                        q.opts.streams = n;
+                        q.opts.context = ctx;
+                        let mut worst = 0u64;
+                        let mut kv = 0u64;
+                        let mut state = 0u64;
+                        for (r, need) in x.ns.iter().enumerate() {
+                            let held = budget::caches(&q, &x.s, r as u32);
+                            let total = need.weight_bytes()
+                                + need.drafter
+                                + budget::buffers(&q, &x.s, r as u32)
+                                + held.0
+                                + held.1
+                                + q.opts.margin;
+                            if total < worst {
+                                continue;
+                            }
+                            worst = total;
+                            kv = held.0;
+                            state = held.1;
+                        }
+                        assert!(worst > 0 && budget::gb(worst).is_finite());
+                        assert!(budget::gb(kv) >= 0.0 && budget::gb(state) >= 0.0);
+                        let fit = fits_at(&x.p, &x.ns, &x.s, n, ctx);
+                        if ctx == 8192 && n <= 64 {
+                            assert!(fit, "glm={glm} mla={mla:?} {n} x {ctx} should fit");
+                        }
+                        if ctx == 32768 && n == 128 {
+                            assert_eq!(fit, mla == plan::MlaSplit::Streams);
+                        }
+                    }
+                }
+                let chunk = chunk_rows(&x.p, &x.ns, &x.s, 32, 8192, 0.5, TB5_POLLED);
+                assert!(chunk > 0, "glm={glm} mla={mla:?} chunk={chunk}");
+            }
+        }
+    }
 }

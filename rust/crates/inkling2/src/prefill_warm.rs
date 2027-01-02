@@ -48,6 +48,26 @@ pub fn reached_last_row(start: u64, absorbed: u32, prompt_len: usize, warm_last_
 mod tests {
     use super::*;
 
+    /// Mirrors `decode_wave3_test.zig:27` test "prefill warm: tail window
+    /// gating skips pre-window chunks and warms last prompt row".
+    #[test]
+    fn prefill_warm_tail_window_gating_skips_pre_window_chunks_and_warms_last_prompt_row() {
+        let prompt_len = 32768usize;
+        let win = 2048usize;
+        let blk = 8usize;
+        assert_eq!(30712, tail_start(prompt_len, win, blk));
+        for end in [4096usize, 8192, 12288, 16384, 20480, 24576, 28672] {
+            assert!(!chunk_needs_taps(end, prompt_len, win, blk));
+        }
+        assert!(chunk_needs_taps(32768, prompt_len, win, blk));
+        assert_eq!(0, take_rows(0, 1, 1, false));
+        assert_eq!(1, take_rows(0, 1, 1, true));
+        assert!(reached_last_row(0, 1, 1, true));
+        assert_eq!(255, take_rows(0, 256, 256, false));
+        assert_eq!(256, take_rows(0, 256, 256, true));
+        assert!(reached_last_row(0, 256, 256, true));
+    }
+
     #[test]
     fn the_tail_window_starts_a_window_and_block_back() {
         assert_eq!(tail_start(100, 8, 4), 88);

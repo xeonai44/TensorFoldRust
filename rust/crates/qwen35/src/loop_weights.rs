@@ -1,11 +1,39 @@
 //! SenseNova router ownership and text tensor selection.
 //!
 //! Port of `zig/src/families/qwen3_5/loop_weights.zig` (52 lines): the host
-//! selection and byte rules; the checkpoint-backed loader is device-side.
+//! selection and byte rules, plus the checkpoint-backed FP32 router loader
+//! over [`crate::table::Table`].
 
 use tensorfold_safetensors::{DType, Tensor};
 
 use crate::cuda_sm110::Geometry;
+use crate::table::Table;
+
+/// The four FP32 mHC router tensors' arena offsets (upstream
+/// `loop_weights.zig:7  pub const Routers`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Routers {
+    pub attn_weight: u64,
+    pub attn_bias: u64,
+    pub ffn_weight: u64,
+    pub ffn_bias: u64,
+}
+
+/// Where a router load places its bytes: the engine or a drafter's arena
+/// (upstream's `e.alloc` / `e.arena.upload` pair).
+pub trait RouterArena {
+    fn hidden(&self) -> usize;
+    /// Reserve `bytes` in the arena and return their address/offset.
+    ///
+    /// # Errors
+    /// The arena's own refusal.
+    fn alloc(&mut self, bytes: usize) -> Result<u64, crate::Error>;
+    /// Copy `bytes` to `at` in the arena.
+    ///
+    /// # Errors
+    /// The arena's own refusal.
+    fn upload(&mut self, at: u64, bytes: &[u8]) -> Result<(), crate::Error>;
+}
 
 /// 256-byte arena alignment (`cuda_scratch.zig:15  pub fn aligned`).
 #[must_use]
@@ -41,6 +69,40 @@ pub fn bytes(g: &Geometry, i: usize) -> usize {
 /// Whether the text loader reads tensor `name` from this geometry.
 ///
 /// Upstream: `loop_weights.zig:30  pub fn loaded`.
+/// Load physical layer `prefix`'s four FP32 mHC router tensors into `e`.
+///
+/// Upstream: `loop_weights.zig:22  pub fn load`.
+///
+/// # Errors
+/// [`crate::Error::UnexpectedQwenTensor`] for a missing or wrongly shaped
+/// tensor, or the arena's own refusal from [`RouterArena`].
+pub fn load<E: RouterArena>(e: &mut E, ck: &Table, prefix: &str) -> Result<Routers, crate::Error> {
+    let shape = [8, 2 * e.hidden()];
+    Ok(Routers {
+        attn_weight: put_router(e, ck, &format!("{prefix}mhc_attn.weight"), &shape)?,
+        attn_bias: put_router(e, ck, &format!("{prefix}mhc_attn.bias"), &[8])?,
+        ffn_weight: put_router(e, ck, &format!("{prefix}mhc_ffn.weight"), &shape)?,
+        ffn_bias: put_router(e, ck, &format!("{prefix}mhc_ffn.bias"), &[8])?,
+    })
+}
+
+fn put_router<E: RouterArena>(
+    e: &mut E,
+    ck: &Table,
+    key: &str,
+    shape: &[usize],
+) -> Result<u64, crate::Error> {
+    let t = ck
+        .get(key)
+        .map_err(|_| crate::Error::UnexpectedQwenTensor)?;
+    if !t.is(DType::F32, shape) {
+        return Err(crate::Error::UnexpectedQwenTensor);
+    }
+    let at = e.alloc(t.data.len())?;
+    e.upload(at, t.data)?;
+    Ok(at)
+}
+
 #[must_use]
 pub fn loaded(g: &Geometry, name: &str) -> bool {
     if name == "lm_head.weight"
@@ -181,7 +243,13 @@ mod tests {
     /// `loop_geometry_test.zig:274  test "SenseNova loop: F32 delta bias retains stored bits"`.
     #[test]
     fn f32_delta_bias_retains_stored_bits() {
-        let bits = [0x3f808000u32, 0x3f818001, 0xbf808001, 0x3f807fff, 0x3f808001];
+        let bits = [
+            0x3f808000u32,
+            0x3f818001,
+            0xbf808001,
+            0x3f807fff,
+            0x3f808001,
+        ];
         let mut bytes = Vec::new();
         for b in bits {
             bytes.extend_from_slice(&b.to_le_bytes());

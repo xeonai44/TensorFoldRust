@@ -575,4 +575,84 @@ mod tests {
         let none = expected_max(4, 224, 0.0);
         assert!(none.abs() <= 1e-12);
     }
+    /// Mirrors `zig/src/cluster/cost_test.zig:69` test "the cost tables for
+    /// CLUSTER.md (TF_CLUSTER_REPORT=1)". Upstream prints the table only when
+    /// that environment variable is set and asserts nothing; this host walk
+    /// builds the same seven plan/context rows and both layout/link
+    /// acceptance rounds without an environment gate or external table.
+    #[test]
+    fn the_cost_tables_for_cluster_md_are_bounded_host_reports() {
+        let cases: [(&str, bool, plan::MlaSplit, u64); 7] = [
+            ("K3 TP4xEP4, MLA by heads (prose)", false, plan::MlaSplit::Heads, 2048),
+            ("K3 TP4xEP4, MLA by heads", false, plan::MlaSplit::Heads, 8192),
+            ("K3 TP4xEP4, MLA by streams", false, plan::MlaSplit::Streams, 8192),
+            ("K3 TP4xEP4, MLA by streams", false, plan::MlaSplit::Streams, 32768),
+            ("GLM-5.3 TP4xEP4, MLA by heads", true, plan::MlaSplit::Heads, 8192),
+            ("GLM-5.3 TP4xEP4, MLA by streams", true, plan::MlaSplit::Streams, 8192),
+            ("GLM-5.3 TP4xEP4, MLA by streams", true, plan::MlaSplit::Streams, 32768),
+        ];
+        for (name, glm, mla, context) in cases {
+            let x = setup(
+                glm,
+                plan::Options {
+                    streams: 128,
+                    context,
+                    mla,
+                    ..plan::Options::default()
+                },
+            );
+            let text = crate::status::costs(&x.p, &x.ns, &x.s, context);
+            assert!(text.starts_with("round"), "{name}");
+            assert!(text.contains("1 row") && text.contains("128 rows"), "{name}");
+            assert!(text.contains("32 + 512 prompt"), "{name}");
+            // header + seven round rows
+            assert_eq!(8, text.lines().count(), "{name}");
+        }
+        let layouts = [
+            ("EP4", plan::Layout { tensor: 4, expert: 4, pipeline: 0 }),
+            (
+                "experts split",
+                plan::Layout { tensor: 4, expert: 1, pipeline: 0 },
+            ),
+        ];
+        for (label, layout) in layouts {
+            let x = setup(
+                false,
+                plan::Options {
+                    streams: 32,
+                    context: 2048,
+                    layout,
+                    ..plan::Options::default()
+                },
+            );
+            for (link_name, link) in [
+                ("polled", traffic::TB5_POLLED),
+                ("event", traffic::TB5_EVENT),
+            ] {
+                let c = round(
+                    &x.p,
+                    &x.ns,
+                    &x.s,
+                    Round {
+                        rows: 32,
+                        streams: 32,
+                        context: 2048,
+                        ..Round::default()
+                    },
+                    link,
+                    Efficiency::default(),
+                );
+                assert!(c.dense_ms.is_finite() && c.expert_ms.is_finite());
+                assert!(c.cache_ms.is_finite() && c.compute_ms.is_finite());
+                assert!(c.compute_ms > 0.0 && c.total_ms.is_finite() && c.total_ms > 0.0);
+                assert!(c.tokens_per_second(32.0).is_finite());
+                assert!(c.comm.steps > 0 && c.comm.ms >= 0.0);
+                assert!(
+                    c.tokens_per_second(32.0) > 0.0,
+                    "{label}/{link_name} rate must be positive"
+                );
+            }
+        }
+    }
+
 }
