@@ -631,6 +631,15 @@ fn update(
     Ok(Piece { text: note, tokens })
 }
 
+/// The request's cache salt for this port's compaction notes: the body's
+/// `cache_salt` keyed under the server's tool-id key. Upstream resolves the
+/// salt in `openai.plan` and `compact.prepare` assigns it to `cx.cache_salt`
+/// (`compact.zig:105`); per-key mixing and engine cache-key salting remain
+/// route-wiring gaps, so this is the field-only mix (0 when absent).
+fn request_salt(state: &AppState, raw: &Value) -> Result<u64, Refused> {
+    crate::cache_salt::field(&state.tool_ids, raw)
+}
+
 /// The conversation rebuilt: the note over the compacted middle, the kept
 /// tail, the retry that drops the split and cuts further back. Upstream:
 /// `rebuild` (compact.zig:105).
@@ -639,6 +648,7 @@ fn rebuild(
     raw: &Value,
     at: CompactAt,
     msgs: &[Value],
+    salt: u64,
 ) -> Result<(Prepared, Stamp), Refused> {
     let Some(text) = state.text.as_ref() else {
         return Err(Refused::request(state.engineless_problem.clone()));
@@ -653,7 +663,7 @@ fn rebuild(
         .config
         .compact_memory
         .as_deref()
-        .and_then(|dir| crate::compact_mem::load_mem(dir, msgs, 0));
+        .and_then(|dir| crate::compact_mem::load_mem(dir, msgs, salt));
     let hash_ok = slot.as_ref().is_some_and(|m| crate::compact_mem::hashes(msgs, m));
     let prev: &str = if hash_ok {
         slot.as_ref().map(|m| m.note.as_str()).unwrap_or_default()
@@ -713,7 +723,7 @@ fn rebuild(
         match chat::prepare_messages(state, &next, &built) {
             Ok(prepared) => {
                 if let Some(dir) = state.config.compact_memory.as_deref() {
-                    crate::compact_mem::store_mem(dir, msgs, tail, &note, 0);
+                    crate::compact_mem::store_mem(dir, msgs, tail, &note, salt);
                 }
                 let used = prepared.prompt_len;
                 return Ok((
@@ -797,7 +807,8 @@ pub fn prepare_compact(
         crate::messages::normalize(Some(messages_value), "system", needs_user_after_tool)
             .map_err(Refused::request)?;
     let normalized = crate::messages::tool_arguments(normalized);
-    rebuild(state, raw, at, &normalized)
+    let salt = request_salt(state, raw)?;
+    rebuild(state, raw, at, &normalized, salt)
 }
 
 /// The stamp on a reply (compact.zig:83): the compaction object beside the

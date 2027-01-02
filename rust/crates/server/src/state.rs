@@ -247,6 +247,8 @@ pub struct AppState {
     /// The engine's request ids, one a request (the cancel queue keys
     /// them; upstream's ``input.id`` carries the reply's own).
     next_request_id: std::sync::atomic::AtomicU64,
+    /// The tool-id and cache-salt key (upstream `server.zig:63 srv.tool_ids`).
+    pub tool_ids: crate::ids::Key,
     /// Responses socket cache bytes across every open socket
     /// (server.zig:90 srv.ws_cache_bytes).
     pub ws_cache_bytes: Arc<std::sync::atomic::AtomicUsize>,
@@ -375,6 +377,8 @@ impl AppState {
             generating: std::sync::atomic::AtomicU64::new(0),
             draining: std::sync::atomic::AtomicBool::new(false),
             next_request_id: std::sync::atomic::AtomicU64::new(0),
+            tool_ids: crate::ids::Key::random()
+                .unwrap_or_else(|_| crate::ids::Key::of(b"tensorfold cache salt")),
             slide: slide_graph,
             ws_cache_bytes: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             memory: None,
@@ -476,6 +480,12 @@ impl AppState {
         self.engine_info = Some(info);
         self
     }
+    /// Set the server's tool-id/cache-salt key (tests pin a stable key).
+    pub fn with_tool_ids(mut self, key: crate::ids::Key) -> AppState {
+        self.tool_ids = key;
+        self
+    }
+
 
     /// Wire the engine and its model text (the serve path's open): the
     /// prompt-cache plan read here too, when the engine prefill-steps

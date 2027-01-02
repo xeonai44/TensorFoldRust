@@ -680,4 +680,6 @@ mod tool_parse_bounds_walks;
 #[cfg(test)]
 mod tool_parse_visibility_walks;
 #[cfg(test)]
+mod tool_protocol_security_walks;
+#[cfg(test)]
 mod private_files_walks;
