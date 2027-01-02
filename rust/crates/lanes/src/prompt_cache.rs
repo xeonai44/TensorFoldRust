@@ -178,6 +178,44 @@ pub trait Snapshots {
     fn reads_learned(&self) -> bool {
         false
     }
+    /// The peer rank's disk need for a learned write (None: no peer hook,
+    /// upstream's null `peer_need` slot).
+    fn peer_need(&mut self, _saved: &Saved, _extra: u64) -> Option<Result<u64, StoreError>> {
+        None
+    }
+    /// The peer rank's reclaim for one learned state (None: no hook).
+    fn peer_reclaim(&mut self, _dir: &str, _key: u64) -> Option<Result<u64, StoreError>> {
+        None
+    }
+    /// The peer rank's next other identity after `after` (None: no hook).
+    fn peer_other_next(&mut self, _after: Option<u64>) -> Option<Result<Option<u64>, StoreError>> {
+        None
+    }
+    /// The peer rank's bytes for another identity (None: no hook).
+    fn peer_other_bytes(&mut self, _id: u64) -> Option<Result<u64, StoreError>> {
+        None
+    }
+    /// The peer rank's recency stamp for another identity (None: no hook).
+    fn peer_other_used(&mut self, _id: u64) -> Option<Result<u64, StoreError>> {
+        None
+    }
+    /// The peer rank's removal of another identity (None: no hook).
+    fn peer_other_remove(&mut self, _id: u64) -> Option<Result<(), StoreError>> {
+        None
+    }
+    /// The peer rank's reservation for a learned write (None: no hook).
+    fn peer_reserve(
+        &mut self,
+        _saved: &Saved,
+        _key: u64,
+        _extra: u64,
+    ) -> Option<Result<(), StoreError>> {
+        None
+    }
+    /// The peer rank's finish for a learned write reservation (None: no hook).
+    fn peer_finish(&mut self, _key: u64, _success: bool) -> Option<Result<(), StoreError>> {
+        None
+    }
     /// The rows tier's image hooks, when the family lays out kept states as
     /// parts (upstream `vtable.rows`; None: the rows store refuses).
     fn rows_image(&mut self) -> Option<&mut dyn crate::rows_store::RowsImage> {
@@ -4891,7 +4929,7 @@ mod tests {
     // ------------------------------------------------------------------
     // Learned single-rank walks from prompt_cache_learn_test.zig (the first
     // two walks are already mirrored above as prompt_cache_test.zig:290/320;
-    // the paired peer walks await the unported fabric peer hooks)
+    // the paired peer walks live in prompt_learn_peer_walks.rs)
 
     use std::sync::atomic::{AtomicU64, Ordering};
 

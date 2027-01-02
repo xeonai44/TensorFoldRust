@@ -408,26 +408,33 @@ pub fn remove_other(root: &str, keep: &str, id: u64) -> std::io::Result<()> {
     // The tree's health first: a refused type error, not a partial
     // delete; a missing tree is already gone (upstream's empty Ok)
     bytes(&dir)?;
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(refused("LearnedDirectoryRead")),
+    let held = match lock_identity(&dir, false)? {
+        Some(lease) => lease,
+        None => return Err(refused("LearnedBusy")),
     };
-    for entry in entries {
-        let entry = entry.map_err(|_| refused("LearnedDirectoryRead"))?;
-        let name = entry.file_name();
-        if name == "." || name == ".." {
-            continue;
+    {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(refused("LearnedDirectoryRead")),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|_| refused("LearnedDirectoryRead"))?;
+            let name = entry.file_name();
+            if name == "." || name == ".." {
+                continue;
+            }
+            if !entry
+                .file_type()
+                .map_err(|_| refused("LearnedDirectoryRead"))?
+                .is_file()
+            {
+                return Err(refused("LearnedDirectoryType"));
+            }
+            unlink(&entry.path())?;
         }
-        if !entry
-            .file_type()
-            .map_err(|_| refused("LearnedDirectoryRead"))?
-            .is_file()
-        {
-            return Err(refused("LearnedDirectoryType"));
-        }
-        unlink(&entry.path())?;
     }
+    held.release(); // before rmdir: on Windows the lock is a file inside the directory
     match std::fs::remove_dir(&dir) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
