@@ -152,14 +152,22 @@ impl Secret {
     }
 
     /// The key in the file TF_RANK_SECRET_FILE names, or NONE when it is
-    /// unset or blank (upstream rank_auth.zig:80 fromEnv; the platform's
-    /// path expansion rides the environment tranche).
+    /// unset or blank (upstream rank_auth.zig:80 fromEnv over
+    /// environment.path).
     pub fn from_env() -> Result<Secret, AuthError> {
-        match std::env::var(ENV_NAME) {
-            Ok(text) if !text.trim().is_empty() => Secret::from_file(&text),
-            Ok(_) => Ok(Secret::NONE),
-            Err(std::env::VarError::NotPresent) => Ok(Secret::NONE),
-            Err(_) => Err(AuthError::SecretUnreadable),
+        let raw = std::env::var(ENV_NAME).ok();
+        Secret::from_env_value(raw.as_deref())
+    }
+
+    /// `from_env` over an injected setting text: the registered path row
+    /// refuses control characters before any file is opened, blank or unset
+    /// is NONE, and any other text names a key file.
+    pub fn from_env_value(raw: Option<&str>) -> Result<Secret, AuthError> {
+        let text = crate::environment_read::path(ENV_NAME, raw)
+            .map_err(|_| AuthError::SecretUnreadable)?;
+        match text {
+            Some(text) => Secret::from_file(text),
+            None => Ok(Secret::NONE),
         }
     }
 }

@@ -110,6 +110,10 @@ pub mod environment_read;
 pub mod environment_rules;
 pub mod environment_valid_cases;
 pub mod environment_words;
+#[cfg(test)]
+mod environment_host_walks;
+#[cfg(test)]
+mod rank_auth_host_walks;
 #[cfg(target_os = "macos")]
 pub mod file_identity;
 #[cfg(target_os = "macos")]
