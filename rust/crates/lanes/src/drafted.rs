@@ -354,7 +354,9 @@ impl<'a> Drafted<'a> {
         // Safety: the caller passes a live stream.
         let s_ref = unsafe { &*s };
         let lane = self.lanes.get(&key).expect("the lane was just inserted");
-        let from = lane.stepped.unwrap_or_else(|| u64::from(Drafted::pass_from(s_ref)));
+        let from = lane
+            .stepped
+            .unwrap_or_else(|| u64::from(Drafted::pass_from(s_ref)));
         let to: u64 = if done {
             s_ref.prompt().len() as u64
         } else {
@@ -399,10 +401,22 @@ impl<'a> Drafted<'a> {
     /// # Errors
     /// The drafter's absorb refusal.
     fn take(&mut self, s: *mut Stream<'_>, f: Features, start: u64) -> Result<(), Error> {
+        Drafted::take_rows(self.drafter.as_mut(), &mut self.lanes, s, f, start)
+    }
+
+    /// `take` over split drafter and lane state, so the `prefill_features`
+    /// sink can hold both while the target is borrowed mutably.
+    fn take_rows(
+        drafter: &mut dyn Drafter,
+        lanes: &mut HashMap<usize, Lane>,
+        s: *mut Stream<'_>,
+        f: Features,
+        start: u64,
+    ) -> Result<(), Error> {
         // Safety: the caller passes a live stream.
         let s_ref = unsafe { &mut *s };
         let ids_len = s_ref.prompt().len();
-        let warm_last = self.drafter.facts().prefill_warm_last_row;
+        let warm_last = drafter.facts().prefill_warm_last_row;
         let limit: u64 = if warm_last {
             ids_len as u64
         } else {
@@ -416,7 +430,7 @@ impl<'a> Drafted<'a> {
         let follow_start = ((start + 1) as usize).min(ids_len);
         let follow_len = (rows.rows as usize).min(ids_len - follow_start);
         let ids = s_ref.prompt();
-        self.drafter.absorb(&[Absorb {
+        drafter.absorb(&[Absorb {
             stream: s,
             features: rows,
             start,
@@ -427,7 +441,7 @@ impl<'a> Drafted<'a> {
             offered: 0,
         }])?;
         if warm_last && start + u64::from(rows.rows) == ids_len as u64 {
-            if let Some(lane) = self.lanes.get_mut(&(s as usize)) {
+            if let Some(lane) = lanes.get_mut(&(s as usize)) {
                 lane.warmed_last = true;
                 lane.rows = true;
             }
@@ -613,20 +627,29 @@ impl<'a> Drafted<'a> {
                 offered: 0,
             });
         }
-        if !absorbs.is_empty() {
-            let ready: Vec<Absorb<'_, '_>> = absorbs
-                .iter()
-                .map(|a| Absorb {
-                    stream: a.stream,
-                    features: a.features,
-                    start: a.start,
-                    follow: &a.follow,
-                    rows: a.rows.as_deref(),
-                    prompt: a.prompt,
-                    propose: a.propose,
-                    offered: a.offered,
-                })
-                .collect();
+        let ready: Vec<Absorb<'_, '_>> = absorbs
+            .iter()
+            .map(|a| Absorb {
+                stream: a.stream,
+                features: a.features,
+                start: a.start,
+                follow: &a.follow,
+                rows: a.rows.as_deref(),
+                prompt: a.prompt,
+                propose: a.propose,
+                offered: a.offered,
+            })
+            .collect();
+        // Upstream: `drafted.zig:411` hands the round to the drafter's fused
+        // entry when it has one and no proposal service routes it.
+        let legacy = match self.drafter.proposal_head() {
+            None => true,
+            Some(service) => service.mode == crate::proposal_head::Mode::Legacy,
+        };
+        if self.drafter.has_draft_round() && legacy && (!ready.is_empty() || !holds.is_empty()) {
+            return self.drafter.draft_round(&ready, &holds);
+        }
+        if !ready.is_empty() {
             self.drafter.absorb(&ready)?;
         }
         if !holds.is_empty() {
@@ -747,6 +770,30 @@ impl<'a> Backend for Drafted<'a> {
     ///
     /// Upstream: `drafted.zig:178  fn prefill`.
     fn prefill(&mut self, s: *mut Stream<'_>) -> Result<(), Error> {
+        // Safety: the caller passes a live stream.
+        if unsafe { (*s).drafts } && self.target.has_prefill_features() {
+            // chunk by chunk: no whole prompt's taps held (drafted.zig:180)
+            self.drafter.open(s)?;
+            self.lanes.insert(s as usize, Lane::default());
+            let taps = self.drafter.taps().to_vec();
+            let result = {
+                let Drafted {
+                    target,
+                    drafter,
+                    lanes,
+                    ..
+                } = self;
+                let mut take = |s: *mut Stream<'_>, f: Features, start: u64| {
+                    Drafted::take_rows(drafter.as_mut(), lanes, s, f, start)
+                };
+                let sink = crate::backend::FeatureSink::new(&mut take);
+                target.prefill_features(s, &taps, sink)
+            };
+            if result.is_err() {
+                self.drop_stream(s);
+            }
+            return result;
+        }
         self.target.prefill(s)?;
         // Safety: the caller passes a live stream.
         let s_ref = unsafe { &*s };
@@ -1122,7 +1169,7 @@ impl<'a> Backend for Drafted<'a> {
 mod tests {
     use super::*;
     use crate::backend::{Dtype, Space};
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     /// Counters the mock target and drafter share with the walk.
@@ -1306,5 +1353,282 @@ mod tests {
         };
         assert_eq!(x.facts(narrow).drafts, 0);
         assert_eq!(x.stream_bytes(1000).unwrap(), 1000);
+    }
+    /// Shared counters for the fused-round and feature-sink target/drafter pair.
+    #[derive(Clone, Default)]
+    struct FusedCounts {
+        rounds: Rc<Cell<u32>>,
+        absorbs: Rc<Cell<u32>>,
+        holds: Rc<Cell<u32>>,
+        target_releases: Rc<Cell<u32>>,
+        drafter_releases: Rc<Cell<u32>>,
+    }
+
+    /// Target mock of `drafted.zig:475`: either pulses one 4-row sink chunk
+    /// (mirrored) or two prompt chunks, optionally failing after the first.
+    struct FusedTarget {
+        counts: FusedCounts,
+        rows: [u32; 4],
+        prompt_rows: [u32; 5],
+        mirror_chunk: bool,
+        fail_after_chunk: bool,
+    }
+
+    impl FusedTarget {
+        fn one_shot(counts: FusedCounts) -> Self {
+            FusedTarget {
+                counts,
+                rows: [1, 2, 3, 4],
+                prompt_rows: [1, 2, 3, 4, 5],
+                mirror_chunk: true,
+                fail_after_chunk: false,
+            }
+        }
+    }
+
+    impl Backend for FusedTarget {
+        fn prefill(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {
+            Ok(())
+        }
+        fn first(&mut self, _s: *mut Stream<'_>, _position: u64) -> Result<u64, Error> {
+            Ok(0)
+        }
+        fn queue(
+            &mut self,
+            _s: *mut Stream<'_>,
+            _feed: Feed,
+            _position: u64,
+        ) -> Result<u64, Error> {
+            Ok(0)
+        }
+        fn read(&mut self, _handle: u64) -> Result<u32, Error> {
+            Ok(7)
+        }
+        fn verify(&mut self, _w: &[Window<'_>], _out: &mut [Verified<'_>]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn keep(&mut self, _w: &[Window<'_>], _paths: &[&[u32]]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn draft(&mut self, _r: &[DraftRequest<'_, '_>]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn release(&mut self, _s: *mut Stream<'_>) {
+            self.counts
+                .target_releases
+                .set(self.counts.target_releases.get() + 1);
+        }
+        fn prepare_features(&mut self, _taps: &[u32]) -> Result<(), Error> {
+            Ok(())
+        }
+        fn features(
+            &mut self,
+            _s: *mut Stream<'_>,
+            _taps: &[u32],
+            _start: u64,
+            n: u32,
+        ) -> Result<Features, Error> {
+            Ok(Features {
+                space: Space::Host,
+                dtype: Dtype::U32,
+                buffer: self.rows.as_ptr() as u64,
+                offset: 0,
+                rows: n,
+                row_bytes: 4,
+                device: 0,
+                ready: None,
+                normalized: None,
+            })
+        }
+        fn has_prefill_features(&self) -> bool {
+            true
+        }
+        fn prefill_features(
+            &mut self,
+            s: *mut Stream<'_>,
+            _taps: &[u32],
+            mut sink: crate::backend::FeatureSink<'_>,
+        ) -> Result<(), Error> {
+            let chunks: &[(u64, u32)] = if self.mirror_chunk {
+                &[(0, 4)]
+            } else {
+                &[(0, 3), (3, 2)]
+            };
+            for &(start, rows) in chunks {
+                let buffer = if self.mirror_chunk {
+                    self.rows.as_ptr() as u64
+                } else {
+                    self.prompt_rows.as_ptr() as u64
+                };
+                let features = Features {
+                    space: Space::Host,
+                    dtype: Dtype::U32,
+                    buffer,
+                    offset: start * 4,
+                    rows,
+                    row_bytes: 4,
+                    device: 0,
+                    ready: None,
+                    normalized: None,
+                };
+                sink.take(s, features, start)?;
+            }
+            if self.fail_after_chunk {
+                return Err(Error::Backend("prefill features failed".into()));
+            }
+            Ok(())
+        }
+    }
+
+    /// Drafter mock of `drafted.zig:475` with optional fused round and warm-last.
+    struct FusedDrafter {
+        counts: FusedCounts,
+        warm_last: bool,
+        fused: bool,
+        chunk_rows: Rc<RefCell<Vec<(u64, u32)>>>,
+    }
+
+    impl Drafter for FusedDrafter {
+        fn taps(&self) -> &[u32] {
+            &[0]
+        }
+        fn facts(&self) -> crate::drafter::Facts<'_> {
+            crate::drafter::Facts {
+                depth: 2,
+                step_ms: 0.5,
+                prefill_warm_last_row: self.warm_last,
+                ..Default::default()
+            }
+        }
+        fn open(&mut self, _s: *mut Stream<'_>) -> Result<(), Error> {
+            Ok(())
+        }
+        fn absorb(&mut self, items: &[Absorb<'_, '_>]) -> Result<(), Error> {
+            self.counts.absorbs.set(self.counts.absorbs.get() + 1);
+            let mut taken = self.chunk_rows.borrow_mut();
+            for item in items {
+                taken.push((item.start, item.features.rows));
+            }
+            Ok(())
+        }
+        fn has_draft_round(&self) -> bool {
+            self.fused
+        }
+        fn draft_round(
+            &mut self,
+            absorbs: &[Absorb<'_, '_>],
+            holds: &[Hold<'_, '_>],
+        ) -> Result<(), Error> {
+            assert_eq!(absorbs.len(), 1);
+            assert_eq!(holds.len(), 1);
+            self.counts.rounds.set(self.counts.rounds.get() + 1);
+            Ok(())
+        }
+        fn hold_legacy(&mut self, _items: &[Hold<'_, '_>]) -> Result<(), Error> {
+            self.counts.holds.set(self.counts.holds.get() + 1);
+            Ok(())
+        }
+        fn held(
+            &mut self,
+            _streams: &[*mut Stream<'_>],
+            _out: &mut [&mut [u32]],
+        ) -> Result<(), Error> {
+            Ok(())
+        }
+        fn release(&mut self, _s: *mut Stream<'_>) {
+            self.counts
+                .drafter_releases
+                .set(self.counts.drafter_releases.get() + 1);
+        }
+    }
+
+    /// Mirrors `zig/src/core/lanes/drafted.zig:475` test "draft_round fuses
+    /// absorb and hold".
+    #[test]
+    fn draft_round_fuses_absorb_and_hold() {
+        let counts = FusedCounts::default();
+        let mut x = Drafted::init(
+            Box::new(FusedTarget::one_shot(counts.clone())),
+            Box::new(FusedDrafter {
+                counts: counts.clone(),
+                warm_last: false,
+                fused: true,
+                chunk_rows: Rc::new(RefCell::new(Vec::new())),
+            }),
+        )
+        .unwrap();
+        let mut s = Stream::init(crate::stream::Spec::new("dr", &[10, 20, 30, 40], 4));
+        let sp = &mut s as *mut Stream<'_>;
+        x.prefill(sp).unwrap();
+        assert_eq!(counts.absorbs.get(), 1);
+        let mut req = DraftRequest::new(sp, &[], 4, 5, 2);
+        req.first = Some(Feed::Value(50));
+        x.draft(std::slice::from_ref(&req)).unwrap();
+        assert_eq!(counts.rounds.get(), 1);
+        assert_eq!(counts.absorbs.get(), 1);
+        assert_eq!(counts.holds.get(), 0);
+        x.release(sp);
+    }
+
+    /// Port-added walk for the `prefill_features` sink: chunks reach `take`
+    /// in order, warm-last suppresses the deferred last-row absorb, and a
+    /// failing streamed pass drops both drafter and target lanes.
+    #[test]
+    fn prefill_features_sink_delivers_chunks_and_failed_pass_drops_lanes() {
+        let counts = FusedCounts::default();
+        let taken = Rc::new(RefCell::new(Vec::new()));
+        let mut x = Drafted::init(
+            Box::new(FusedTarget {
+                counts: counts.clone(),
+                rows: [1, 2, 3, 4],
+                prompt_rows: [1, 2, 3, 4, 5],
+                mirror_chunk: false,
+                fail_after_chunk: false,
+            }),
+            Box::new(FusedDrafter {
+                counts: counts.clone(),
+                warm_last: true,
+                fused: false,
+                chunk_rows: Rc::clone(&taken),
+            }),
+        )
+        .unwrap();
+        let mut s = Stream::init(crate::stream::Spec::new("dr", &[10, 20, 30, 40, 50], 4));
+        let sp = &mut s as *mut Stream<'_>;
+        x.prefill(sp).unwrap();
+        assert_eq!(counts.absorbs.get(), 2);
+        assert_eq!(*taken.borrow(), vec![(0, 3), (3, 2)]);
+        let mut req = DraftRequest::new(sp, &[], 5, 6, 2);
+        req.first = Some(Feed::Value(50));
+        x.draft(std::slice::from_ref(&req)).unwrap();
+        // warm-last absorbed the final prompt row in prefill, so the draft
+        // round holds without a deferred last-row absorb.
+        assert_eq!(counts.absorbs.get(), 2);
+        assert_eq!(counts.holds.get(), 1);
+        x.release(sp);
+
+        let counts = FusedCounts::default();
+        let mut x = Drafted::init(
+            Box::new(FusedTarget {
+                counts: counts.clone(),
+                rows: [1, 2, 3, 4],
+                prompt_rows: [1, 2, 3, 4, 5],
+                mirror_chunk: false,
+                fail_after_chunk: true,
+            }),
+            Box::new(FusedDrafter {
+                counts: counts.clone(),
+                warm_last: true,
+                fused: false,
+                chunk_rows: Rc::new(RefCell::new(Vec::new())),
+            }),
+        )
+        .unwrap();
+        let mut s = Stream::init(crate::stream::Spec::new("dr", &[10, 20, 30, 40, 50], 4));
+        let sp = &mut s as *mut Stream<'_>;
+        assert!(x.prefill(sp).is_err());
+        assert!(x.lane_for_test(sp).is_none());
+        assert_eq!(counts.drafter_releases.get(), 1);
+        assert_eq!(counts.target_releases.get(), 1);
     }
 }
