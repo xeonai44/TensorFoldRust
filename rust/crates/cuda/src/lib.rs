@@ -72,6 +72,8 @@ pub mod segments;
 pub mod startup_log;
 pub mod startup_watch;
 pub mod stream;
+pub mod tfq3;
+pub mod tfq3_format;
 pub mod tfq5;
 pub mod tfq5_moe;
 pub mod tfq6;
@@ -96,3 +98,5 @@ pub use abi::Dim3;
 
 #[cfg(test)]
 mod exl3_dense_walks;
+#[cfg(test)]
+mod tfq3_host_walks;
