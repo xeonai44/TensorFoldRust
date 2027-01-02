@@ -50,4 +50,8 @@ pub mod validate;
 #[cfg(test)]
 mod validate_test;
 #[cfg(test)]
+mod config_host_walks;
+#[cfg(test)]
+mod cost_dense_walk;
+#[cfg(test)]
 mod canon_glm_walks;

@@ -498,7 +498,11 @@ fn degree(v: Option<&Value>, path: &str, probs: &mut Problems) -> u32 {
 }
 
 fn parse_models(v: Option<&Value>, probs: &mut Problems) -> Vec<Model> {
-    let Some(obj) = v.and_then(|o| o.as_object()) else {
+    let Some(v) = v else {
+        return Vec::new();
+    };
+    let Some(obj) = v.as_object() else {
+        probs.add("models: must be an object keyed by model id".to_string());
         return Vec::new();
     };
     let mut out: Vec<Model> = Vec::new();
@@ -595,7 +599,10 @@ fn parse_models(v: Option<&Value>, probs: &mut Problems) -> Vec<Model> {
             }
         }
         if let Some(b) = o.get("vision") {
-            m.vision = b.as_bool().unwrap_or(false);
+            match b.as_bool() {
+                Some(on) => m.vision = on,
+                None => probs.add(format!("models.{id}.vision: true or false")),
+            }
         }
         if let Some(mem) = o.get("memory").filter(|m| m.is_object()) {
             if let Some(g) = num_field(mem.get("margin_gb")) {
@@ -859,10 +866,19 @@ fn check_model(c: &Config, m: &Model, probs: &mut Problems) {
             probs.add(format!("models.{}.path: \"{}\" is not a node", m.id, p.0));
         }
     }
+    // the nodes that load the model: a disaggregated model's prefill and
+    // decode ("nodes" may default to every node)
     if m.path.is_none() && !m.paths.is_empty() {
-        for n in members {
-            if m.path_for(n).is_none() {
-                probs.add(format!("models.{}.path: no path for node {n}", m.id));
+        let loading: [&[String]; 2] = if m.mode == plan::Mode::Disaggregated {
+            [&m.prefill, &m.decode]
+        } else {
+            [members.as_slice(), &[]]
+        };
+        for list in loading {
+            for n in list {
+                if m.path_for(n).is_none() {
+                    probs.add(format!("models.{}.path: no path for node {n}", m.id));
+                }
             }
         }
     }

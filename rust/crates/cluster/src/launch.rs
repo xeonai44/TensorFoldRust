@@ -369,6 +369,12 @@ pub fn write_json(c: &config::Config) -> String {
                 g as f64 / node::GIB as f64
             ));
         }
+        if let Some(l) = &n.library {
+            w.push_str(&format!(", \"library\": \"{l}\""));
+        }
+        if let Some(b) = &n.bin {
+            w.push_str(&format!(", \"bin\": \"{b}\""));
+        }
         if let Some(ps) = &n.ports {
             w.push_str(",\n      \"ports\": [");
             for (k, p) in ps.iter().enumerate() {
@@ -385,7 +391,40 @@ pub fn write_json(c: &config::Config) -> String {
         let comma = if i + 1 < c.nodes.len() { "," } else { "" };
         w.push_str(&format!(" }}{comma}\n"));
     }
-    w.push_str("  ],\n  \"models\": {}\n}\n");
+    w.push_str("  ],\n");
+    if !c.links.is_empty() {
+        w.push_str("  \"links\": [\n");
+        for (i, l) in c.links.iter().enumerate() {
+            w.push_str(&format!("    {{ \"name\": \"{}\"", l.name));
+            if let Some(kind) = l.kind {
+                let text = match kind {
+                    tensorfold_fabric::rdma::LinkKind::Local => "local",
+                    tensorfold_fabric::rdma::LinkKind::Tb5 => "tb5",
+                    tensorfold_fabric::rdma::LinkKind::Cx5 => "cx5",
+                    tensorfold_fabric::rdma::LinkKind::Nccl => "nccl",
+                };
+                w.push_str(&format!(", \"kind\": \"{text}\""));
+            }
+            w.push_str(&format!(", \"mtu\": {},\n      \"ends\": [", l.mtu));
+            for (k, e) in l.ends.iter().enumerate() {
+                if k > 0 {
+                    w.push_str(",\n                ");
+                }
+                w.push_str(&format!(
+                    "{{ \"node\": \"{}\", \"device\": \"{}\", \"via\": \"{}\", \"port\": {}",
+                    e.node, e.device, e.via, e.port
+                ));
+                if let Some(g) = e.gid {
+                    w.push_str(&format!(", \"gid\": {g}"));
+                }
+                w.push_str(" }");
+            }
+            let comma = if i + 1 < c.links.len() { "," } else { "" };
+            w.push_str(&format!("] }}{comma}\n"));
+        }
+        w.push_str("  ],\n");
+    }
+    w.push_str("  \"models\": {}\n}\n");
     w
 }
 

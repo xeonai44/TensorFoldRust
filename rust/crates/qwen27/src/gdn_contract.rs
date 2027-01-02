@@ -96,6 +96,9 @@ pub struct Params {
     /// 0: z, a and b in their own rows; else one fused zba row of this many
     /// values (z, then b, then a).
     pub zba_stride: u32,
+    /// 1: a shared round's one-row windows step their state in the scan;
+    /// the replay skips them (upstream gdn_contract.zig:42 advance).
+    pub advance: u32,
 }
 
 /// One stream's segment in the flattened round (upstream gdn_contract.zig:34
@@ -159,7 +162,7 @@ impl Shape {
 
     pub fn params(&self, rows: usize, slots: usize, k: WeightKinds) -> Result<Params, Error> {
         if rows == 0
-            || rows > 128
+            || rows > crate::gdn_plan::MAX_ROWS
             || slots == 0
             || slots > 128
             || !self.c.eps.is_finite()
@@ -178,6 +181,7 @@ impl Shape {
             weight_flags: k.flags(),
             eps: self.c.eps,
             zba_stride: 0,
+            advance: 0,
         })
     }
 }
@@ -225,6 +229,7 @@ impl Bytes {
             || p.slots != expected.slots
             || p.weight_flags != expected.weight_flags
             || p.eps.to_bits() != expected.eps.to_bits()
+            || p.advance != expected.advance
         {
             return Err(Error::BadGdnDispatch);
         }
@@ -284,9 +289,22 @@ mod tests {
     /// first test, the sizes through the C layout).
     #[test]
     fn the_record_layouts_pin() {
-        assert_eq!(40, std::mem::size_of::<Params>());
+        assert_eq!(44, std::mem::size_of::<Params>());
+        assert_eq!(32, std::mem::offset_of!(Params, eps));
         assert_eq!(16, std::mem::size_of::<Segment>());
         assert_eq!(16, std::mem::size_of::<Keep>());
+        assert_eq!(
+            12,
+            std::mem::size_of::<tensorfold_core::tree_slots::Step>()
+        );
+        assert_eq!(
+            4,
+            std::mem::offset_of!(tensorfold_core::tree_slots::Step, read_slot)
+        );
+        assert_eq!(
+            8,
+            std::mem::offset_of!(tensorfold_core::tree_slots::Step, write_slot)
+        );
     }
 
     /// Native storage keeps all sixteen combinations and refuses an

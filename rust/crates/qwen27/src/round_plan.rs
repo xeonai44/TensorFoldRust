@@ -206,6 +206,7 @@ mod tests {
             weight_flags: native_flags(),
             eps: 1e-6,
             zba_stride: 0,
+            advance: 0,
         };
         let plan = r.recurrent(&p, &[&[0, 2, 4], &[0, 1]]).unwrap();
         assert_eq!(&[0u32, 2, 4, 5, 6], &plan.kept_rows[..]);
