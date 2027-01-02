@@ -135,6 +135,8 @@ pub mod originals;
 pub mod originals_files;
 #[cfg(all(unix, test))]
 mod originals_test;
+#[cfg(all(unix, test))]
+mod originals_lock_walks;
 pub mod handover_stores;
 pub mod handover_engine;
 pub mod learned_plan;
@@ -567,6 +569,15 @@ mod stream_guard_walks;
 mod cache_salt_disk_walks;
 #[cfg(test)]
 mod learned_index_orphan_walks;
+
+#[cfg(test)]
+mod learned_part_walks;
+#[cfg(test)]
+mod learned_index_shared_walks;
+#[cfg(test)]
+mod learned_fault_walks;
+#[cfg(test)]
+mod prompt_learn_peer_walks;
 #[cfg(test)]
 mod prompt_radix_groups_walks;
 #[cfg(test)]

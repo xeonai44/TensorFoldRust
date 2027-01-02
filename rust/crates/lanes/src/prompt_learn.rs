@@ -1,19 +1,16 @@
 //! --learn: a shared cut's kept state written to disk above the free-disk
 //! floor and within the cap, on every rank.
 //!
-//! Port of `zig/src/core/prompt_learn.zig` (146 lines) — the single-rank
-//! flow: upstream's `peer_*` slots (the two-Mac fabric's rank 1: its needs,
-//! its reservations, its half of the deletions) are the fabric tranche's,
-//! so the peer need reads 0 and its reservation steps wait; everything
-//! else is the flow whole — the pending cleanup, the payload arithmetic,
-//! the victim plan across this identity's states and the others' trees,
-//! the reserve, the journal, the write, the index, and the bounded
-//! backoff on every refusal.
+//! Port of `zig/src/core/prompt_learn.zig` (146 lines): the whole flow —
+//! the identity hold, pending cleanup, payload arithmetic, the victim plan
+//! across this identity's states and the others' trees, the optional
+//! peer-rank hooks, the reserve, the journal, the write, the index, and
+//! the bounded backoff on every refusal.
 
 use crate::learned_dirs;
 use crate::learned_plan::{self, Candidate, Need};
 use crate::prompt_cache::{Snapshots, Store, StoreError};
-use crate::prompt_imprint;
+use crate::prompt_imprint::{self, HoldState};
 
 impl<F: Snapshots> Store<F> {
     /// A shared cut's state written to disk once (--learn): later
@@ -34,6 +31,12 @@ impl<F: Snapshots> Store<F> {
         if !self.family.writes_learned() {
             return;
         }
+        if self.entries[index].image_frame != 0
+            || !self.entries[index].images.is_empty()
+            || !crate::cache_images::disk_safe(&self.entries[index].tokens)
+        {
+            return;
+        }
         let (dir, root, cap) = {
             let im = self.imprint.as_ref().unwrap();
             (im.dir.clone(), im.root.clone(), im.cap)
@@ -49,156 +52,237 @@ impl<F: Snapshots> Store<F> {
         {
             return;
         }
-        if self.finish_pending().is_err() {
-            self.imprint.as_mut().unwrap().admission.refuse(&dir);
-            return;
-        }
-        let (has_key, total) = {
-            let im = self.imprint.as_ref().unwrap();
-            (im.has(key), im.total())
+        let took = match self.imprint.as_mut().unwrap().try_hold() {
+            HoldState::Busy => return,
+            HoldState::Took => true,
+            HoldState::Held => false,
         };
-        if has_key || bytes > cap {
-            return;
-        }
-        let payload_bytes = bytes.saturating_add(256 + (tokens.len() + starts.len()) as u64 * 4);
-        let scratch = match self.imprint.as_ref().unwrap().index_scratch_bytes() {
-            Ok(n) => n,
-            // Upstream: the index unreadable stops the write outright
-            Err(_) => return,
-        };
-        let disk_bytes = payload_bytes.saturating_add(scratch);
-        if self
-            .imprint
-            .as_ref()
-            .is_some_and(|im| im.admission.waiting(&dir))
-        {
-            return;
-        }
-        let local_need = match self
-            .imprint
-            .as_ref()
-            .unwrap()
-            .admission
-            .shortfall(&dir, disk_bytes)
-        {
-            Some(n) => n,
-            None => {
-                self.imprint.as_mut().unwrap().admission.refuse(&dir);
+        let run = |this: &mut Self| {
+            if this.finish_pending().is_err() {
+                this.imprint.as_mut().unwrap().admission.refuse(&dir);
                 return;
             }
-        };
-        // (The peer's need of `disk_bytes - bytes` extra: the fabric
-        // tranche's rank 1)
-        let others = match self.other_candidates() {
-            Ok(o) => o,
-            Err(()) => {
-                self.imprint.as_mut().unwrap().admission.refuse(&dir);
-                return;
-            }
-        };
-        let own_dir_bytes = match learned_dirs::bytes(&dir) {
-            Ok(n) => n,
-            Err(_) => return,
-        };
-        let other_bytes = match learned_dirs::total_others(&root, &dir) {
-            Ok(n) => n,
-            Err(_) => return,
-        };
-        let used = total.max(own_dir_bytes) + other_bytes;
-        let cap_need = used.saturating_add(payload_bytes).saturating_sub(cap);
-        let metas: Vec<(u64, u64, u64)> = {
-            let im = self.imprint.as_ref().unwrap();
-            im.metas.iter().map(|m| (m.key, m.bytes, m.used)).collect()
-        };
-        let mut candidates: Vec<Candidate> = Vec::with_capacity(metas.len() + others.len());
-        for (i, (meta_key, meta_bytes, meta_used)) in metas.iter().enumerate() {
-            let local = match self.family.reclaim(&dir, *meta_key) {
-                Some(Ok(n)) => n,
-                Some(Err(_)) => return,
-                None => 0,
+            let (has_key, total) = {
+                let im = this.imprint.as_ref().unwrap();
+                (im.has(key), im.total())
             };
-            candidates.push(Candidate {
-                key: i as u64,
-                local,
-                peer: 0,
-                cap: *meta_bytes,
-                used: meta_used.saturating_add(1 << 63),
-            });
-        }
-        for (i, other) in others.iter().enumerate() {
-            candidates.push(Candidate {
-                key: (metas.len() + i) as u64,
-                local: other.local,
-                peer: other.peer,
-                cap: other.local,
-                used: other.used,
-            });
-        }
-        let current_count = metas.len();
-        let victims = match learned_plan::choose(
-            &candidates,
-            Need {
-                local: local_need,
-                peer: 0,
-                cap: cap_need,
-            },
-        ) {
-            Some(v) => v,
-            None => {
-                self.imprint.as_mut().unwrap().admission.refuse(&dir);
-                learning_paused(self.imprint.as_ref().unwrap().admission.floor);
+            if has_key || bytes > cap {
                 return;
             }
-        };
-        let keys: Vec<u64> = victims
-            .iter()
-            .map(|&victim| {
-                if (victim as usize) < current_count {
-                    metas[victim as usize].0
-                } else {
-                    others[victim as usize - current_count].id
-                }
-            })
-            .collect();
-        for (victim, victim_key) in victims.iter().zip(keys.iter()) {
-            if (*victim as usize) < current_count {
-                if self.unlearn_checked(*victim_key).is_err() {
-                    self.imprint.as_mut().unwrap().admission.refuse(&dir);
+            let payload_bytes =
+                bytes.saturating_add(256 + (tokens.len() + starts.len()) as u64 * 4);
+            let scratch = match this.imprint.as_ref().unwrap().index_scratch_bytes() {
+                Ok(n) => n,
+                // Upstream: the index unreadable stops the write outright
+                Err(_) => return,
+            };
+            let disk_bytes = payload_bytes.saturating_add(scratch);
+            if this
+                .imprint
+                .as_ref()
+                .is_some_and(|im| im.admission.waiting(&dir))
+            {
+                return;
+            }
+            let local_need = match this
+                .imprint
+                .as_ref()
+                .unwrap()
+                .admission
+                .shortfall(&dir, disk_bytes)
+            {
+                Some(n) => n,
+                None => {
+                    this.imprint.as_mut().unwrap().admission.refuse(&dir);
                     return;
+                }
+            };
+            let extra = disk_bytes.saturating_sub(bytes);
+            let peer_need = {
+                let Store { family, entries, .. } = this;
+                match family.peer_need(&entries[index].saved, extra) {
+                    None => 0,
+                    Some(Ok(n)) => n,
+                    Some(Err(_)) => {
+                        this.imprint.as_mut().unwrap().admission.refuse(&dir);
+                        return;
+                    }
+                }
+            };
+            if peer_need == u64::MAX {
+                this.imprint.as_mut().unwrap().admission.refuse(&dir);
+                return;
+            }
+            let reclaim = this.imprint.as_ref().unwrap().reclaim_others;
+            let others = if reclaim {
+                match this.other_candidates() {
+                    Ok(o) => o,
+                    Err(()) => {
+                        this.imprint.as_mut().unwrap().admission.refuse(&dir);
+                        return;
+                    }
                 }
             } else {
-                // (The peer's half of another identity's deletion: the
-                // fabric tranche's)
-                if learned_dirs::remove_other(&root, &dir, *victim_key).is_err() {
-                    self.imprint.as_mut().unwrap().admission.refuse(&dir);
+                Vec::new()
+            };
+            let own_dir_bytes = match learned_dirs::bytes(&dir) {
+                Ok(n) => n,
+                Err(_) => return,
+            };
+            let other_bytes = if reclaim {
+                match learned_dirs::total_others(&root, &dir) {
+                    Ok(n) => n,
+                    Err(_) => return,
+                }
+            } else {
+                0
+            };
+            let used = total.max(own_dir_bytes).saturating_add(other_bytes);
+            let cap_need = used.saturating_add(payload_bytes).saturating_sub(cap);
+            let metas: Vec<(u64, u64, u64)> = {
+                let im = this.imprint.as_ref().unwrap();
+                im.metas.iter().map(|m| (m.key, m.bytes, m.used)).collect()
+            };
+            let mut candidates: Vec<Candidate> = Vec::with_capacity(metas.len() + others.len());
+            for (i, (meta_key, meta_bytes, meta_used)) in metas.iter().enumerate() {
+                let peer = match this.family.peer_reclaim(&dir, *meta_key) {
+                    None => 0,
+                    Some(Ok(n)) => n,
+                    Some(Err(_)) => {
+                        this.imprint.as_mut().unwrap().admission.refuse(&dir);
+                        return;
+                    }
+                };
+                let local = match this.family.reclaim(&dir, *meta_key) {
+                    Some(Ok(n)) => n,
+                    Some(Err(_)) => return,
+                    None => 0,
+                };
+                candidates.push(Candidate {
+                    key: i as u64,
+                    local,
+                    peer,
+                    cap: *meta_bytes,
+                    used: meta_used.saturating_add(1 << 63),
+                });
+            }
+            for (i, other) in others.iter().enumerate() {
+                candidates.push(Candidate {
+                    key: (metas.len() + i) as u64,
+                    local: other.local,
+                    peer: other.peer,
+                    cap: other.local,
+                    used: other.used,
+                });
+            }
+            let current_count = metas.len();
+            let victims = match learned_plan::choose(
+                &candidates,
+                Need {
+                    local: local_need,
+                    peer: peer_need,
+                    cap: cap_need,
+                },
+            ) {
+                Some(v) => v,
+                None => {
+                    this.imprint.as_mut().unwrap().admission.refuse(&dir);
+                    learning_paused(this.imprint.as_ref().unwrap().admission.floor);
                     return;
                 }
+            };
+            let keys: Vec<u64> = victims
+                .iter()
+                .map(|&victim| {
+                    if (victim as usize) < current_count {
+                        metas[victim as usize].0
+                    } else {
+                        others[victim as usize - current_count].id
+                    }
+                })
+                .collect();
+            for (victim, victim_key) in victims.iter().zip(keys.iter()) {
+                if (*victim as usize) < current_count {
+                    if this.unlearn_checked(*victim_key).is_err() {
+                        this.imprint.as_mut().unwrap().admission.refuse(&dir);
+                        return;
+                    }
+                } else {
+                    let peer_removed = {
+                        let Store { family, .. } = this;
+                        family.peer_other_remove(*victim_key)
+                    };
+                    if matches!(peer_removed, Some(Err(_))) {
+                        this.imprint.as_mut().unwrap().admission.refuse(&dir);
+                        return;
+                    }
+                    if learned_dirs::remove_other(&root, &dir, *victim_key).is_err() {
+                        this.imprint.as_mut().unwrap().admission.refuse(&dir);
+                        return;
+                    }
+                }
             }
-        }
-        match learned_dirs::total_others(&root, &dir) {
-            Ok(n) => self.imprint.as_mut().unwrap().others = n,
-            Err(_) => return,
-        }
-        match self
-            .imprint
-            .as_mut()
-            .unwrap()
-            .admission
-            .reserve(&dir, disk_bytes)
-        {
-            crate::learned_disk::Result_::Quiet => return,
-            crate::learned_disk::Result_::Refused => {
-                learning_paused(self.imprint.as_ref().unwrap().admission.floor);
+            if reclaim {
+                match learned_dirs::total_others(&root, &dir) {
+                    Ok(n) => this.imprint.as_mut().unwrap().others = n,
+                    Err(_) => return,
+                }
+            }
+            match this
+                .imprint
+                .as_mut()
+                .unwrap()
+                .admission
+                .reserve(&dir, disk_bytes)
+            {
+                crate::learned_disk::Result_::Quiet => return,
+                crate::learned_disk::Result_::Refused => {
+                    learning_paused(this.imprint.as_ref().unwrap().admission.floor);
+                    return;
+                }
+                crate::learned_disk::Result_::Ready => {}
+            }
+            let peer_reserved = {
+                let Store { family, entries, .. } = this;
+                match family.peer_reserve(&entries[index].saved, key, extra) {
+                    None => Ok(()),
+                    Some(r) => r,
+                }
+            };
+            if peer_reserved.is_err() {
+                let finished = {
+                    let Store { family, .. } = this;
+                    family.peer_finish(key, false)
+                };
+                if matches!(finished, Some(Err(_))) {
+                    note("finishing peer disk admission failed (WriteFailed)".into());
+                }
+                this.imprint
+                    .as_mut()
+                    .unwrap()
+                    .admission
+                    .finish(&dir, disk_bytes, false);
                 return;
             }
-            crate::learned_disk::Result_::Ready => {}
+            let success =
+                this.learn_write(entry, key, at, &tokens, starts, bytes, &dir, disk_bytes);
+            let finished = {
+                let Store { family, .. } = this;
+                family.peer_finish(key, success)
+            };
+            if matches!(finished, Some(Err(_))) {
+                note("finishing peer disk admission failed (WriteFailed)".into());
+            }
+            this.imprint
+                .as_mut()
+                .unwrap()
+                .admission
+                .finish(&dir, disk_bytes, success);
+        };
+        run(self);
+        if took {
+            self.imprint.as_mut().unwrap().unlock();
         }
-        let success = self.learn_write(entry, key, at, &tokens, starts, bytes, &dir, disk_bytes);
-        self.imprint
-            .as_mut()
-            .unwrap()
-            .admission
-            .finish(&dir, disk_bytes, success);
     }
 
     /// The write itself, under the reservation: the journal, the family's
@@ -269,16 +353,38 @@ impl<F: Snapshots> Store<F> {
     /// A planned stop: a learned write left half made is settled now, not at
     /// the next learn. Upstream: `prompt_learn.zig:125  pub fn settle`.
     pub fn settle_imprint(&mut self) {
-        if self.imprint.is_some() && self.finish_pending().is_err() {
+        let Some(im) = self.imprint.as_mut() else {
+            return;
+        };
+        let took = match im.try_hold() {
+            HoldState::Busy => return,
+            HoldState::Took => true,
+            HoldState::Held => false,
+        };
+        if self.finish_pending().is_err() {
             note("learned cleanup remains pending".into());
+        }
+        if took {
+            self.imprint.as_mut().unwrap().unlock();
         }
     }
 
     /// Learned state `key` forgotten: its files (the family's), then its
     /// index record. Upstream: `unlearn` (prompt_learn.zig:127).
     pub fn unlearn(&mut self, key: u64) {
+        let Some(im) = self.imprint.as_mut() else {
+            return;
+        };
+        let took = match im.try_hold() {
+            HoldState::Busy => return,
+            HoldState::Took => true,
+            HoldState::Held => false,
+        };
         if let Err(problem) = self.unlearn_checked(key) {
             note(format!("forgetting a learned state failed ({problem})"));
+        }
+        if took {
+            self.imprint.as_mut().unwrap().unlock();
         }
     }
 
@@ -327,22 +433,44 @@ impl<F: Snapshots> Store<F> {
 
     /// The other identities as plan candidates. Upstream:
     /// `otherCandidates` (prompt_learn.zig:142) — the peer's other rank
-    /// walks beside the directories; the fabric tranche's.
-    fn other_candidates(&self) -> Result<Vec<Other>, ()> {
+    /// walks beside the directories.
+    fn other_candidates(&mut self) -> Result<Vec<Other>, ()> {
         let im = self.imprint.as_ref().ok_or(())?;
+        let root = im.root.clone();
+        let dir = im.dir.clone();
         let mut out = Vec::new();
         let mut cursor: Option<u64> = None;
         loop {
-            let local = learned_dirs::next(&im.root, &im.dir, cursor).map_err(|_| ())?;
-            let Some(id) = local else {
-                break;
+            let local = learned_dirs::next(&root, &dir, cursor).map_err(|_| ())?;
+            let peer = match self.family.peer_other_next(cursor) {
+                None => None,
+                Some(Ok(p)) => p,
+                Some(Err(_)) => return Err(()),
             };
-            let own_bytes = learned_dirs::other_bytes(&im.root, &im.dir, id).map_err(|_| ())?;
-            let used = learned_dirs::used(&im.root, id).map_err(|_| ())?;
+            let id = match (local, peer) {
+                (Some(l), Some(p)) => l.min(p),
+                (Some(l), None) => l,
+                (None, Some(p)) => p,
+                (None, None) => break,
+            };
+            let own_bytes = learned_dirs::other_bytes(&root, &dir, id).map_err(|_| ())?;
+            let peer_bytes = match self.family.peer_other_bytes(id) {
+                None => 0,
+                Some(Ok(n)) => n,
+                Some(Err(_)) => return Err(()),
+            };
+            let peer_used = match self.family.peer_other_used(id) {
+                None => 0,
+                Some(Ok(n)) => n,
+                Some(Err(_)) => return Err(()),
+            };
+            let used = learned_dirs::used(&root, id)
+                .map_err(|_| ())?
+                .max(peer_used);
             out.push(Other {
                 id,
                 local: own_bytes,
-                peer: 0,
+                peer: peer_bytes,
                 used,
             });
             cursor = Some(id);
@@ -350,6 +478,7 @@ impl<F: Snapshots> Store<F> {
         Ok(out)
     }
 }
+
 
 struct Other {
     id: u64,
@@ -380,9 +509,9 @@ mod tests {
     //! The learned-disk fault suite (learned_fault_test.zig), the
     //! single-rank cases: the null clock, the cap-planned sweep, the
     //! missing half's reclaim, the pending crash's recovery, the torn
-    //! used stamps. The peer-specific case (the uncertain reserve ACK —
-    //! `pairReserve`'s lost acknowledgment) and the unlink/admission
-    //! cases ride with the fabric tranche and the disk module's own tests.
+    //! used stamps. The index-repair, peer reserve-ACK and paired rollback
+    //! walks are in `learned_fault_walks.rs`; unlink/admission live in the
+    //! disk module's own tests.
 
     use super::*;
     use crate::prompt_cache::Rules;

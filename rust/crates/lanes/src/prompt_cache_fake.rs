@@ -6,9 +6,9 @@
 //! learned slots (`learned()` upstream, the `disk` flag here) write a
 //! state as one file under the imprint directory, the single-rank helpers
 //! checking and reclaiming it. The peer pair (`paired()` upstream — the
-//! fabric's rank 1 with its reservations and ACK failures) is the fabric
-//! tranche's; the single-rank fault cases that need only the write, the
-//! checked deletion and the reclaim ride here.
+//! fabric's rank 1 with its reservations and ACK failures) rides here too:
+//! its need/reclaim/reserve/finish hooks and write faults mirror the
+//! paired learned walks.
 
 #![cfg(test)]
 
@@ -45,6 +45,23 @@ pub struct FakeInner {
     pub fail_delete: bool,
     pub writes: usize,
     pub disk_forgets: usize,
+    /// The peer rank (`paired()` upstream): its disk need, reservation,
+    /// finish and write-fault counters.
+    pub paired: bool,
+    pub disk_need_bytes: u64,
+    pub disk_queries: usize,
+    pub disk_reserved: bool,
+    pub disk_peer_writes: usize,
+    pub disk_fail_peer: bool,
+    pub disk_fail_delete: bool,
+    pub disk_fail_reserve_ack: bool,
+    /// A test's step when a learned state is forgotten (upstream
+    /// `disk_release`), freeing the peer's promised bytes as it goes.
+    pub disk_release: Option<fn()>,
+    pub disk_finishes: usize,
+    /// A test's step once a learned payload is on disk (upstream
+    /// `after_write`).
+    pub after_write: Option<Box<dyn FnMut()>>,
     /// The pooled storage model (upstream's `pooled()` vtable): a kept
     /// state is charged `90 + at` bytes and an evicted one leaves its
     /// storage spare.
@@ -181,6 +198,48 @@ impl Snapshots for Fake {
     fn reads_learned(&self) -> bool {
         self.0.borrow().disk
     }
+    fn peer_need(&mut self, _saved: &Saved, _extra: u64) -> Option<Result<u64, StoreError>> {
+        let mut f = self.0.borrow_mut();
+        if !f.paired {
+            return None;
+        }
+        f.disk_queries += 1;
+        Some(Ok(f.disk_need_bytes))
+    }
+    fn peer_reclaim(&mut self, _dir: &str, _key: u64) -> Option<Result<u64, StoreError>> {
+        self.0.borrow().paired.then_some(Ok(16))
+    }
+    fn peer_reserve(
+        &mut self,
+        _saved: &Saved,
+        _key: u64,
+        _extra: u64,
+    ) -> Option<Result<(), StoreError>> {
+        let mut f = self.0.borrow_mut();
+        if !f.paired {
+            return None;
+        }
+        if f.disk_reserved || f.disk_need_bytes > 0 {
+            return Some(Err(StoreError::WriteFailed));
+        }
+        f.disk_reserved = true;
+        if f.disk_fail_reserve_ack {
+            return Some(Err(StoreError::WriteFailed));
+        }
+        Some(Ok(()))
+    }
+    fn peer_finish(&mut self, _key: u64, _success: bool) -> Option<Result<(), StoreError>> {
+        let mut f = self.0.borrow_mut();
+        if !f.paired {
+            return None;
+        }
+        if !f.disk_reserved {
+            return Some(Err(StoreError::WriteFailed));
+        }
+        f.disk_reserved = false;
+        f.disk_finishes += 1;
+        Some(Ok(()))
+    }
     fn write(
         &mut self,
         saved: &Saved,
@@ -200,11 +259,22 @@ impl Snapshots for Fake {
         data.extend_from_slice(&st.at.get().to_le_bytes());
         data.extend_from_slice(&st.sum.get().to_le_bytes());
         let path = format!("{dir}/{key:016x}.bin");
-        Some(
-            std::fs::write(&path, &data)
-                .map(|_| ())
-                .map_err(|_| StoreError::WriteFailed),
-        )
+        if std::fs::write(&path, &data).is_err() {
+            return Some(Err(StoreError::WriteFailed));
+        }
+        if let Some(hook) = f.after_write.as_mut() {
+            hook();
+        }
+        if f.paired {
+            if !f.disk_reserved {
+                return Some(Err(StoreError::WriteFailed));
+            }
+            f.disk_peer_writes += 1;
+            if f.disk_fail_peer {
+                return Some(Err(StoreError::WriteFailed));
+            }
+        }
+        Some(Ok(()))
     }
     fn read(&mut self, dir: &str, key: u64, at: u32) -> Option<Result<Saved, StoreError>> {
         let mut f = self.0.borrow_mut();
@@ -235,6 +305,10 @@ impl Snapshots for Fake {
             return;
         }
         f.disk_forgets += 1;
+        if let Some(release) = f.disk_release {
+            release();
+            f.disk_need_bytes = f.disk_need_bytes.saturating_sub(16);
+        }
         let _ = std::fs::remove_file(format!("{dir}/{key:016x}.bin"));
     }
     fn forget_checked(&mut self, dir: &str, key: u64) -> Option<Result<(), StoreError>> {
@@ -242,13 +316,17 @@ impl Snapshots for Fake {
         if !f.disk {
             return None;
         }
-        if f.fail_delete {
+        if f.fail_delete || f.disk_fail_delete {
             return Some(Err(StoreError::DeleteFailed));
         }
         let checked = single_forget_checked(dir, key);
         // Upstream's checkedForgetFn counts the forget and unlinks again
         // through forgetFn (the idempotent second pass)
         f.disk_forgets += 1;
+        if let Some(release) = f.disk_release {
+            release();
+            f.disk_need_bytes = f.disk_need_bytes.saturating_sub(16);
+        }
         let _ = std::fs::remove_file(format!("{dir}/{key:016x}.bin"));
         Some(checked)
     }
@@ -271,10 +349,19 @@ pub fn fresh(prompt: &[u32]) -> u64 {
 }
 
 impl Fake {
-    /// The learned-disk slots stand (upstream's `learned()` and
-    /// `paired()` — one flag here, the peer pair the fabric tranche's).
+    /// The learned-disk slots stand (upstream's `learned()`).
     pub fn learned(self) -> Fake {
         self.0.borrow_mut().disk = true;
+        self
+    }
+
+    /// The paired family (upstream's `paired()`): learned files plus the
+    /// rank-1 peer's need, reclaim, reservation and finish slots.
+    pub fn paired(self) -> Fake {
+        let mut f = self.0.borrow_mut();
+        f.disk = true;
+        f.paired = true;
+        drop(f);
         self
     }
 

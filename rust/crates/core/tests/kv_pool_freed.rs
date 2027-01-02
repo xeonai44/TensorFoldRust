@@ -1,9 +1,9 @@
 //! A tier frees frames only when the pool makes their pages reusable,
 //! including after delayed readers finish.
 //!
-//! Port of `zig/src/core/kv_pool_freed_test.zig` (64 lines). The freed hook is
-//! a boxed closure here, not a vtable context, and the second upstream walk
-//! needs `kv.Tier`, which the port has not reached, so it is not mirrored.
+//! Port of `zig/src/core/kv_pool_freed_test.zig` (64 lines, 2 walks). The
+//! freed hook is a boxed closure here, not a vtable context; the second
+//! walk now runs over the ported `kv_tier::Tier` and `kv_pool_retire`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -42,4 +42,36 @@ fn pool_freed_hook_lease_store_and_run_release_notify_once_after_the_last_holder
         assert_eq!(seen.get(), 1);
         assert!(p.idle());
     }
+}
+
+/// Upstream: `kv_pool_freed_test.zig:41  test "pool freed hook: a retired
+/// pinned frame survives until its reader settles"`.
+#[test]
+fn pool_freed_hook_a_retired_pinned_frame_survives_until_its_reader_settles() {
+    use tensorfold_core::kv_pool_retire as retirement;
+    use tensorfold_core::kv_tier::{Lease as TierLease, Ticket, Tier};
+
+    let host = vec![0u8; 64];
+    let mut tier = Tier::init(host, 1, 64).unwrap();
+    let mut l = TierLease::default();
+    tier.reserve(&mut l, 1, 1).unwrap();
+    tier.cover(&mut l, 1, None).unwrap();
+    let id = l.pages.ids[0];
+    let fill = tier.pin(&mut l, id).unwrap();
+    let ticket: Ticket = Ticket {
+        frame: fill.frame,
+        generation: fill.generation,
+    };
+    retirement::retire(&mut tier.pool, &mut l.pages, 0, 7);
+    assert!(tier.valid(id, ticket));
+    assert_eq!(tier.nfree(), 0);
+    retirement::settle(&mut tier.pool, 6).unwrap();
+    assert!(tier.valid(id, ticket));
+    tier.unpin(&mut l, id).unwrap();
+    retirement::settle(&mut tier.pool, 7).unwrap();
+    assert!(!tier.valid(id, ticket));
+    assert_eq!(tier.nfree(), 1);
+    retirement::settle(&mut tier.pool, 7).unwrap();
+    assert_eq!(tier.nfree(), 1);
+    tier.deinit();
 }
