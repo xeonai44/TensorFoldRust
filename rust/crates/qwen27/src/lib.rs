@@ -8,6 +8,7 @@
 //! The tests ride upstream's own fixture and edits.
 
 pub mod prompt_marks;
+pub mod draws;
 pub mod submission;
 pub mod prompt_tail;
 pub mod attention_prepare;
