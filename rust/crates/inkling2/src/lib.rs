@@ -109,3 +109,5 @@ mod exl3_swiglu_rot_test;
 mod dflash2_tree_gumbel_test;
 #[cfg(test)]
 mod prefill_host_walks;
+#[cfg(test)]
+mod kernel_parity_walks;
