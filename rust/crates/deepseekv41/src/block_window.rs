@@ -85,6 +85,7 @@ pub enum WindowError {
     Unsupported,
     NoWidth,
     LateCoefInvariant,
+    CandidateWidth,
     Config(ConfigError),
 }
 
@@ -96,6 +97,7 @@ impl WindowError {
             WindowError::Unsupported => "Unsupported",
             WindowError::NoWidth => "NoWidth",
             WindowError::LateCoefInvariant => "LateCoefInvariant",
+            WindowError::CandidateWidth => "CandidateWidth",
             WindowError::Config(e) => e.name(),
         }
     }

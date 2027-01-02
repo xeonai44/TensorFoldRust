@@ -152,6 +152,12 @@ pub enum CheckError {
     Flow(CaptureError),
     /// `Variants::check` refused splitting a Triton call.
     Split(triton_call::Error),
+    /// A capture-dir driver failed to read/parse its capture.
+    Capture(CaptureError),
+    /// A capture-dir driver's emitter refused a window or phase.
+    Window(crate::block_window::WindowError),
+    /// `aot_host::parse_specs` refused an `aot.json` descriptor set.
+    Spec(SpecError),
     /// Labelled safe guard: windows and emitted call lists differ in length,
     /// or a launched call had no slot after its glue steps.
     InvalidInput,
@@ -162,6 +168,9 @@ impl std::fmt::Display for CheckError {
         match self {
             CheckError::Flow(e) => write!(f, "{e}"),
             CheckError::Split(e) => write!(f, "{e}"),
+            CheckError::Capture(e) => write!(f, "{e}"),
+            CheckError::Window(e) => write!(f, "{e}"),
+            CheckError::Spec(e) => write!(f, "{e}"),
             CheckError::InvalidInput => f.write_str("InvalidInput"),
         }
     }

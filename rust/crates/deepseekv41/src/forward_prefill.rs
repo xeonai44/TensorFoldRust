@@ -106,6 +106,60 @@ pub fn tbo_role(r: &str) -> String {
     own_role(r, "b~")
 }
 
+/// A role of a TF_DSV41_PF_TBO pair in the workspace: a `b~` buffer becomes
+/// `k4~`-namespaced, everything else stays (`forward_prefill_k4.zig:174
+/// wsArg`).
+#[must_use]
+pub fn ws_arg_owned(x: &crate::block_window::OArg) -> crate::block_window::OArg {
+    use crate::block_window::{OArg, ORole};
+    match x {
+        OArg::T(t) | OArg::OpaqueTable(t) => {
+            let ORole::Buf(r) = &t.role else {
+                return x.clone();
+            };
+            if !r.contains("b~") {
+                return x.clone();
+            }
+            let mut u = t.clone();
+            u.role = ORole::Buf(own_role(r, "k4~"));
+            if matches!(x, OArg::T(_)) {
+                OArg::T(u)
+            } else {
+                OArg::OpaqueTable(u)
+            }
+        }
+        OArg::List(items) => OArg::List(items.iter().map(ws_arg_owned).collect()),
+        _ => x.clone(),
+    }
+}
+
+/// A TF_DSV41_PF_TBO pair's calls with private roles in the workspace (B's
+/// always, A's too at 4K): no forward bytes (`forward_prefill_k4.zig:162
+/// wsPair`).
+#[must_use]
+pub fn ws_pair_owned(
+    cs: &[crate::block_window::OCall],
+    all: bool,
+) -> Vec<crate::block_window::OCall> {
+    if all {
+        return crate::block_prefill_window::own_calls_owned(cs, K4_TAG, None);
+    }
+    cs.iter()
+        .map(|c| {
+            let mut x = c.clone();
+            x.args = c
+                .args
+                .iter()
+                .map(|y| crate::block_window::ONamed {
+                    name: y.name.clone(),
+                    arg: ws_arg_owned(&y.arg),
+                })
+                .collect();
+            x
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

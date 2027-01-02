@@ -139,6 +139,56 @@ impl Plan {
         Ok(())
     }
 
+    fn note_owned(&mut self, x: &crate::block_window::OArg) -> Result<(), Error> {
+        use crate::block_window::{OArg, ORole};
+        match x {
+            OArg::List(items) => {
+                for y in items {
+                    self.note_owned(y)?;
+                }
+            }
+            OArg::T(t) | OArg::OpaqueTable(t) => match &t.role {
+                ORole::Buf(r) => {
+                    let mut last: i64 = 0;
+                    for (&n, &s) in t.shape.iter().zip(t.stride.iter()) {
+                        if n == 0 {
+                            return Ok(());
+                        }
+                        last = last
+                            .checked_add((n - 1).saturating_mul(s))
+                            .ok_or(Error::OutOfMemory)?;
+                    }
+                    let n = t.offset as u64 + (last as u64 + 1) * dt_size(t.dt);
+                    if n == 0 {
+                        return Ok(());
+                    }
+                    let slot = self.sizes.entry(r.clone()).or_insert(0);
+                    *slot = (*slot).max(n);
+                }
+                ORole::Weight(w) => {
+                    self.weights.insert(w.clone());
+                }
+                ORole::Empty => {}
+            },
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Takes every role of owned calls into the plan (`buffers.zig:69
+    /// Plan.add`, owned-call mirror for the merged emitter seam).
+    ///
+    /// # Errors
+    /// [`Error::OutOfMemory`] on allocation failure (infallible in Rust).
+    pub fn add_owned(&mut self, cs: &[crate::block_window::OCall]) -> Result<(), Error> {
+        for c in cs {
+            for x in &c.args {
+                self.note_owned(&x.arg)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Bytes by scope, each role rounded up to 256 (its place in the arena or
     /// its own allocation) (`buffers.zig:78  Plan.totals`).
     #[must_use]

@@ -53,7 +53,7 @@ impl From<crate::widths_listing::Error> for Error {
     }
 }
 
-fn str_field<'a>(o: &'a Map<String, Value>, name: &str) -> Result<&'a str, Error> {
+pub(crate) fn str_field<'a>(o: &'a Map<String, Value>, name: &str) -> Result<&'a str, Error> {
     o.get(name)
         .and_then(Value::as_str)
         .ok_or(Error::BadJson)
