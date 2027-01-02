@@ -1,8 +1,9 @@
 //! Session entries by prefix: a trie over chained page digests, one node per
 //! distinct run of full pages a tag.
 //!
-//! Partial port of `zig/src/sessions/prefix.zig` (594 lines): the digest
-//! chain and entry identity (ADR-052); the `Index` trie follows.
+//! Port of `zig/src/sessions/prefix.zig` (593 lines): the digest chain and
+//! entry identity (ADR-052), the `Index` trie, and the digest map's explicit
+//! tombstone metadata (ADR-670).
 
 use blake2::digest::consts::U16;
 use blake2::{Blake2b, Digest as _};
@@ -195,6 +196,148 @@ pub struct Look {
     pub inside: bool,
 }
 
+/// The digest-to-node map with explicit slot metadata.
+///
+/// Upstream: `prefix.zig:86  by_digest: std.AutoHashMapUnmanaged(Digest, u32)`
+/// and `prefix.zig:326  fn dropped`. Zig's map keeps tombstoned metadata
+/// slots until its explicit rehash (`dropped`), so a tenth of the table stays
+/// free; `std::collections::HashMap` hides that metadata, so this wrapper
+/// keeps the same 80 % load-factor slot ledger and 10 % tombstone rehash
+/// threshold over the standard map.
+#[derive(Debug, Default)]
+pub struct DigestMap {
+    map: std::collections::HashMap<Digest, u32>,
+    /// Total metadata slots (doubled on growth; tombstone rehash keeps them).
+    slots: usize,
+    /// Removed-key tombstones still occupying the slot ledger.
+    dead: usize,
+}
+
+impl DigestMap {
+    /// Starting metadata slots, matching a small power-of-two Zig table.
+    const INITIAL_SLOTS: usize = 8;
+    /// Zig `AutoHashMap`'s default `max_load_percentage`.
+    const LOAD_PERCENT: usize = 80;
+
+    fn load_limit(slots: usize) -> usize {
+        slots * Self::LOAD_PERCENT / 100
+    }
+
+    /// An empty map.
+    ///
+    /// Upstream: `prefix.zig:86  by_digest = .empty`.
+    pub fn new() -> DigestMap {
+        DigestMap::default()
+    }
+
+    /// Live keys in the map.
+    ///
+    /// Upstream: `by_digest.count()`.
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    /// Whether no key is stored.
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    /// Metadata slots (`std.AutoHashMap.metadata.len`).
+    ///
+    /// Upstream: `by_digest.capacity()` in `prefix.zig:525`.
+    pub fn capacity(&self) -> usize {
+        self.slots
+    }
+
+    /// Tombstoned slots since the last rehash.
+    ///
+    /// Upstream: `by_digest.dead` (`prefix.zig:90`).
+    pub fn dead(&self) -> usize {
+        self.dead
+    }
+
+    /// Slots neither live nor tombstoned.
+    ///
+    /// Upstream: the free metadata slots counted by `prefix.zig:525`.
+    pub fn free_slots(&self) -> usize {
+        self.slots - self.map.len() - self.dead
+    }
+
+    /// Make room for one new key: grow the table (clearing tombstones) when
+    /// the 80 % load limit or the physical slot ledger is full.
+    fn reserve_one(&mut self) {
+        if self.slots == 0 {
+            self.slots = Self::INITIAL_SLOTS;
+            return;
+        }
+        if self.map.len() + 1 > Self::load_limit(self.slots)
+            || self.map.len() + self.dead + 1 > self.slots
+        {
+            self.slots *= 2;
+            self.dead = 0;
+        }
+    }
+
+    /// The value for `key`.
+    ///
+    /// Upstream: `by_digest.get(key)`.
+    pub fn get(&self, key: &Digest) -> Option<&u32> {
+        self.map.get(key)
+    }
+
+    /// Whether `key` has a live slot.
+    ///
+    /// Upstream: `by_digest.contains(key)`.
+    pub fn contains_key(&self, key: &Digest) -> bool {
+        self.map.contains_key(key)
+    }
+
+    /// Store `key -> value`, returning the previous value if the key was live.
+    ///
+    /// Upstream: `by_digest.putAssumeCapacity(key, value)` after
+    /// `ensureUnusedCapacity(1)`.
+    pub fn insert(&mut self, key: Digest, value: u32) -> Option<u32> {
+        if let Some(slot) = self.map.get_mut(&key) {
+            return Some(std::mem::replace(slot, value));
+        }
+        self.reserve_one();
+        self.map.insert(key, value)
+    }
+
+    /// Remove `key`, leaving a tombstone slot until `dropped` rehashes.
+    ///
+    /// Upstream: `by_digest.remove(key)`.
+    pub fn remove(&mut self, key: &Digest) -> bool {
+        if self.map.remove(key).is_some() {
+            self.dead += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Rebuild the map once tombstones reach a tenth of the table, keeping a
+    /// tenth of the slots free.
+    ///
+    /// Upstream: `prefix.zig:326  fn dropped`.
+    pub fn dropped(&mut self) {
+        if (self.dead as u64) * 10 < self.capacity() as u64 {
+            return;
+        }
+        self.rehash();
+    }
+
+    /// Drop tombstones by rebuilding the standard map with the same keys.
+    fn rehash(&mut self) {
+        let mut fresh = std::collections::HashMap::with_capacity(self.map.len());
+        for (key, value) in self.map.drain() {
+            fresh.insert(key, value);
+        }
+        self.map = fresh;
+        self.dead = 0;
+    }
+}
+
 /// The prefix index over chained page digests.
 ///
 /// Upstream: `prefix.zig:46  pub fn Index(comptime Extra: type)`.
@@ -203,7 +346,7 @@ pub struct Index<X> {
     pub page: u32,
     pub nodes: Vec<Node>,
     pub free_nodes: Vec<u32>,
-    pub by_digest: std::collections::HashMap<Digest, u32>,
+    pub by_digest: DigestMap,
     pub entries: Vec<Entry<X>>,
     pub free_entries: Vec<u32>,
     pub by_key: std::collections::HashMap<Digest, u32>,
@@ -220,7 +363,7 @@ impl<X> Index<X> {
             page,
             nodes: Vec::new(),
             free_nodes: Vec::new(),
-            by_digest: std::collections::HashMap::new(),
+            by_digest: DigestMap::new(),
             entries: Vec::new(),
             free_entries: Vec::new(),
             by_key: std::collections::HashMap::new(),
@@ -558,9 +701,7 @@ impl<X> Index<X> {
 
     /// Drops empty nodes up the path.
     ///
-    /// Upstream: `prefix.zig:305  fn prune`. The tombstone rehash of
-    /// `prefix.zig:326 dropped` has no counterpart: Rust's map keeps its own
-    /// load factor.
+    /// Upstream: `prefix.zig:305  fn prune`.
     fn prune(&mut self, from: u32) {
         let mut m = from;
         while m != NONE && self.nodes[m as usize].sub_all == 0 {
@@ -588,7 +729,9 @@ impl<X> Index<X> {
                     self.nodes[next_sib as usize].prev_sib = prev_sib;
                 }
             }
-            self.by_digest.remove(&digest);
+            if self.by_digest.remove(&digest) {
+                self.by_digest.dropped();
+            }
             self.free_nodes.push(m);
             m = parent;
         }
@@ -859,9 +1002,8 @@ mod index_tests {
     }
 
     /// Upstream: `prefix.zig:472  test "longest strict prefix, ties, tags and
-    /// coverage"`. The allocation-failure and map-metadata walks have no Rust
-    /// counterpart (allocation aborts; the map hides its metadata) and are
-    /// noted in the map.
+    /// coverage"`. The allocation-failure walks have no Rust counterpart
+    /// (allocation aborts) and are noted in the map.
     #[test]
     fn longest_strict_prefix_ties_tags_and_coverage() {
         let mut x: T = T::new(16);
@@ -918,5 +1060,89 @@ mod index_tests {
         assert_eq!(x.find(7, &chat[..150], &d[..9], Tier::Any), None);
         // Tag 8's root + its 6 full pages.
         assert_eq!(x.by_digest.len(), 1 + 6);
+    }
+
+    /// Upstream: `prefix.zig:525  test "a long run of turns saved and dropped
+    /// leaves the page map free slots"`. Mirror over the explicit
+    /// `DigestMap` slot ledger (a labelled adaptation: `std::collections::HashMap`
+    /// hides Zig's metadata array).
+    #[test]
+    fn a_long_run_of_turns_saved_and_dropped_leaves_the_page_map_free_slots() {
+        use crate::contract::zig_random::Random;
+
+        let mut x: T = T::new(16);
+        let mut live: Vec<u32> = Vec::new();
+        let mut rng = Random::new(5);
+        for i in 0..3000 {
+            // A chat's turn (its own pages), the oldest dropped once eight are
+            // kept: nodes come and go.
+            let ids = seq(16 * 60, i);
+            let keep = 16 * (1 + rng.uint_less_than_usize(60));
+            live.push(add(&mut x, 7, &ids[..keep], true, i as u64));
+            if live.len() > 8 {
+                let oldest = live.remove(0);
+                x.remove(oldest);
+            }
+            if x.by_digest.capacity() == 0 {
+                continue;
+            }
+            let free = x.by_digest.free_slots();
+            assert!(free * 10 >= x.by_digest.capacity());
+        }
+    }
+
+    /// Port-added: the digest map's slot ledger grows at the 80 % load limit,
+    /// replaces keys without spending a slot, and rehashes tombstones at a
+    /// tenth of capacity while preserving live lookups.
+    #[test]
+    fn digest_map_tracks_growth_tombstones_and_rehash() {
+        let mut m = DigestMap::new();
+        assert_eq!(m.capacity(), 0);
+        for i in 0..6u32 {
+            let key = root(i);
+            assert_eq!(m.insert(key, i), None);
+        }
+        assert_eq!(
+            (m.len(), m.capacity(), m.dead(), m.free_slots()),
+            (6, 8, 0, 2)
+        );
+        // Replacing a live key takes no new slot or growth.
+        assert_eq!(m.insert(root(3), 30), Some(3));
+        assert_eq!((m.len(), m.capacity(), m.free_slots()), (6, 8, 2));
+        // The seventh live key crosses the 80 % load limit.
+        assert_eq!(m.insert(root(6), 6), None);
+        assert_eq!((m.len(), m.capacity(), m.free_slots()), (7, 16, 9));
+        assert_eq!(m.get(&root(3)), Some(&30));
+        // A missing key leaves no tombstone.
+        assert!(!m.remove(&root(99)));
+        assert_eq!(m.dead(), 0);
+        // Removing until dead reaches a tenth of capacity rehashes and resets.
+        assert!(m.remove(&root(0)));
+        assert_eq!((m.len(), m.dead(), m.free_slots()), (6, 1, 9));
+        m.dropped();
+        assert_eq!(m.dead(), 1);
+        assert!(m.remove(&root(1)));
+        assert_eq!((m.len(), m.dead()), (5, 2));
+        m.dropped();
+        assert_eq!(
+            (m.len(), m.capacity(), m.dead(), m.free_slots()),
+            (5, 16, 0, 11)
+        );
+        for i in 2..7u32 {
+            let want = if i == 3 { 30 } else { i };
+            assert_eq!(m.get(&root(i)), Some(&want));
+        }
+        for gone in 0..2u32 {
+            assert_eq!(m.get(&root(gone)), None);
+        }
+        // Pruning an index routes digest removals through `dropped`.
+        let mut x: T = T::new(16);
+        let chat = seq(200, 0);
+        for _ in 0..40 {
+            let id = add(&mut x, 7, &chat[..32], false, 1);
+            x.remove(id);
+        }
+        assert_eq!(x.by_digest.len(), 0);
+        assert!(x.by_digest.free_slots() * 10 >= x.by_digest.capacity());
     }
 }
