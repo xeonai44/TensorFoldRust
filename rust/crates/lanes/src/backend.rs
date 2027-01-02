@@ -5,9 +5,9 @@
 //! slots stay required, the optional ones become default methods that refuse, so a
 //! backend grows into them exactly the way upstream's null vtable slots do.
 
+use crate::Error;
 use crate::shape::Shape;
 use crate::stream::{Held, Stream};
-use crate::Error;
 use tensorfold_engine::LogprobRow;
 
 /// Why a packed decision did not complete: a client refusal with its reason,
@@ -134,6 +134,34 @@ impl Dtype {
     }
 }
 
+/// Takes a prompt chunk's tapped rows, the first at position `start`, while they
+/// are still held. Upstream: `backend.zig:58  FeatureSink`.
+///
+/// Safety: every `*mut Stream` passed to [`FeatureSink::take`] is a live stream
+/// under the crate's invariants (lib.rs), as for the `Backend` vtable.
+pub struct FeatureSink<'a> {
+    take_fn: &'a mut dyn FnMut(*mut Stream<'_>, Features, u64) -> Result<(), Error>,
+}
+
+impl<'a> FeatureSink<'a> {
+    /// Wrap a host closure as a feature sink. Upstream constructs the
+    /// `{ .ptr, .take }` pair directly at each call site.
+    pub fn new(
+        take: &'a mut dyn FnMut(*mut Stream<'_>, Features, u64) -> Result<(), Error>,
+    ) -> Self {
+        FeatureSink { take_fn: take }
+    }
+
+    /// Give the sink `s`'s rows `[start, start + f.rows)`. Upstream:
+    /// `FeatureSink.take`.
+    ///
+    /// # Errors
+    /// The sink's refusal.
+    pub fn take(&mut self, s: *mut Stream<'_>, f: Features, start: u64) -> Result<(), Error> {
+        (self.take_fn)(s, f, start)
+    }
+}
+
 /// Absorb a stream's kept rows into its draft head and hold `depth` drafts for its
 /// next round. Upstream: `backend.zig:48  DraftRequest`.
 ///
@@ -171,7 +199,13 @@ pub struct DraftRequest<'a, 's> {
 
 impl<'a, 's> DraftRequest<'a, 's> {
     /// Upstream's field defaults (backend.zig:48).
-    pub fn new(stream: *mut Stream<'s>, follow: &'a [u32], start: u64, position: u64, depth: u32) -> Self {
+    pub fn new(
+        stream: *mut Stream<'s>,
+        follow: &'a [u32],
+        start: u64,
+        position: u64,
+        depth: u32,
+    ) -> Self {
         DraftRequest {
             stream,
             follow,
@@ -438,7 +472,11 @@ pub trait Backend {
     }
     /// The head's best tokens and probabilities at each level it drafted for the
     /// stream (waits for the drafts). Upstream: optional `alternatives`.
-    fn alternatives(&mut self, _s: *mut Stream<'_>, _out: &mut [Alternative]) -> Result<usize, Error> {
+    fn alternatives(
+        &mut self,
+        _s: *mut Stream<'_>,
+        _out: &mut [Alternative],
+    ) -> Result<usize, Error> {
         Ok(0)
     }
     /// The drafter's layers, told once before any forward so the target keeps only
@@ -455,6 +493,25 @@ pub trait Backend {
         _start: u64,
         _count: u32,
     ) -> Result<Features, Error> {
+        Err(Error::NoFeatures)
+    }
+    /// Whether the optional `prefill_features` slot stands (upstream
+    /// `vtable.prefill_features != null`).
+    fn has_prefill_features(&self) -> bool {
+        false
+    }
+    /// The prompt pass handing `sink` each chunk's tapped rows as it makes
+    /// them. Upstream: optional `prefill_features` (absent: `features` after
+    /// the pass).
+    ///
+    /// # Errors
+    /// The backend's or sink's refusal.
+    fn prefill_features(
+        &mut self,
+        _s: *mut Stream<'_>,
+        _taps: &[u32],
+        _sink: FeatureSink<'_>,
+    ) -> Result<(), Error> {
         Err(Error::NoFeatures)
     }
     /// The first token's logprob row (the prompt's last row) for a stream with
@@ -668,7 +725,6 @@ pub trait Backend {
         false
     }
 
-
     /// One logit per label at the row after `prompt` and, when `mass`, the
     /// vocabulary's logsumexp (decisions). Upstream: optional vtable `score`.
     fn score(
@@ -766,8 +822,6 @@ pub struct WallClock {
     started: Option<std::time::Instant>,
 }
 
-
-
 impl Clock for WallClock {
     fn start(&mut self) {
         self.started = Some(std::time::Instant::now());
@@ -798,8 +852,6 @@ impl Clock for WallClock {
 pub struct FixedClock {
     pub calls: u64,
 }
-
-
 
 impl Clock for FixedClock {
     fn start(&mut self) {}

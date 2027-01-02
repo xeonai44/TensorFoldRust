@@ -17,17 +17,20 @@
 //! Labelled adaptations: deterministic xoshiro256++ draws use the core
 //! `zig_random::Random` restatement for `u32`/range draws with documented
 //! `float(f32)`/`floatNorm(f32)` stand-ins (no golden values are pinned; each
-//! check compares two implementations over the same generated inputs);
-//! `StreamedFake` widens the prefill feature view instead of adding an upstream
-//! `prefill_features` vtable sink, and the lanes test-only pointer derefs carry
-//! `// Safety:` comments under the lanes crate invariants.
+//! check compares two implementations over the same generated inputs); the
+//! `StreamedFake` wrapper mirrors upstream's `prefill_features` sink through
+//! the lanes `Backend` trait's host `FeatureSink` view, and the lanes
+//! test-only pointer derefs carry `// Safety:` comments under the lanes crate
+//! invariants.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use tensorfold_core::contract::zig_random::Random;
-use tensorfold_lanes::backend::{Backend, DraftRequest, Features, Feed, Verified, Window};
+use tensorfold_lanes::backend::{
+    Backend, DraftRequest, FeatureSink, Features, Feed, Verified, Window,
+};
 use tensorfold_lanes::config::Cost;
 use tensorfold_lanes::drafted::Drafted;
 use tensorfold_lanes::drafter::{Absorb, Drafter, Facts, Hold};
@@ -571,9 +574,9 @@ impl Drafter for MockDrafter {
     }
 }
 
-/// Thin wrapper adding the upstream `prefill_features` whole-prompt feature view
-/// to `Fake` so `Drafted::take` sees the prompt's rows including the last when
-/// `prefill_warm_last_row` is set.
+/// Thin wrapper adding upstream's `prefill_features` streaming sink to `Fake`
+/// (`decode_wave3_test.zig:126`) so `Drafted` takes the prompt's rows through
+/// its streamed path, as Metal prefill does.
 struct StreamedFake {
     inner: Fake,
 }
@@ -634,6 +637,28 @@ impl Backend for StreamedFake {
         self.inner.has_features()
     }
 
+    /// Upstream: `decode_wave3_test.zig:131  prefillFeatures`.
+    fn has_prefill_features(&self) -> bool {
+        true
+    }
+
+    fn prefill_features(
+        &mut self,
+        s: *mut Stream<'_>,
+        taps: &[u32],
+        mut sink: FeatureSink<'_>,
+    ) -> Result<(), Error> {
+        self.inner.prefill(s)?;
+        // Safety: the caller passes a live stream under the lanes invariants.
+        let (prompt_len, from) = unsafe { ((*s).prompt().len(), u64::from((*s).cached)) };
+        if prompt_len as u64 > from {
+            let n = (prompt_len as u64 - from) as u32;
+            let f = self.inner.features(s, taps, from, n)?;
+            sink.take(s, f, from)?;
+        }
+        Ok(())
+    }
+
     fn features(
         &mut self,
         s: *mut Stream<'_>,
@@ -641,14 +666,7 @@ impl Backend for StreamedFake {
         start: u64,
         count: u32,
     ) -> Result<Features, Error> {
-        // Safety: the caller passes a live stream under the lanes invariants.
-        let prompt_len = unsafe { (*s).prompt_len } as u64;
-        let widened = if start == 0 && u64::from(count) + 1 == prompt_len {
-            count + 1
-        } else {
-            count
-        };
-        self.inner.features(s, taps, start, widened)
+        self.inner.features(s, taps, start, count)
     }
 
     fn has_first_row(&self) -> bool {

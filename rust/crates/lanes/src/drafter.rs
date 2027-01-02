@@ -215,6 +215,26 @@ pub trait Drafter {
     /// The drafter's refusal.
     fn absorb(&mut self, items: &[Absorb<'_, '_>]) -> Result<(), Error>;
 
+    /// Whether the fused round entry stands (upstream
+    /// `vtable.draft_round != null`).
+    fn has_draft_round(&self) -> bool {
+        false
+    }
+
+    /// Absorb and hold in one drafter call (drafter.zig:74).
+    ///
+    /// # Errors
+    /// The drafter's refusal; the default refuses as absent.
+    fn draft_round(
+        &mut self,
+        _absorbs: &[Absorb<'_, '_>],
+        _holds: &[Hold<'_, '_>],
+    ) -> Result<(), Error> {
+        Err(Error::Backend(
+            "the drafter has no fused draft round".into(),
+        ))
+    }
+
     /// Hold drafts; a proposal head in a non-legacy mode requires the planned
     /// entry (drafter.zig:99).
     ///
