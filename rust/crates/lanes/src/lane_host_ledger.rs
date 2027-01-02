@@ -3,12 +3,25 @@
 //!
 //! Port of `zig/src/core/lane_host_ledger.zig` (102 lines). The byte budget
 //! itself is the ported `tensorfold_core::kv_ledger`; this module adapts the
-//! host's per-job leases and admission hooks to it. The engine `Info.ledger`
-//! field and paged-pool counting (`count`) are not ported here; a host is
-//! priced through `LaneHost::with_ledger` and its `Info.lanes`.
+//! host's per-job leases and admission hooks to it, and counts a paged pool
+//! through `count`/`uncount` (safe shared pool link instead of upstream's raw
+//! `*Pool`/gate pointers).
 
 use crate::lane_host::{Job, LaneHost};
 use tensorfold_core::kv_ledger::{CountedPool, Ledger, Standing};
+use tensorfold_core::kv_pool::Pool;
+
+/// A pool another host already counts (upstream `error.PoolHasHost`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolHasHost;
+
+impl std::fmt::Display for PoolHasHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PoolHasHost")
+    }
+}
+
+impl std::error::Error for PoolHasHost {}
 
 /// A job's caches exceed the whole budget alone.
 ///
@@ -28,6 +41,9 @@ pub const MEMORY_UNFIT: &str = "the memory prefix this request would run does no
 pub struct ByteLedger {
     pub ledger: Ledger,
     pub cost: Box<dyn Fn(u32, u32) -> u64 + Send + Sync>,
+    /// Whether jobs promise bytes as they leave the queue (`Info.ledger`);
+    /// a counted pool promises its own pages instead.
+    priced: bool,
 }
 
 impl ByteLedger {
@@ -37,21 +53,20 @@ impl ByteLedger {
         cost: impl Fn(u32, u32) -> u64 + Send + Sync + 'static,
     ) -> ByteLedger {
         ByteLedger {
-            ledger: Ledger {
-                total,
-                ..Ledger::default()
-            },
+            ledger: Ledger::new(total),
             cost: Box::new(cost),
+            priced: true,
         }
     }
 
     /// Standing streams paid at load inside the same total.
     pub fn with_standing(mut self, standing: Standing) -> ByteLedger {
-        self.ledger.standing = standing;
+        self.ledger.set_standing(standing);
         self
     }
 
-    /// A ledger over a paged pool's counts (the pool's pages are the budget).
+    /// A ledger over a paged pool's counts (the pool's pages are the budget);
+    /// the pool's promises pass this ledger alone, never a job-byte price.
     pub fn from_pages(
         pool: Box<dyn CountedPool>,
         cost: impl Fn(u32, u32) -> u64 + Send + Sync + 'static,
@@ -59,6 +74,17 @@ impl ByteLedger {
         ByteLedger {
             ledger: Ledger::of_pages(pool),
             cost: Box::new(cost),
+            priced: false,
+        }
+    }
+
+    /// A ledger counting `pool`'s pages and gate on this host (upstream
+    /// `lane_host_ledger.count` after `ofPages`).
+    pub fn counted(pool: &mut Pool, host: Option<usize>) -> ByteLedger {
+        ByteLedger {
+            ledger: Ledger::counted(pool, host),
+            cost: Box::new(|_, _| 0),
+            priced: false,
         }
     }
 }
@@ -68,7 +94,27 @@ impl ByteLedger {
 ///
 /// Upstream: `lane_host_ledger.zig:14  pub fn priced`.
 pub fn priced(h: &LaneHost) -> bool {
-    h.kv.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    h.kv.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|hl| hl.priced)
+}
+
+/// `pool`'s pages count in this host's ledger, which alone admits them; a
+/// pool another host counts is refused.
+///
+/// Upstream: `lane_host_ledger.zig:19  pub fn count`.
+pub fn count(h: &mut LaneHost, pool: &mut Pool) -> Result<(), PoolHasHost> {
+    if pool.host_id().is_some() {
+        return Err(PoolHasHost);
+    }
+    {
+        let guard = h.kv.lock().unwrap_or_else(|e| e.into_inner());
+        debug_assert!(guard.is_none() && !pool.ledger_attached());
+    }
+    let ledger = ByteLedger::counted(pool, Some(h.host_token));
+    *h.kv.lock().unwrap_or_else(|e| e.into_inner()) = Some(ledger);
+    Ok(())
 }
 
 fn cost_of(hl: &ByteLedger, job: &Job) -> u64 {
@@ -79,7 +125,10 @@ fn cost_of(hl: &ByteLedger, job: &Job) -> u64 {
 /// reply).
 pub fn cost(h: &LaneHost, job: &Job) -> u64 {
     let guard = h.kv.lock().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().map_or(0, |hl| cost_of(hl, job))
+    guard
+        .as_ref()
+        .filter(|hl| hl.priced)
+        .map_or(0, |hl| cost_of(hl, job))
 }
 
 /// Whether `job` fits beside what admitted jobs hold now; the caller holds the
@@ -91,11 +140,14 @@ pub fn fits(h: &LaneHost, job: &Job) -> bool {
     let Some(hl) = guard.as_ref() else {
         return true;
     };
+    if !hl.priced {
+        return true;
+    }
     let bytes = cost_of(hl, job);
     hl.ledger.fits(bytes)
 }
 
-/// Promise `job`'s bytes as it leaves the queue (true without a ledger);
+/// Promise `job`'s bytes as it leaves the queue (true without a priced ledger);
 /// false: they do not fit now.
 ///
 /// Upstream: `lane_host_ledger.zig:67  pub fn promise`.
@@ -104,6 +156,9 @@ pub fn promise(h: &LaneHost, job: &mut Job) -> bool {
     let Some(hl) = guard.as_mut() else {
         return true;
     };
+    if !hl.priced {
+        return true;
+    }
     let bytes = cost_of(hl, job);
     hl.ledger.promise(&mut job.lease, bytes).is_ok()
 }
@@ -117,6 +172,9 @@ pub fn grow(h: &LaneHost, job: &mut Job, prompt_len: usize) -> bool {
     let Some(hl) = guard.as_mut() else {
         return true;
     };
+    if !hl.priced {
+        return true;
+    }
     let Ok(prompt_len) = u32::try_from(prompt_len) else {
         return false;
     };
@@ -152,6 +210,9 @@ pub fn never(h: &LaneHost, job: &Job) -> bool {
     let Some(hl) = guard.as_ref() else {
         return false;
     };
+    if !hl.priced {
+        return false;
+    }
     let bytes = cost_of(hl, job);
     hl.ledger.idle() && !hl.ledger.fits(bytes)
 }

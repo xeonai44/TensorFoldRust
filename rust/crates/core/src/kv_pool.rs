@@ -7,6 +7,9 @@
 use crate::kv_groups::{self as groups, Group};
 use crate::kv_pool_retire::{self as retirement, Retired};
 use crate::kv_reclaim::{Chain, Reclaim};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Slots a plan sets aside for snapshots when the caller names no count
 /// (kv_pool.zig:76).
@@ -401,6 +404,93 @@ pub struct Census {
     pub pending: usize,
 }
 
+/// The pool's counts snapshot for its ledger view (safe replacement for
+/// upstream's `Counted.read` ctx pointer into `Pool`).
+pub(crate) struct PoolCounts {
+    total: AtomicUsize,
+    available: AtomicUsize,
+    reclaimable: AtomicUsize,
+    unit: AtomicU64,
+}
+
+impl Default for PoolCounts {
+    fn default() -> PoolCounts {
+        PoolCounts {
+            total: AtomicUsize::new(0),
+            available: AtomicUsize::new(0),
+            reclaimable: AtomicUsize::new(0),
+            unit: AtomicU64::new(1),
+        }
+    }
+}
+
+impl PoolCounts {
+    fn publish(&self, p: &Pool) {
+        self.total.store(p.total(), Ordering::Release);
+        self.available.store(p.available(), Ordering::Release);
+        self.reclaimable.store(p.reclaimable(), Ordering::Release);
+        self.unit.store(p.unit(), Ordering::Release);
+    }
+
+    pub(crate) fn read(&self) -> (usize, usize, usize, u64) {
+        (
+            self.total.load(Ordering::Acquire),
+            self.available.load(Ordering::Acquire),
+            self.reclaimable.load(Ordering::Acquire),
+            self.unit.load(Ordering::Acquire),
+        )
+    }
+}
+
+/// A pool's gate to a ledger and the host identity that counts it (safe
+/// replacement for upstream's `Pool.host`/`Pool.ledger` raw pointers).
+type LedgerGate = Box<dyn Fn(usize) -> usize + Send + Sync>;
+
+#[derive(Default)]
+struct LinkInner {
+    host: Option<usize>,
+    gate: Option<LedgerGate>,
+}
+
+#[derive(Default)]
+pub(crate) struct PoolLink {
+    inner: Mutex<LinkInner>,
+}
+
+impl PoolLink {
+    fn host_id(&self) -> Option<usize> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).host
+    }
+
+    fn ledger_attached(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .gate
+            .is_some()
+    }
+
+    fn want(&self, n: usize) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match &inner.gate {
+            Some(gate) => gate(n),
+            None => n,
+        }
+    }
+
+    fn attach(&self, host: Option<usize>, gate: LedgerGate) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.host = host;
+        inner.gate = Some(gate);
+    }
+
+    pub(crate) fn clear(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.host = None;
+        inner.gate = None;
+    }
+}
+
 /// The core owner of page ids: holders a page, the free list and the promised
 /// count (kv_pool.zig:230 Pool).
 #[derive(Default)]
@@ -422,12 +512,12 @@ pub struct Pool {
     pub page_bytes: u64,
     /// The stores a promise or a hold asks, in the order they joined.
     pub reclaims: Chain,
-    /// The lane host whose ledger counts the pool.
-    pub host: Option<*const ()>,
     pub notify: Option<Notify>,
-    /// The lane host's ledger, the only test a promise passes; none: the
-    /// pool's own pages.
-    pub ledger: Option<Box<dyn Fn(usize) -> usize>>,
+    /// The lane host's ledger and host identity counting this pool; none: the
+    /// pool's own pages (upstream `host` + `ledger`).
+    pub(crate) link: Arc<PoolLink>,
+    /// The counts snapshot its ledger view reads.
+    pub(crate) counts: Arc<PoolCounts>,
     /// Public changes in progress: the outermost one notifies.
     pub depth: u8,
     /// Pages a lease gave back mid-stream, until their readers are done.
@@ -442,14 +532,16 @@ impl Pool {
         for (i, f) in free.iter_mut().enumerate() {
             *f = (count - 1 - i) as u32;
         }
-        Pool {
+        let pool = Pool {
             free,
             nfree: count,
             page_bytes,
             refs: vec![0; count],
             leased: vec![0; count],
             ..Pool::default()
-        }
+        };
+        pool.publish_counts();
+        pool
     }
 
     pub fn total(&self) -> usize {
@@ -473,12 +565,34 @@ impl Pool {
     }
 
     /// The available pages at which `n` more fit: the ledger's answer, or
-    /// `n` on the pool's own pages.
+    /// `n` on the pool's own pages (kv_pool.zig:288).
     fn want(&self, n: usize) -> usize {
-        match &self.ledger {
-            Some(g) => g(n),
-            None => n,
-        }
+        self.publish_counts();
+        self.link.want(n)
+    }
+
+    /// The host identity counting this pool (upstream `Pool.host`).
+    pub fn host_id(&self) -> Option<usize> {
+        self.link.host_id()
+    }
+
+    /// Whether a ledger gate admits this pool's promises (upstream
+    /// `Pool.ledger != null`).
+    pub fn ledger_attached(&self) -> bool {
+        self.link.ledger_attached()
+    }
+
+    pub(crate) fn ledger_parts(&self) -> (Arc<PoolLink>, Arc<PoolCounts>) {
+        (Arc::clone(&self.link), Arc::clone(&self.counts))
+    }
+
+    pub(crate) fn publish_counts(&self) {
+        self.counts.publish(self);
+    }
+
+    pub(crate) fn install_gate(&mut self, host: Option<usize>, gate: LedgerGate) {
+        self.publish_counts();
+        self.link.attach(host, gate);
     }
 
     /// A page's bytes as a ledger counts them, one at least.
@@ -524,6 +638,7 @@ impl Pool {
         if self.refs[i] == 0 {
             retirement::free_or_pend(self, id);
         }
+        self.publish_counts();
     }
 
     pub fn idle(&self) -> bool {
@@ -940,10 +1055,11 @@ impl Pool {
 
     pub fn leave(&mut self) {
         self.depth -= 1;
-        if self.depth == 0
-            && let Some(n) = &self.notify
-        {
-            n(self);
+        if self.depth == 0 {
+            self.publish_counts();
+            if let Some(n) = &self.notify {
+                n(self);
+            }
         }
     }
 

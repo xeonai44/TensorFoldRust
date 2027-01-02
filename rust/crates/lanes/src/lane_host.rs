@@ -43,6 +43,10 @@ pub type ReplyGrammar = Box<
 /// Upstream: `min_match` (lane_host.zig:24).
 pub(crate) const MIN_MATCH: i64 = 4;
 
+/// A stable process-unique host identity (safe stand-in for upstream's
+/// `&LaneHost` pointer recorded in a counted pool).
+static NEXT_HOST_TOKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+
 /// The backend's driver for a lone greedy stream; None: every stream in
 /// the lane core (upstream lane_host.zig:39's `lone` — engine_lone.zig:5's
 /// `Lone` with its sampled switch and run hook, re-exported at
@@ -239,6 +243,8 @@ pub struct LaneHost {
     shared: Arc<(Mutex<Shared>, Condvar)>,
     pub(crate) core: Mutex<Core<'static>>,
     pub(crate) info: Info,
+    /// Stable identity a counted pool records (`Pool.host`).
+    pub(crate) host_token: usize,
     /// The published status counts (the port's mutex, ADR-076).
     st: StatusState,
     /// Kept prompt states (engine thread only; upstream's `cache` at
@@ -411,6 +417,7 @@ impl LaneHost {
             )),
             core: Mutex::new(core),
             info: enforced,
+            host_token: NEXT_HOST_TOKEN.fetch_add(1, AtomicOrdering::Relaxed),
             st: StatusState::new(),
             cache: None,
             memory_fn: None,
@@ -1183,6 +1190,51 @@ impl LaneHost {
     pub fn with_byte_ledger(mut self, ledger: crate::lane_host_ledger::ByteLedger) -> LaneHost {
         self.kv = Mutex::new(Some(ledger));
         self
+    }
+
+    /// A paged family's pool counts in this host's ledger, the only test its
+    /// promises pass (#1943); before `start`.
+    ///
+    /// Upstream: `lane_host.zig:111  pub fn countPool`.
+    pub fn count_pool(
+        &mut self,
+        pool: &mut tensorfold_core::kv_pool::Pool,
+    ) -> Result<(), crate::lane_host_ledger::PoolHasHost> {
+        crate::lane_host_ledger::count(self, pool)
+    }
+
+    /// The pool stops counting in this host's ledger and admits on its own
+    /// pages again.
+    ///
+    /// Upstream: `lane_host.zig:115  pub fn uncountPool`.
+    pub fn uncount_pool(&mut self) {
+        crate::lane_host_ledger::uncount(self);
+    }
+
+    /// This host's stable identity (safe stand-in for upstream's `&LaneHost`
+    /// pointer a counted pool records).
+    pub fn host_token(&self) -> usize {
+        self.host_token
+    }
+
+    /// Whether this host has a KV ledger and it is idle (labelled accessor
+    /// for upstream `host.kv.?.idle()`).
+    pub fn kv_ledger_idle(&self) -> bool {
+        self.kv
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|hl| hl.ledger.idle())
+    }
+
+    /// This host's KV ledger total, if one is attached (labelled accessor for
+    /// upstream `host.kv.?.total`).
+    pub fn kv_ledger_total(&self) -> Option<u64> {
+        self.kv
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|hl| hl.ledger.total)
     }
 
     /// Slow-reader limits, for a host built on the test thread.
