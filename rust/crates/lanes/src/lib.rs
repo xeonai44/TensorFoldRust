@@ -563,3 +563,9 @@ mod depth_rule_walks;
 mod fill_trim_walks;
 #[cfg(test)]
 mod stream_guard_walks;
+#[cfg(test)]
+mod prompt_radix_groups_walks;
+#[cfg(test)]
+mod kv_prompts_why_walks;
+#[cfg(test)]
+mod kv_pool_tail_walks;
