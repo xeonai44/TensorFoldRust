@@ -70,7 +70,7 @@ pub fn read_config(
         Ok(value) if value.is_object() => Ok(Some(Config { bytes, value })),
         _ => {
             *problem = format!(
-                "Cannot parse config.json as a JSON object (size {} bytes; limit {})",
+                "Cannot parse config.json as a JSON object (size {} bytes; limit {} bytes)",
                 bytes.len(),
                 tensorfold_core::checkpoint_config::LIMIT
             );
@@ -645,6 +645,27 @@ mod tests {
         assert_eq!(facts.family.as_deref(), Some("nemotron_h_omni"));
         assert_eq!(facts.quantization.as_deref(), Some("modelopt-nvfp4"));
         assert_eq!(facts.revision.as_deref(), Some(rev));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    /// Port-added: malformed config.json keeps upstream's exact diagnostic
+    /// (including both `bytes` spellings; `benchmark_model.zig:24`).
+    #[test]
+    fn port_added_malformed_config_problem_names_size_and_bytes_limit() {
+        let root = tmp("model-malformed");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("config.json"), "{").unwrap();
+        let mut problem = String::new();
+        assert!(matches!(
+            read_config(&root, &mut problem),
+            Err(ConfigReadError::InvalidConfig)
+        ));
+        assert_eq!(
+            problem,
+            format!(
+                "Cannot parse config.json as a JSON object (size 1 bytes; limit {} bytes)",
+                tensorfold_core::checkpoint_config::LIMIT
+            )
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

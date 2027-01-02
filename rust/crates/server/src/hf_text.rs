@@ -16,11 +16,6 @@
 //!   `deepseek_v4`/`deepseek_v41` checkpoint with no template override returns
 //!   `Load` with an explicit `DeepSeekNativeUnsupported` message instead of
 //!   pretending to render.
-//! * **Clef regex override**: when `joint_head_config.json` is present and
-//!   `tokenizer_config.json` names `pretokenize_regex`, a malformed value
-//!   matches upstream's refusal; a valid regex returns `Load` with
-//!   `ClefRegexOverrideUnsupported` because `tensorfold_core::Tokenizer`
-//!   exposes no way to replace the Split pattern.
 //! * **Qwen4 Ultra release tokenizer**: `hf_text_files::open_text_tokenizer`
 //!   returns `Load` when the pinned release bundle loads because the port's
 //!   tokenizer has no parse-from-bytes entry point.
@@ -32,7 +27,8 @@
 //! Upstream's fifth test (`hf_text.zig:591`) is a companion-file import block
 //! (`hf_glm_vocab_test.zig`, `hf_hidden_tools_test.zig`, `hf_eos_test.zig`,
 //! `hf_text_regex_test.zig`, `dory_chat_test.zig`, `deepseek_chat_test.zig`);
-//! those files live outside this tranche, so there is no Rust test body here.
+//! the EOS, hidden-tools and Clef regex walks live in `hf_text_walks.rs`, the
+//! GLM vocabulary walk in this file's tests.
 
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -175,17 +171,66 @@ pub struct HfText {
     pub suffix: Vec<u32>,
 }
 
-/// The tokenizer.json's dense id bound: highest model/added id plus one.
-/// Upstream's `id_to_token.tokens.items.len` is this table's length.
-fn dense_token_count(path: &Path) -> Option<usize> {
-    let file = if path
+/// The tokenizer.json a `loadTokenizer` path names: the path itself when it
+/// ends in `.json`, else `path/tokenizer.json`.
+fn tokenizer_json_file(path: &Path) -> std::path::PathBuf {
+    if path
         .extension()
         .is_some_and(|extension| extension == "json")
     {
         path.to_path_buf()
     } else {
         path.join("tokenizer.json")
+    }
+}
+
+/// The first Split regex in a pre-tokenizer or its sequence, as a mutable JSON
+/// value ready to be replaced (`tokenizer.zig:547  firstSplit`).
+fn first_split_regex_mut(pre: &mut Value) -> Option<&mut Value> {
+    let object = pre.as_object_mut()?;
+    if object.get("type").and_then(Value::as_str) == Some("Split") {
+        let pattern = object.get_mut("pattern")?.as_object_mut()?;
+        return pattern.get_mut("Regex");
+    }
+    if object.get("type").and_then(Value::as_str) == Some("Sequence") {
+        for step in object.get_mut("pretokenizers")?.as_array_mut()? {
+            if let Some(found) = first_split_regex_mut(step) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Replaces `tokenizer.json`'s first Split regex with `pattern`, returning a
+/// tokenizer rebuilt from the edited document. Refusal names follow
+/// `overrideSplit`'s Zig errors (`NoSplitRegex`, `UnsupportedRegex`,
+/// `RegexBudget`).
+fn override_split_regex(path: &Path, pattern: &str) -> Result<Tokenizer, &'static str> {
+    let file = tokenizer_json_file(path);
+    let bytes = std::fs::read(&file).map_err(|_| "InvalidTokenizer")?;
+    let mut doc: Value = serde_json::from_slice(&bytes).map_err(|_| "InvalidTokenizer")?;
+    let Some(slot) = doc
+        .get_mut("pre_tokenizer")
+        .and_then(first_split_regex_mut)
+    else {
+        return Err("NoSplitRegex");
     };
+    tensorfold_core::tokenizer::regex::Regex::compile(pattern).map_err(|error| match error {
+        tensorfold_core::tokenizer::regex::Error::UnsupportedRegex => "UnsupportedRegex",
+        tensorfold_core::tokenizer::regex::Error::RegexBudget => "RegexBudget",
+        tensorfold_core::tokenizer::regex::Error::OutOfMemory => "OutOfMemory",
+    })?;
+    *slot = Value::String(pattern.to_string());
+    let text = serde_json::to_string(&doc).map_err(|_| "InvalidTokenizer")?;
+    tensorfold_core::tokenizer::open_fallback::from_json(&text)
+        .map_err(|_| "InvalidTokenizer")
+}
+
+/// The tokenizer.json's dense id bound: highest model/added id plus one.
+/// Upstream's `id_to_token.tokens.items.len` is this table's length.
+fn dense_token_count(path: &Path) -> Option<usize> {
+    let file = tokenizer_json_file(path);
     let bytes = std::fs::read(&file).ok()?;
     let doc: Value = serde_json::from_slice(&bytes).ok()?;
     let mut max: Option<u64> = None;
@@ -275,11 +320,7 @@ impl HfText {
             .map_err(|_| LoadError::Load)?;
         let token_count =
             dense_token_count(&opened.path).unwrap_or_else(|| opened.tok.vocab_size());
-        let hf_text_files::Opened {
-            tok,
-            release,
-            path: _,
-        } = opened;
+        let hf_text_files::Opened { tok, release, path } = opened;
         let release_tokenizer_json = release.as_ref().map(|bundle| bundle.json.clone());
         let mut t = HfText::empty(tok);
         t.release_tokenizer_json = release_tokenizer_json;
@@ -293,9 +334,16 @@ impl HfText {
                     *problem = "tokenizer_config.json pretokenize_regex is not a non-empty string".into();
                     return Err(LoadError::Load);
                 }
-                // Documented gap: tensorfold_core::Tokenizer has no overrideSplit.
-                *problem = "tokenizer_config.json pretokenize_regex cannot replace the Split pattern (ClefRegexOverrideUnsupported)".into();
-                return Err(LoadError::Load);
+                let pattern = re.as_str().unwrap_or("");
+                match override_split_regex(&path, pattern) {
+                    Ok(overridden) => t.tok = overridden,
+                    Err(name) => {
+                        *problem = format!(
+                            "tokenizer_config.json pretokenize_regex cannot replace the Split pattern ({name})"
+                        );
+                        return Err(LoadError::Load);
+                    }
+                }
             }
         }
         let model_config = match hf_text_files::read_eos_json(dir, "config.json", EOS_CONFIG_LIMIT)

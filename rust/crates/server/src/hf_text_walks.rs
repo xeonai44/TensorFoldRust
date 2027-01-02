@@ -148,3 +148,52 @@ fn hidden_tools_reach_the_template_and_only_the_tool_block_changes() {
         "<tools>[alpha]</tools>u"
     );
 }
+
+/// Mirrors `hf_text_regex_test.zig:5`: a Clef checkpoint's `pretokenize_regex`
+/// replaces tokenizer.json's Split, one that fails refuses, and non-Clef
+/// checkpoints ignore the field. Adaptation: inline JSON is written into a
+/// PID-unique temp dir; upstream's temp dir and arena are omitted.
+#[test]
+fn clef_pretokenize_regex_replaces_split_refuses_bad_and_others_ignore_it() {
+    let tmp = TmpDir::new("regex");
+    std::fs::write(
+        tmp.0.join("tokenizer.json"),
+        r#"{"pre_tokenizer":{"type":"Split","pattern":{"Regex":"\\p{L}+"},"behavior":"Isolated","invert":false},
+ "model":{"type":"BPE","vocab":{"e":0,"\u0301":1,"t":2,"e\u0301":3,"te\u0301":4,"e\u0301te\u0301":5},
+  "merges":["e \u0301","t e\u0301","e\u0301 te\u0301"]}}"#,
+    )
+    .unwrap();
+    let word = "e\u{301}te\u{301}";
+    for field in [
+        r#"{"pretokenize_regex": "[\\p{L}\\p{M}]+"}"#,
+        r#"{"pretokenize_regex": 3}"#,
+    ] {
+        std::fs::write(tmp.0.join("tokenizer_config.json"), field).unwrap();
+        let mut problem = String::new();
+        let t = HfText::load(&tmp.0, None, &mut problem).expect("load");
+        assert_eq!(t.tok.encode(word), vec![0, 1, 2, 0, 1]);
+    }
+    std::fs::write(tmp.0.join("joint_head_config.json"), "{}").unwrap();
+    for (config, want) in [
+        ("{}", vec![0u32, 1, 2, 0, 1]),
+        (r#"{"pretokenize_regex": "[\\p{L}\\p{M}]+"}"#, vec![5]),
+    ] {
+        std::fs::write(tmp.0.join("tokenizer_config.json"), config).unwrap();
+        let mut problem = String::new();
+        let t = HfText::load(&tmp.0, None, &mut problem).expect("load");
+        assert_eq!(t.tok.encode(word), want);
+    }
+    for bad in [
+        r#"{"pretokenize_regex": "[\\p{L}"}"#,
+        r#"{"pretokenize_regex": 3}"#,
+        r#"{"pretokenize_regex": ""}"#,
+    ] {
+        std::fs::write(tmp.0.join("tokenizer_config.json"), bad).unwrap();
+        let mut problem = String::new();
+        match HfText::load(&tmp.0, None, &mut problem) {
+            Ok(_) => panic!("load must refuse {bad}"),
+            Err(error) => assert!(matches!(error, LoadError::Load)),
+        }
+        assert!(problem.contains("pretokenize_regex"), "{bad}: {problem}");
+    }
+}

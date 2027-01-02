@@ -63,19 +63,36 @@ fn read_named(dir: &Path, key: &[u8; 16], ext: &str) -> Option<String> {
     std::fs::read_to_string(dir.join(name)).ok()
 }
 
-fn write_named(dir: &Path, key: &[u8; 16], ext: &str, data: &str) {
-    let name = format!("{}{}", String::from_utf8_lossy(key), ext);
-    let tmp = format!("{}.tmp", name);
-    let path = dir.join(name);
-    let tmp_path = dir.join(tmp);
-    if std::fs::write(&tmp_path, data).is_ok() {
-        let _ = std::fs::rename(&tmp_path, &path);
+/// Creates `dir` (and missing parents) owner-only where the OS supports modes.
+fn create_private_dir_all(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(dir).is_ok() || dir.is_dir()
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir).is_ok()
     }
 }
 
-/// The stored note for this conversation, if one is. Upstream: `loadMem`
-/// (compact_mem.zig:31).
-pub fn load_mem(dir: &Path, msgs: &[Value]) -> Option<Mem> {
+/// A note holds a conversation's summary: owner-only, through a unique
+/// temporary that follows no link.
+fn write_named(dir: &Path, key: &[u8; 16], ext: &str, data: &str) {
+    let name = format!("{}{}", String::from_utf8_lossy(key), ext);
+    let path = dir.join(name);
+    let _ = tensorfold_core::atomic_file::replace_private(&path, &[data.as_bytes()]);
+}
+
+/// The note kept for these messages (null: none, or a salted request: the
+/// store is keyed by the messages alone). Upstream: `loadMem`
+/// (compact_mem.zig:29).
+pub fn load_mem(dir: &Path, msgs: &[Value], salt: u64) -> Option<Mem> {
+    if salt != 0 {
+        return None;
+    }
     let key = conversation_key(msgs);
     let note = read_named(dir, &key, ".md")?;
     let js = match read_named(dir, &key, ".json") {
@@ -113,10 +130,16 @@ pub fn load_mem(dir: &Path, msgs: &[Value]) -> Option<Mem> {
     })
 }
 
-/// The note stored with what it covers. Upstream: `storeMem`
-/// (compact_mem.zig:49) — the atomic rename the port keeps.
-pub fn store_mem(dir: &Path, msgs: &[Value], covered: usize, note: &str) {
-    if std::fs::create_dir_all(dir).is_err() {
+/// Keep the note for these messages, unless the request is salted: another
+/// salt's request with them would read it. Upstream: `storeMem`
+/// (compact_mem.zig:46).
+pub fn store_mem(dir: &Path, msgs: &[Value], covered: usize, note: &str, salt: u64) {
+    if salt != 0 {
+        return;
+    }
+    // a folder made here is the owner's alone; one that already exists
+    // keeps the mode its owner gave it
+    if !create_private_dir_all(dir) {
         return;
     }
     let key = conversation_key(msgs);
@@ -194,23 +217,23 @@ mod tests {
         ));
         let m = msgs();
         // Nothing stored: nothing
-        assert!(load_mem(&dir, &m).is_none());
-        store_mem(&dir, &m, 2, "the note");
-        let mem = load_mem(&dir, &m).expect("the stored note");
+        assert!(load_mem(&dir, &m, 0).is_none());
+        store_mem(&dir, &m, 2, "the note", 0);
+        let mem = load_mem(&dir, &m, 0).expect("the stored note");
         assert_eq!(mem.note, "the note");
         assert_eq!(mem.covered, 2);
         assert!(hashes(&m, &mem));
         // A conversation whose covered prefix changed beyond the key's
         // heads: the same key, the hash no longer matches
-        store_mem(&dir, &m, 3, "the note");
+        store_mem(&dir, &m, 3, "the note", 0);
         let diverged = [
             json!({"role": "system", "content": "you are helpful"}),
             json!({"role": "user", "content": "hello there"}),
             json!({"role": "assistant", "content": "hi, edited"}),
         ];
-        let mem = load_mem(&dir, &diverged).expect("the same key: the same heads");
+        let mem = load_mem(&dir, &diverged, 0).expect("the same key: the same heads");
         assert!(!hashes(&diverged, &mem), "a changed body breaks the hash");
-        let mem = load_mem(&dir, &m).expect("the stored note");
+        let mem = load_mem(&dir, &m, 0).expect("the stored note");
         assert!(hashes(&m, &mem));
         // A note stored without its json (covered 0) never hashes
         std::fs::write(
@@ -222,7 +245,7 @@ mod tests {
             dir.join(format!("{}.json", String::from_utf8_lossy(&conversation_key(&m)))),
         )
         .ok();
-        let mem = load_mem(&dir, &m).expect("the bare note loads");
+        let mem = load_mem(&dir, &m, 0).expect("the bare note loads");
         assert_eq!(mem.note, "bare note");
         assert_eq!(mem.covered, 0);
         std::fs::remove_dir_all(&dir).ok();

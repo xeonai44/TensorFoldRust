@@ -677,3 +677,7 @@ mod cli_flag_walks;
 mod compact_auto_walks;
 #[cfg(test)]
 mod tool_parse_bounds_walks;
+#[cfg(test)]
+mod tool_parse_visibility_walks;
+#[cfg(test)]
+mod private_files_walks;
