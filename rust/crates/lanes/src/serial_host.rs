@@ -85,6 +85,16 @@ struct Job {
     sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
 }
 
+/// A queued serial request's cache-lookup facts, protected from eviction
+/// while the running request looks up, reserves or keeps states (upstream
+/// `lane_cache_queue.zig:61`'s queued-job snapshot scope).
+struct QueuedPrefix {
+    salt: Option<u64>,
+    key: Vec<u32>,
+    chunks: &'static [u32],
+    spans: Vec<[u32; 2]>,
+}
+
 /// A stream-like view of a serial request for host cache hooks. Upstream's
 /// Qwen27 `enableCache` hooks take `*lanes.Stream`
 /// (`qwen27_served.zig:109-120`, `qwen27_slots.zig:443`); the serial host
@@ -299,9 +309,114 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
     /// Close the host: the worker drains the queue and exits (upstream
     /// serial_host.zig:96 deinit's stop — the flag, the wake; the port's
     /// worker joins when its Arc count falls, the process's exit joining).
+    /// A rows disk tier attached to the store flushes its pending writes here
+    /// (`lane_host_rows.zig:110 flush` / `Store::rows_flush`).
     pub fn stop(&self) {
         self.closing.store(true, Ordering::SeqCst);
+        if let Some(cache) = &self.cache {
+            let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = store.rows_flush(crate::rows_io::now_ns() + crate::lane_host_rows::STOP_NS);
+        }
         self.wake.notify_all();
+    }
+
+    /// The queued serial requests the cache can look up: untaught,
+    /// prompt-only, prompt-logprobs, scoped and media requests never use the
+    /// store's states (as `open_plan` skips them).
+    fn queued_prefixes(&self) -> Vec<QueuedPrefix> {
+        let queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        queue
+            .queued
+            .iter()
+            .filter_map(|job| {
+                let r = &job.request;
+                if r.untaught
+                    || r.prompt_only()
+                    || r.prompt_logprobs.is_some()
+                    || r.scope != 0
+                    || !r.images.is_empty()
+                    || !r.audios.is_empty()
+                {
+                    return None;
+                }
+                Some(QueuedPrefix {
+                    salt: r.cache_salt(),
+                    key: r.cache_key().to_vec(),
+                    chunks: r.chunks,
+                    spans: r.decode_spans.iter().map(|s| [s.start, s.end]).collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// An exact reservation guard protecting each queued job's deepest usable
+    /// kept prefix, including a shorter fork (`lane_cache_queue.zig:167
+    /// extends` / `Snapshot.protect`). `None` when no queued job matches a
+    /// live kept state.
+    fn queue_guard(
+        store: &Store<F>,
+        prefixes: &[QueuedPrefix],
+    ) -> Option<crate::prompt_cache_reserve::Guard> {
+        let mut ids: Vec<u64> = Vec::new();
+        for prefix in prefixes {
+            if prefix.key.is_empty() {
+                continue;
+            }
+            let mut best: Option<(u32, u64)> = None;
+            for e in store.entries() {
+                if e.expired
+                    || e.salt != prefix.salt
+                    || e.at == 0
+                    || e.at as usize >= prefix.key.len()
+                    || e.tokens.is_empty()
+                    || e.tokens.len() > prefix.key.len()
+                    || !store.usable(e.at, prefix.chunks)
+                    || !crate::cache_modes::equal(&e.decode_spans, &prefix.spans, e.at)
+                {
+                    continue;
+                }
+                if e.tokens[..] != prefix.key[..e.tokens.len()] {
+                    continue;
+                }
+                if best.is_none_or(|(at, _)| e.at > at) {
+                    best = Some((e.at, e.id));
+                }
+            }
+            if let Some((_, id)) = best
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        if ids.is_empty() {
+            return None;
+        }
+        Some(crate::prompt_cache_reserve::Guard {
+            needed: std::sync::Arc::new(move |e: &crate::prompt_cache::Entry| ids.contains(&e.id)),
+            exact: true,
+            promised: crate::prompt_cache_reserve::Room::default(),
+            promise: None,
+        })
+    }
+
+    /// Keep a state while protecting queued serial jobs' kept prefixes from
+    /// eviction (`lane_cache_queue.zig`'s Snapshot guard around `keepAt`).
+    fn keep_guarded(
+        &self,
+        store: &mut Store<F>,
+        prompt: &[u32],
+        at: u32,
+        chunks: &[u32],
+        spans: &[[u32; 2]],
+    ) -> bool {
+        let prefixes = self.queued_prefixes();
+        let previous = store.reservation_guard.take();
+        if let Some(guard) = Self::queue_guard(store, &prefixes) {
+            store.reservation_guard = Some(guard);
+        }
+        let kept = store.keep(prompt, at, std::ptr::null_mut(), chunks, spans);
+        store.reservation_guard = previous;
+        kept
     }
 
     /// The driver's info with plain_only folded (upstream
@@ -394,6 +509,14 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                     queue.running = None;
                     queue.prompt_count = 0;
                     queue.generated_count = 0;
+                }
+            }
+            // A rows disk tier advances between serial requests
+            // (`lane_host_rows.zig`'s engine-thread round step).
+            if let Some(cache) = &self.cache {
+                let mut store = cache.lock().unwrap_or_else(|e| e.into_inner());
+                if store.disk.is_some() {
+                    let _ = store.rows_step(crate::rows_slice::ROUND_SLICE_NS);
                 }
             }
         }
@@ -498,10 +621,10 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                 let mut store = store.lock().unwrap();
                 let mut kept_now = false;
                 if plan.marks.contains(&first)
-                    && store.keep(
+                    && self.keep_guarded(
+                        &mut store,
                         job.request.prompt,
                         first,
-                        std::ptr::null_mut(),
                         job.request.chunks,
                         &decode_spans,
                     )
@@ -536,10 +659,10 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                         None => false,
                     };
                     if fired
-                        && store.keep(
+                        && self.keep_guarded(
+                            &mut store,
                             job.request.prompt,
                             first,
-                            std::ptr::null_mut(),
                             job.request.chunks,
                             &decode_spans,
                         )
@@ -574,10 +697,10 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             if let Some(store) = &self.cache {
                 let mut store = store.lock().unwrap();
                 if first > plan.from
-                    && store.keep(
+                    && self.keep_guarded(
+                        &mut store,
                         job.request.prompt,
                         first,
-                        std::ptr::null_mut(),
                         job.request.chunks,
                         &decode_spans,
                     )
@@ -712,6 +835,11 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
         store.salt = r.cache_salt();
         let previous_messages =
             std::mem::replace(&mut store.message_starts, r.message_starts.to_vec());
+        let prefixes = self.queued_prefixes();
+        let previous_guard = store.reservation_guard.take();
+        if let Some(guard) = Self::queue_guard(&store, &prefixes) {
+            store.reservation_guard = Some(guard);
+        }
         let plan = store.begin_user(
             r.cache_key(),
             r.born_len(),
@@ -722,6 +850,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             std::ptr::null_mut(),
             spans,
         );
+        store.reservation_guard = previous_guard;
         store.salt = previous_salt;
         store.message_starts = previous_messages;
         plan
@@ -886,10 +1015,10 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             return;
         }
         let spans = cache_modes::reply(&decode_spans, prompt_len as u32, stands as u32);
-        store.keep(
+        self.keep_guarded(
+            &mut store,
             &tokens,
             stands as u32,
-            std::ptr::null_mut(),
             job.request.chunks,
             &spans,
         );
@@ -2215,5 +2344,440 @@ mod tests {
         let seen = release_calls.lock().unwrap().clone();
         assert!(seen.iter().any(|(name, _)| name == "release"), "{seen:?}");
         failing.stop();
+    }
+
+    /// Port-added: a serial host protects each queued request's kept prefix
+    /// from the running request's keeps and opening reservation
+    /// (`lane_cache_queue.zig:61`/`:167`), so the queued follow-up still
+    /// resumes its state instead of being evicted. A blocking first request
+    /// holds the worker while A and B queue; A's opening reservation and keeps
+    /// need room B holds under a one-state budget. B resumes at its kept 8
+    /// tokens after A finishes; A starts from 0.
+    #[test]
+    fn queued_serial_requests_keep_their_kept_prefixes_through_another_jobs_open_and_keeps() {
+        let state = Arc::new(std::sync::Mutex::new(LookupFamilyState::default()));
+        let rules = crate::prompt_cache::Rules {
+            min_prompt: 0,
+            min_gap: 0,
+            ..Default::default()
+        };
+        let b_prompt: Vec<u32> = (100..116).collect();
+        let mut store = Store::new(
+            LookupFamily {
+                inner: Arc::clone(&state),
+            },
+            rules,
+            1024,
+        );
+        assert!(store.keep(&b_prompt[..8], 8, std::ptr::null_mut(), &[], &[]));
+        assert_eq!(state.lock().unwrap().saved, vec![8]);
+
+        let target = Target::new(false);
+        let host = Host::init(Box::new(target.clone()), Some(store)).unwrap();
+        let first = ReplySink::new();
+        host.submit(
+            1,
+            Request {
+                prompt: Box::leak(vec![1u32].into_boxed_slice()),
+                max_tokens: 1,
+                ..Request::default()
+            },
+            Box::new(first.clone()),
+        )
+        .unwrap();
+        target.wait_blocked();
+        let a_prompt: Vec<u32> = (200..216).collect();
+        let a = ReplySink::new();
+        host.submit(
+            2,
+            Request {
+                prompt: Box::leak(a_prompt.into_boxed_slice()),
+                max_tokens: 1,
+                history_len: 8,
+                ..Request::default()
+            },
+            Box::new(a.clone()),
+        )
+        .unwrap();
+        let b = ReplySink::new();
+        host.submit(
+            3,
+            Request {
+                prompt: Box::leak(b_prompt.into_boxed_slice()),
+                max_tokens: 1,
+                ..Request::default()
+            },
+            Box::new(b.clone()),
+        )
+        .unwrap();
+        target.unblock();
+        assert_eq!(first.wait(), Reason::Length);
+        assert_eq!(a.wait(), Reason::Length);
+        assert_eq!(b.wait(), Reason::Length);
+        assert_eq!(a.inner.lock().unwrap().prefilled_from, Some(0));
+        assert_eq!(b.inner.lock().unwrap().prefilled_from, Some(8));
+        assert!(state.lock().unwrap().restored.contains(&8));
+        host.stop();
+    }
+
+    /// A `Send` host-memory family for the serial host's rows disk tier: its
+    /// saved state owns its token words and its rows image is one 4-byte row a
+    /// token (the same image layout as `lane_host_rows_test.rs`'s `Snaps`).
+    #[derive(Clone)]
+    struct DiskFamily {
+        prompt: Arc<std::sync::Mutex<Vec<u32>>>,
+        restored: Arc<std::sync::Mutex<Vec<u32>>>,
+        dropped: Arc<std::sync::Mutex<Vec<u32>>>,
+    }
+
+    struct DiskSaved {
+        at: u32,
+        tokens: std::sync::Mutex<Vec<u32>>,
+    }
+
+    impl crate::prompt_cache::Snapshots for DiskFamily {
+        fn bytes(&self, at: u32) -> u64 {
+            64 + 4 * u64::from(at)
+        }
+        fn save(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            at: u32,
+        ) -> Result<crate::prompt_cache::Saved, crate::prompt_cache::StoreError> {
+            let log = self.prompt.lock().unwrap();
+            let n = at as usize;
+            if n > log.len() {
+                return Err(crate::prompt_cache::StoreError::CopyFailed);
+            }
+            Ok(Box::new(DiskSaved {
+                at,
+                tokens: std::sync::Mutex::new(log[..n].to_vec()),
+            }))
+        }
+        fn restore(
+            &mut self,
+            _owner: *mut core::ffi::c_void,
+            saved: &crate::prompt_cache::Saved,
+        ) -> Result<(), crate::prompt_cache::StoreError> {
+            let s = saved
+                .downcast_ref::<DiskSaved>()
+                .ok_or(crate::prompt_cache::StoreError::CopyFailed)?;
+            self.restored.lock().unwrap().push(s.at);
+            *self.prompt.lock().unwrap() = s.tokens.lock().unwrap().clone();
+            Ok(())
+        }
+        fn drop_saved(&mut self, saved: crate::prompt_cache::Saved) {
+            if let Some(s) = saved.downcast_ref::<DiskSaved>() {
+                self.dropped.lock().unwrap().push(s.at);
+            }
+        }
+        fn saved_ptr(_saved: &crate::prompt_cache::Saved) -> *mut core::ffi::c_void {
+            std::ptr::null_mut()
+        }
+        fn rows_image(&mut self) -> Option<&mut dyn crate::rows_store::RowsImage> {
+            Some(self)
+        }
+    }
+
+    fn flat_tokens(tokens: &[u32]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(tokens.len() * 4);
+        for t in tokens {
+            out.extend_from_slice(&t.to_le_bytes());
+        }
+        out
+    }
+
+    fn unflat_tokens(bytes: &[u8]) -> Vec<u32> {
+        bytes
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().expect("4 bytes")))
+            .collect()
+    }
+
+    impl crate::rows_store::RowsImage for DiskFamily {
+        fn parts(
+            &mut self,
+            at: u32,
+        ) -> Result<Vec<tensorfold_core::rows_image::Part>, crate::rows_store::Error> {
+            Ok(vec![tensorfold_core::rows_image::Part {
+                bytes: u64::from(at) * 4,
+                row: 4,
+                per: 1,
+                window: 0,
+            }])
+        }
+        fn gather(
+            &mut self,
+            saved: &crate::prompt_cache::Saved,
+            ranges: &[tensorfold_core::rows_image::Range],
+            out: &mut [u8],
+        ) -> Result<(), crate::rows_store::Error> {
+            let s = saved
+                .downcast_ref::<DiskSaved>()
+                .ok_or(crate::rows_store::Error::RowsRead)?;
+            let flat = flat_tokens(&s.tokens.lock().unwrap());
+            let mut o = 0usize;
+            for r in ranges {
+                let off = r.off as usize;
+                let len = r.len as usize;
+                if off + len > flat.len() || o + len > out.len() {
+                    return Err(crate::rows_store::Error::RowsRead);
+                }
+                out[o..o + len].copy_from_slice(&flat[off..off + len]);
+                o += len;
+            }
+            Ok(())
+        }
+        fn blank(
+            &mut self,
+            at: u32,
+        ) -> Result<crate::prompt_cache::Saved, crate::rows_store::Error> {
+            Ok(Box::new(DiskSaved {
+                at,
+                tokens: std::sync::Mutex::new(vec![0u32; at as usize]),
+            }))
+        }
+        fn scatter(
+            &mut self,
+            saved: &crate::prompt_cache::Saved,
+            ranges: &[tensorfold_core::rows_image::Range],
+            input: &[u8],
+        ) -> Result<(), crate::rows_store::Error> {
+            let s = saved
+                .downcast_ref::<DiskSaved>()
+                .ok_or(crate::rows_store::Error::RowsRead)?;
+            let mut tokens = s.tokens.lock().unwrap();
+            let mut flat = flat_tokens(&tokens);
+            let mut o = 0usize;
+            for r in ranges {
+                let off = r.off as usize;
+                let len = r.len as usize;
+                if off + len > flat.len() || o + len > input.len() {
+                    return Err(crate::rows_store::Error::RowsRead);
+                }
+                flat[off..off + len].copy_from_slice(&input[o..o + len]);
+                o += len;
+            }
+            *tokens = unflat_tokens(&flat);
+            Ok(())
+        }
+    }
+
+    fn disk_family(prompt: Vec<u32>) -> DiskFamily {
+        DiskFamily {
+            prompt: Arc::new(std::sync::Mutex::new(prompt)),
+            restored: Arc::new(std::sync::Mutex::new(Vec::new())),
+            dropped: Arc::new(std::sync::Mutex::new(Vec::new())),
+        }
+    }
+
+    fn disk_options(root: &str, identity: u64, lookahead: u32) -> crate::rows_store::Options {
+        crate::rows_store::Options {
+            sync_writes: true,
+            root: root.to_string(),
+            identity,
+            cap: 1 << 26,
+            floor: 0,
+            daily: 1 << 28,
+            lookahead,
+            cadence: Some(crate::rows_cadence::Policy::default()),
+            ..crate::rows_store::Options::default()
+        }
+    }
+
+    /// A serial driver with a context wide enough for the disk-tier walks,
+    /// recording each reset and prompt chunk slice.
+    #[derive(Clone, Default)]
+    struct DiskDriver {
+        log: Arc<std::sync::Mutex<DiskDriverLog>>,
+    }
+
+    #[derive(Default)]
+    struct DiskDriverLog {
+        resets: u32,
+        chunks: Vec<Vec<u32>>,
+    }
+
+    impl Driver for DiskDriver {
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn info(&self) -> Info {
+            Info {
+                name: "disk".into(),
+                context_window: 4096,
+                prefill_step: 256,
+                ..Info::default()
+            }
+        }
+        fn has_drafts(&self) -> bool {
+            false
+        }
+        fn reset(&mut self) -> Result<(), String> {
+            self.log.lock().unwrap().resets += 1;
+            Ok(())
+        }
+        fn prompt_chunk(&mut self, ids: &[u32], _last: bool) -> Result<(), String> {
+            self.log.lock().unwrap().chunks.push(ids.to_vec());
+            Ok(())
+        }
+        fn draw(
+            &mut self,
+            _sampling: Option<tensorfold_engine::sampling::Sampling>,
+        ) -> Result<u32, String> {
+            Ok(7)
+        }
+        fn advance(&mut self, _token: u32) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn disk_root(tag: &str) -> String {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tf-serial-host-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.to_string_lossy().into_owned()
+    }
+
+    /// Port-added: a serial host store lookup recalls and restores a kept state
+    /// from the attached rows disk tier (`Store::begin_user` -> rows recall),
+    /// then prefills only the suffix without resetting the driver.
+    #[test]
+    fn serial_host_lookup_restores_a_kept_state_from_the_disk_tier() {
+        let root = disk_root("disk-restore");
+        let tokens: Vec<u32> = (0..3000u32).map(|i| 17 + i % 997).collect();
+        {
+            let family = disk_family(tokens.clone());
+            let mut store = Store::new(
+                family,
+                crate::prompt_cache::Rules {
+                    min_prompt: 0,
+                    ..Default::default()
+                },
+                1 << 30,
+            );
+            crate::rows_store::attach(&mut store, disk_options(&root, 733, 0)).unwrap();
+            assert!(store.keep(&tokens, 2000, std::ptr::null_mut(), &[], &[]));
+            assert_eq!(
+                store.rows_drain(crate::rows_io::now_ns() + 30_000_000_000),
+                0
+            );
+            assert_eq!(
+                store
+                    .disk
+                    .as_ref()
+                    .unwrap()
+                    .states
+                    .iter()
+                    .filter(|s| s.at == 2000)
+                    .count(),
+                1
+            );
+        }
+        let family = disk_family(tokens.clone());
+        let mut store = Store::new(
+            family.clone(),
+            crate::prompt_cache::Rules {
+                min_prompt: 0,
+                ..Default::default()
+            },
+            1 << 30,
+        );
+        crate::rows_store::attach(&mut store, disk_options(&root, 733, 0)).unwrap();
+        assert!(
+            store
+                .disk
+                .as_ref()
+                .unwrap()
+                .states
+                .iter()
+                .any(|s| s.at == 2000),
+            "the disk state catalog opens"
+        );
+        let expected_suffix = tokens[2000..].to_vec();
+        let log = Arc::new(std::sync::Mutex::new(DiskDriverLog::default()));
+        let host = Host::init(
+            Box::new(DiskDriver {
+                log: Arc::clone(&log),
+            }),
+            Some(store),
+        )
+        .unwrap();
+        let sink = ReplySink::new();
+        host.submit(
+            1,
+            Request {
+                prompt: Box::leak(tokens.into_boxed_slice()),
+                max_tokens: 1,
+                ..Request::default()
+            },
+            Box::new(sink.clone()),
+        )
+        .unwrap();
+        assert_eq!(sink.wait(), Reason::Length);
+        assert_eq!(sink.inner.lock().unwrap().prefilled_from, Some(2000));
+        assert_eq!(*family.restored.lock().unwrap(), vec![2000]);
+        {
+            let g = log.lock().unwrap();
+            assert_eq!(g.resets, 0);
+            let chunks: Vec<u32> = g.chunks.iter().flatten().copied().collect();
+            assert_eq!(chunks, expected_suffix);
+            assert_eq!(g.chunks[0].len(), 256);
+        }
+        host.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Port-added: `Host::stop` flushes a rows disk tier's pending writes
+    /// (`Store::rows_flush`) so a later store over the same folder finds the
+    /// kept state on disk.
+    #[test]
+    fn serial_host_stop_flushes_pending_disk_tier_writes() {
+        let root = disk_root("disk-stop");
+        let tokens: Vec<u32> = (0..3000u32).map(|i| 23 + i % 991).collect();
+        {
+            let family = disk_family(tokens[..2000].to_vec());
+            let mut store = Store::new(
+                family,
+                crate::prompt_cache::Rules {
+                    min_prompt: 0,
+                    ..Default::default()
+                },
+                1 << 30,
+            );
+            crate::rows_store::attach(&mut store, disk_options(&root, 734, 0)).unwrap();
+            assert!(store.keep(&tokens[..2000], 2000, std::ptr::null_mut(), &[], &[]));
+            assert!(store.disk.as_ref().unwrap().states.is_empty());
+            let host = Host::init(Box::new(Target::new(true)), Some(store)).unwrap();
+            host.stop();
+        }
+        let family = disk_family(tokens.clone());
+        let mut store = Store::new(
+            family,
+            crate::prompt_cache::Rules {
+                min_prompt: 0,
+                ..Default::default()
+            },
+            1 << 30,
+        );
+        crate::rows_store::attach(&mut store, disk_options(&root, 734, 0)).unwrap();
+        assert!(
+            store
+                .disk
+                .as_ref()
+                .unwrap()
+                .states
+                .iter()
+                .any(|s| s.at == 2000),
+            "Host::stop flushed the queued disk write"
+        );
+        let plan = store.begin(&tokens, 0, &[], &[], std::ptr::null_mut(), &[]);
+        assert_eq!(plan.from, 2000);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

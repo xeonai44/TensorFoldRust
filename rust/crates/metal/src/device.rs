@@ -104,7 +104,10 @@ impl Gpu {
                 bytes.len() as u64,
                 MTLResourceOptions::StorageModeShared,
             );
-            Buffer { inner, len: bytes.len() }
+            Buffer {
+                inner,
+                len: bytes.len(),
+            }
         })
     }
 
@@ -189,7 +192,10 @@ impl Buffer {
         use metal::foreign_types::ForeignType;
         // Safety: a live MTLBuffer.
         unsafe {
-            let addr: u64 = objc::msg_send![self.inner.as_ptr() as *mut ::objc::runtime::Object, gpuAddress];
+            let addr: u64 = objc::msg_send![
+                self.inner.as_ptr() as *mut ::objc::runtime::Object,
+                gpuAddress
+            ];
             addr
         }
     }
@@ -257,7 +263,10 @@ impl Device {
             bytes.len() as u64,
             MTLResourceOptions::StorageModeShared,
         );
-        Buffer { inner, len: bytes.len() }
+        Buffer {
+            inner,
+            len: bytes.len(),
+        }
     }
 
     /// Whether two handles name the same device object.
@@ -291,7 +300,6 @@ impl Device {
         };
         Ok(Buffer { inner, len })
     }
-
 
     /// A new command queue on this device (upstream `device.queue()` —
     /// the staggered segments' second lane).
@@ -389,6 +397,12 @@ impl Device {
         self.0.max_buffer_length()
     }
 
+    /// Bytes of every buffer and texture this device holds now
+    /// (upstream `device.zig:96  allocated`).
+    pub fn allocated(&self) -> u64 {
+        self.0.current_allocated_size()
+    }
+
     /// The kernels the build embedded, as a library on this device.
     pub fn library_from_builtin(&self) -> Result<metal::Library, String> {
         objc::rc::autoreleasepool(|| self.0.new_library_with_data(super::METALLIB))
@@ -412,10 +426,7 @@ pub fn generation_of(arch: &str) -> u32 {
     let Some(rest) = arch.strip_prefix(PREFIX) else {
         return 0;
     };
-    let end = rest
-        .bytes()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
+    let end = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
     rest[..end].parse::<u32>().unwrap_or(0)
 }
 
@@ -446,7 +457,11 @@ impl MappedFile {
         // file's end (upstream's shape); the mapping lives until munmap.
         // Safety: a read-only shared mapping, PROT_READ|MAP_SHARED.
         let bytes = unsafe { libc::mmap(std::ptr::null_mut(), mapped_len, 1, 1, fd, 0) };
-        Ok(MappedFile { bytes, size, mapped_len })
+        Ok(MappedFile {
+            bytes,
+            size,
+            mapped_len,
+        })
     }
 
     /// The mapping's bytes; valid while the file stays mapped and untruncated.

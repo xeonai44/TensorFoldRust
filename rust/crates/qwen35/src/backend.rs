@@ -135,6 +135,13 @@ impl Metal {
     pub fn max_working_set(&self) -> u64 {
         self.model.gpu.device().max_working_set()
     }
+
+    /// Bytes of every buffer and texture the device holds now
+    /// (`device.allocated`, the room calculation's `max(footprint, allocated)`
+    /// input).
+    pub fn allocated(&self) -> u64 {
+        self.model.gpu.device().allocated()
+    }
 }
 
 fn lane_error(e: Error) -> tensorfold_lanes::Error {
@@ -213,13 +220,8 @@ impl Backend for Metal {
         while at < prompt.len() {
             // Upstream prefill.run's cut (`prefill.zig:44`, `:55`): chunk rows,
             // next planned chunk start and next kept mark.
-            let end = crate::prefill::chunk_end(
-                prompt.len(),
-                at,
-                self.options.chunk,
-                &chunks,
-                &marks,
-            );
+            let end =
+                crate::prefill::chunk_end(prompt.len(), at, self.options.chunk, &chunks, &marks);
             let rows = end - at;
             // Safety: the cache is the registered Box's; the segment
             // borrows it.

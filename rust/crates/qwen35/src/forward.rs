@@ -11,6 +11,19 @@ use crate::state::{Cache, Scratch};
 use crate::weights::{Linear, Tensor};
 use tensorfold_metal::{Buffer, Encoder as PassEncoder};
 
+/// The GPU greedy pick's sentinel (`forward.zig:312  pub const no_pick`; Rust
+/// constant naming).
+pub const NO_PICK: u32 = 0x8000_0000;
+
+/// Whether the fast-forward path picks a stream's token on the GPU instead of
+/// the host: only an unmasked, unsampled greedy stream without logprobs.
+///
+/// Upstream: `forward.zig:314  pub fn gpuPick`.
+#[must_use]
+pub fn gpu_pick(fast: bool, sampled: bool, logged: bool, masked: bool) -> bool {
+    fast && !sampled && !logged && !masked
+}
+
 /// Upstream: forward.zig:9  pub const Segment = struct { cache, rows }.
 pub struct Segment<'a> {
     pub cache: &'a mut Cache,
@@ -82,7 +95,11 @@ impl<'m, 'p> Encoder<'m, 'p> {
         self.e.set_value(&one, 5);
         self.e.set_buffer(y, y_offset, 6);
         self.run(
-            [p.threads * linear.outputs.div_ceil(p.columns), rows.div_ceil(8), 1],
+            [
+                p.threads * linear.outputs.div_ceil(p.columns),
+                rows.div_ceil(8),
+                1,
+            ],
             [p.threads, 1, 1],
         );
         Ok(())
@@ -132,7 +149,10 @@ pub fn run(
     head: Head,
 ) -> Result<(), crate::Error> {
     let mut total: usize = 0;
-    if tokens.is_empty() || tokens.len() > s.rows || (record && tokens.len() > crate::state::BATCH_ROWS) {
+    if tokens.is_empty()
+        || tokens.len() > s.rows
+        || (record && tokens.len() > crate::state::BATCH_ROWS)
+    {
         return Err(crate::Error::QwenRowsExceeded);
     }
     for seg in segments.iter() {
@@ -154,9 +174,8 @@ pub fn run(
     }
     // The host writes the ids and the conv windows before any GPU work (the ids and
     // windows buffers are the encode's first reads).
-    let ids: &mut [u32] = unsafe {
-        std::slice::from_raw_parts_mut(s.ids.as_ptr() as *mut u32, s.ids.len() / 4)
-    };
+    let ids: &mut [u32] =
+        unsafe { std::slice::from_raw_parts_mut(s.ids.as_ptr() as *mut u32, s.ids.len() / 4) };
     ids[..total].copy_from_slice(tokens);
     let windows: &mut [i32] = unsafe {
         std::slice::from_raw_parts_mut(s.windows.as_ptr() as *mut i32, s.windows.len() / 4)
@@ -174,7 +193,10 @@ pub fn run(
     // The encode: one command buffer over every kernel (upstream builds it inside an
     // autorelease pool; the pass owns its own here).
     let pass = m.gpu.compute_pass();
-    let enc = Encoder { e: pass.encoder(), m };
+    let enc = Encoder {
+        e: pass.encoder(),
+        m,
+    };
     enc.pipe("qwen35_embed")?;
     enc.e.set_buffer(&s.ids, 0, 0);
     enc.tensor(&m.weights.embedding.weight, 1);
@@ -218,12 +240,10 @@ pub fn run(
         }
     }
     // Upstream: e.end(); cb.commit(); cb.wait(); and the failure read.
-    pass
-        .submit()
-        .map_err(|message| {
-            eprintln!("Qwen forward: {}", message);
-            crate::Error::GpuFailed
-        })?;
+    pass.submit().map_err(|message| {
+        eprintln!("Qwen forward: {}", message);
+        crate::Error::GpuFailed
+    })?;
 
     // The host commit phase: each segment's logits and state (forward.zig:114).
     let mut base: usize = 0;
@@ -275,29 +295,38 @@ fn delta_pass(
         enc.e.set_buffer(&s.qkv, base * config::CONV_DIM * 2, 0);
         enc.e.set_buffer(&cache.conv, 0, 1);
         enc.tensor(&d.conv, 2);
-        enc.e.set_buffer(&s.windows, base * config::CONV_TAPS * 4, 3);
+        enc.e
+            .set_buffer(&s.windows, base * config::CONV_TAPS * 4, 3);
         enc.e.set_buffer(&s.a, base * config::LINEAR_HEADS * 2, 4);
         enc.e.set_buffer(&s.b, base * config::LINEAR_HEADS * 2, 5);
         enc.tensor(&d.a_log, 6);
         enc.tensor(&d.dt_bias, 7);
         for (slot, buffer) in [&s.q, &s.k, &s.v].iter().enumerate() {
-            enc.e.set_buffer(buffer, base * config::HIDDEN * 2, 8 + slot);
+            enc.e
+                .set_buffer(buffer, base * config::HIDDEN * 2, 8 + slot);
         }
         enc.e.set_buffer(&s.g, base * config::LINEAR_HEADS * 4, 11);
-        enc.e.set_buffer(&s.beta, base * config::LINEAR_HEADS * 2, 12);
-        enc.e.set_buffer(&snapshot.conv, base * crate::state::CONV_BYTES, 13);
+        enc.e
+            .set_buffer(&s.beta, base * config::LINEAR_HEADS * 2, 12);
+        enc.e
+            .set_buffer(&snapshot.conv, base * crate::state::CONV_BYTES, 13);
         enc.run([32, 3 * config::LINEAR_HEADS, seg.rows], [32, 1, 1]);
         enc.pipe("gdn_chain")?;
         for (slot, buffer) in [&s.q, &s.k, &s.v].iter().enumerate() {
             enc.e.set_buffer(buffer, base * config::HIDDEN * 2, slot);
         }
         enc.e.set_buffer(&s.g, base * config::LINEAR_HEADS * 4, 3);
-        enc.e.set_buffer(&s.beta, base * config::LINEAR_HEADS * 2, 4);
+        enc.e
+            .set_buffer(&s.beta, base * config::LINEAR_HEADS * 2, 4);
         enc.e.set_buffer(&cache.recurrence, 0, 5);
         let dims = [seg.rows as i32, record as i32];
         enc.e.set_value(&dims, 6);
         enc.e.set_buffer(&s.y, base * config::HIDDEN * 2, 7);
-        let snapshot_at = if record { base * crate::state::DELTA_BYTES } else { 0 };
+        let snapshot_at = if record {
+            base * crate::state::DELTA_BYTES
+        } else {
+            0
+        };
         enc.e.set_buffer(&snapshot.recurrence, snapshot_at, 8);
         enc.run([32, config::LINEAR_DIM, config::LINEAR_HEADS], [32, 4, 1]);
         base += seg.rows;
@@ -338,10 +367,7 @@ fn attention_pass(
         (2 * config::HEAD_DIM) as u32,
     ];
     enc.e.set_value(&dims, 3);
-    enc.run(
-        [64 * total * config::QUERY_HEADS, 1, 1],
-        [64, 1, 1],
-    );
+    enc.run([64 * total * config::QUERY_HEADS, 1, 1], [64, 1, 1]);
     enc.pipe("qwen35_head_norm")?;
     enc.e.set_buffer(&s.k, 0, 0);
     enc.tensor(&a.k_norm, 1);
@@ -381,10 +407,7 @@ fn attention_pass(
             0,
         ];
         enc.e.set_value(&dims, 4);
-        enc.run(
-            [config::HEAD_DIM, config::KV_HEADS, seg.rows],
-            [256, 1, 1],
-        );
+        enc.run([config::HEAD_DIM, config::KV_HEADS, seg.rows], [256, 1, 1]);
         let nch = (seg.cache.len + seg.rows).div_ceil(128);
         let dims = [
             seg.cache.len as i32,
@@ -423,4 +446,29 @@ fn attention_pass(
     enc.run([config::HIDDEN, total, 1], [256, 1, 1]);
     enc.projection(&a.out, &s.mix, 0, &s.r, 0, total)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mirrors `zig/src/qwen35_schedule_test.zig:203` "Qwen greedy: the
+    /// switch, sampling, logprobs and grammar keep host selection": only the
+    /// fast path with no sampling, logprobs or mask picks on the GPU; the
+    /// serial switch and each host-selection reason leave selection to the
+    /// host. Upstream `no_pick` is the GPU pick's sentinel.
+    #[test]
+    fn gpu_pick_keeps_host_selection_for_the_serial_sampled_logged_and_masked_paths() {
+        let cases = [
+            (false, false, false, false),
+            (true, true, false, false),
+            (true, false, true, false),
+            (true, false, false, true),
+        ];
+        assert!(gpu_pick(true, false, false, false));
+        for (fast, sampled, logged, masked) in cases {
+            assert!(!gpu_pick(fast, sampled, logged, masked));
+        }
+        assert_eq!(NO_PICK, 0x8000_0000);
+    }
 }
