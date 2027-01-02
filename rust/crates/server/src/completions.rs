@@ -87,7 +87,7 @@ pub async fn completions(
     }
     // The unified host plan (openai.zig:119): all plan-stage checks in
     // upstream order before the prepare/render stage.
-    let plan = match crate::openai_plan::plan(&state, false, &body, None, false) {
+    let plan = match crate::openai_plan::plan(&state, false, &body, None, false, Some(&id)) {
         Ok(plan) => plan,
         Err(refused) => {
             let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
@@ -136,17 +136,13 @@ pub async fn completions(
             None
         };
     if let Some((children, prompt_logprobs, sum)) = fanned {
-        if !state.config.request_log_replies {
-            if let Some(path) = &state.config.request_log {
-                crate::request_log::append(path, &plan.body, crate::request_log::FILE_LIMIT);
-            }
-        }
         let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
         let cancel_entry = cancellation.entry();
         if stream {
             return serve_fan_stream(
                 state.clone(),
                 children,
+                body.clone(),
                 plan.separate_usage,
                 prompt_logprobs,
                 sum,
@@ -167,6 +163,7 @@ pub async fn completions(
             run_fan_whole(
                 &state,
                 &children,
+                &body,
                 &id,
                 &model,
                 created,
@@ -188,7 +185,7 @@ pub async fn completions(
     // The completion's plan: the prompt as the model reads it, the same
     // shared tail the chat plan runs
     let prepared = match tokio::task::block_in_place(|| {
-        crate::chat::prepare_completion_with_digest(&state, &body, key_digest)
+        crate::chat::prepare_completion_from_plan(&state, &body, &plan, key_digest, false)
     }) {
         Ok(p) => p,
         Err(refused) => {
@@ -249,6 +246,10 @@ pub async fn completions(
         let chunk_model = model.clone();
         let tools = Vec::new();
         let policy = crate::tool_stream::Policy::new(false);
+        let call_ids = Some(crate::chat::BridgeCallIds {
+            calls: crate::ids::Calls::new(&state.tool_ids, body.clone()),
+            choice: 0,
+        });
         std::thread::spawn(move || {
             let _cancellation = cancellation;
             let _gate = gate_held;
@@ -264,6 +265,7 @@ pub async fn completions(
                 false,
                 separate_usage,
                 state,
+                call_ids,
             );
         });
         let (sse_tx, sse_rx) =
@@ -444,6 +446,7 @@ pub(crate) fn choice_children(
 pub(crate) fn run_fan_whole(
     state: &Arc<AppState>,
     children: &[Value],
+    raw_body: &Value,
     id: &str,
     model: &str,
     created: u64,
@@ -470,36 +473,53 @@ pub(crate) fn run_fan_whole(
         let choice =
             crate::prompt_list::Choice::new(Arc::clone(&fan), u32::try_from(i).unwrap_or(0));
         let field = if is_chat { "messages" } else { "prompt" };
+        let child_plan =
+            match crate::openai_plan::plan(state, is_chat, &children[i], None, true, None) {
+                Ok(plan) => plan,
+                Err(refused) => {
+                    let (status, body) = child_refusal(refused, field);
+                    choice.reply(status, body);
+                    return;
+                }
+            };
         let mut reply = if is_chat {
             match state.config.compact_at {
                 // Each choice is its own Run: when the server compacts, every
                 // choice goes through compact.run (openai.zig:364/510,
                 // choices.zig:47). Upstream chat::prepare is compact-aware.
-                Some(at) => crate::compact::run_cancel_with_digest(
+                Some(at) => crate::compact::run_planned_cancel(
                     state,
                     &children[i],
+                    &child_plan,
                     at,
                     Some(cancel.clone()),
                     key_digest,
                 ),
                 None => {
-                    let prepared =
-                        match crate::chat::prepare_with_digest(state, &children[i], key_digest) {
-                            Ok(p) => p,
-                            Err(refused) => {
-                                let (status, body) = child_refusal(refused, field);
-                                choice.reply(status, body);
-                                return;
-                            }
-                        };
+                    let prepared = match crate::chat::prepare_from_plan(
+                        state,
+                        &children[i],
+                        &child_plan,
+                        key_digest,
+                        true,
+                    ) {
+                        Ok(p) => p,
+                        Err(refused) => {
+                            let (status, body) = child_refusal(refused, field);
+                            choice.reply(status, body);
+                            return;
+                        }
+                    };
                     crate::chat::generate_prepared_cancel(state, prepared, Some(cancel.clone()))
                 }
             }
         } else {
-            let prepared = match crate::chat::prepare_completion_unlogged(
+            let prepared = match crate::chat::prepare_completion_from_plan(
                 state,
                 &children[i],
+                &child_plan,
                 key_digest,
+                true,
             ) {
                 Ok(p) => p,
                 Err(refused) => {
@@ -516,11 +536,19 @@ pub(crate) fn run_fan_whole(
             return;
         }
         let (body, calls) = if is_chat {
-            let calls = crate::chat::attach_calls_with_metrics(
+            let mut call_ids = crate::ids::Calls::new(&state.tool_ids, raw_body.clone());
+            let choice_index = if matches!(sum, crate::prompt_list::PromptSum::Once) {
+                u32::try_from(i).unwrap_or(0)
+            } else {
+                0
+            };
+            let calls = crate::chat::attach_calls_numbered(
                 &mut reply,
                 tools,
                 policy,
                 Some(&state.metrics),
+                &mut call_ids,
+                choice_index,
             );
             let body = crate::chat::whole_body(id, model, created, &reply, calls.as_deref());
             (body, calls)
@@ -647,6 +675,7 @@ impl crate::prompt_list::Out for SseOut {
 fn serve_fan_stream(
     state: Arc<AppState>,
     children: Vec<Value>,
+    raw_body: Value,
     separate_usage: bool,
     prompt_logprobs: bool,
     sum: crate::prompt_list::PromptSum,
@@ -663,77 +692,129 @@ fn serve_fan_stream(
     policy: crate::tool_stream::Policy,
 ) -> axum::response::Response {
     let field = if is_chat { "messages" } else { "prompt" };
-    // Each choice prepares and submits on its own thread (choices.zig:38,
-    // prompt_list.zig:142): the children are not pre-prepared one by one.
-    let results: Vec<Result<crate::chat::StreamStart, crate::errors::Refused>> =
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = children
-                .iter()
-                .map(|child| {
-                    let state = Arc::clone(&state);
-                    let cancel_entry = Arc::clone(&cancel_entry);
-                    scope.spawn(move || {
-                        let prepared = if is_chat {
-                            match state.config.compact_at {
-                                Some(at) => match crate::compact::prepare_compact_with_digest(
-                                    &state, child, at, key_digest,
-                                ) {
-                                    Ok((p, stamp)) => Ok((p, stamp.object())),
-                                    Err(refused) => Err(refused),
-                                },
-                                None => crate::chat::prepare_with_digest(&state, child, key_digest)
-                                    .map(|p| (p, Value::Null)),
-                            }
-                        } else {
-                            crate::chat::prepare_completion_unlogged(&state, child, key_digest)
-                                .map(|p| (p, Value::Null))
-                        };
-                        match prepared {
-                            Ok((prepared, compaction)) => {
-                                crate::chat::submit_prepared_streaming_cancel(
-                                    &state,
-                                    prepared,
-                                    compaction,
-                                    Some(cancel_entry),
-                                )
-                            }
-                            Err(refused) => Err(refused),
-                        }
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| {
-                    h.join().unwrap_or_else(|_| {
-                        Err(crate::errors::Refused::server("the reply failed"))
-                    })
-                })
-                .collect()
-        });
-    let mut starts = Vec::new();
-    for result in results {
-        let start = match result {
-            Ok(start) => start,
-            Err(refused) => {
-                if refused.kind == crate::errors::Kind::ContextLength {
-                    let body = crate::errors::wrap_error(crate::errors::error_body(
-                        &refused, field,
-                    ));
-                    trace.open();
-                    trace.event(Some(&body));
-                    trace.event(None);
-                    trace.finish();
-                    return context_refused_stream(refused);
+    // Each choice prepares and submits on a bounded pool of `WORKERS`
+    // (sequential under admission caps), in child order, stopping new
+    // choices after a refusal (choices.zig:38, prompt_list.zig:142).
+    let capped = state.config.admission.max_inflight > 0
+        || state.config.admission.max_inflight_per_key > 0;
+    let results: Vec<Option<Result<crate::chat::StreamStart, crate::errors::Refused>>> = {
+        let slots: Vec<std::sync::Mutex<Option<Result<crate::chat::StreamStart, crate::errors::Refused>>>> =
+            (0..children.len()).map(|_| std::sync::Mutex::new(None)).collect();
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let children_ref: &[Value] = &children;
+        let work = |i: usize| {
+            let child = &children_ref[i];
+            let prepared = (|| {
+                let plan =
+                    crate::openai_plan::plan(&state, is_chat, child, None, true, None)?;
+                if is_chat {
+                    match state.config.compact_at {
+                        Some(at) => crate::compact::prepare_compact_from_plan(
+                            &state,
+                            child,
+                            &plan,
+                            at,
+                            key_digest,
+                        )
+                        .map(|(p, stamp)| (p, stamp.object())),
+                        None => crate::chat::prepare_from_plan(
+                            &state, child, &plan, key_digest, true,
+                        )
+                        .map(|p| (p, Value::Null)),
+                    }
+                } else {
+                    crate::chat::prepare_completion_from_plan(
+                        &state, child, &plan, key_digest, true,
+                    )
+                    .map(|p| (p, Value::Null))
                 }
-                let (status, body) = child_refusal(refused, field);
-                let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
-                trace.reply(code.as_u16(), &body);
-                trace.finish();
-                return (code, Json(body)).into_response();
+            })();
+            let result = match prepared {
+                Ok((prepared, compaction)) => {
+                    crate::chat::submit_prepared_streaming_cancel(
+                        &state,
+                        prepared,
+                        compaction,
+                        Some(Arc::clone(&cancel_entry)),
+                    )
+                }
+                Err(refused) => Err(refused),
+            };
+            if result.is_err() {
+                failed.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            *slots[i].lock().unwrap() = Some(result);
+        };
+        let run_workers = |workers: usize| {
+            if workers <= 1 {
+                for i in 0..children_ref.len() {
+                    if failed.load(std::sync::atomic::Ordering::SeqCst) {
+                        break;
+                    }
+                    work(i);
+                }
+            } else {
+                std::thread::scope(|scope| {
+                    for _ in 0..workers {
+                        let next = &next;
+                        let failed = &failed;
+                        let work = &work;
+                        scope.spawn(move || loop {
+                            if failed.load(std::sync::atomic::Ordering::SeqCst) {
+                                return;
+                            }
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if i >= children_ref.len() {
+                                return;
+                            }
+                            work(i);
+                        });
+                    }
+                });
             }
         };
-        starts.push(start);
+        let workers = if capped || children_ref.len() <= 1 {
+            1
+        } else {
+            crate::prompt_list::WORKERS.min(children_ref.len())
+        };
+        run_workers(workers);
+        slots
+            .into_iter()
+            .map(|slot| slot.into_inner().unwrap())
+            .collect()
+    };
+    let mut starts = Vec::new();
+    let mut first_refusal = None;
+    for result in results.into_iter().flatten() {
+        match result {
+            Ok(start) => {
+                if first_refusal.is_none() {
+                    starts.push(start);
+                }
+            }
+            Err(refused) => {
+                if first_refusal.is_none() {
+                    first_refusal = Some(refused);
+                }
+            }
+        }
+    }
+    if let Some(refused) = first_refusal {
+        if refused.kind == crate::errors::Kind::ContextLength {
+            let body = crate::errors::wrap_error(crate::errors::error_body(&refused, field));
+            trace.open();
+            trace.event(Some(&body));
+            trace.event(None);
+            trace.finish();
+            return context_refused_stream(refused);
+        }
+        let (status, body) = child_refusal(refused, field);
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+        trace.reply(code.as_u16(), &body);
+        trace.finish();
+        return (code, Json(body)).into_response();
     }
     // Choice 0's warm-prefill inputs (choices.zig:49 warm = i == 0).
     let warm_zero = if is_chat && !children.is_empty() {
@@ -806,6 +887,18 @@ fn serve_fan_stream(
                 } else {
                     None
                 };
+                let call_ids_b = if is_chat {
+                    Some(crate::chat::BridgeCallIds {
+                        calls: crate::ids::Calls::new(&state_for_bridge.tool_ids, raw_body.clone()),
+                        choice: if matches!(sum, crate::prompt_list::PromptSum::Once) {
+                            u32::try_from(i).unwrap_or(0)
+                        } else {
+                            0
+                        },
+                    })
+                } else {
+                    None
+                };
                 scope.spawn(move || {
                     let _ = crate::chat::bridge_with_warm(
                         start,
@@ -820,6 +913,7 @@ fn serve_fan_stream(
                         separate_usage,
                         warm_b,
                         state_b,
+                        call_ids_b,
                     );
                 });
                 let fan_i = Arc::clone(&fan_for_workers);
@@ -906,6 +1000,7 @@ fn context_refused_stream(refused: crate::errors::Refused) -> axum::response::Re
 pub(crate) fn serve_fan_stream_pub(
     state: Arc<AppState>,
     children: Vec<Value>,
+    raw_body: Value,
     separate_usage: bool,
     is_chat: bool,
     sum: crate::prompt_list::PromptSum,
@@ -923,6 +1018,7 @@ pub(crate) fn serve_fan_stream_pub(
     serve_fan_stream(
         state,
         children,
+        raw_body,
         separate_usage,
         true,
         sum,

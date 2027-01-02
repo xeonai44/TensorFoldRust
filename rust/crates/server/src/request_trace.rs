@@ -104,9 +104,10 @@ pub struct Trace {
 }
 
 
-/// Builds a request's trace (reply log and journal), writes its typed request
-/// line when `request_log_replies` is on, and starts the journal record.
-/// Returns the trace and whether the request was quarantined.
+/// Builds a request's trace (reply log and journal) and starts the journal
+/// record. The typed request log line is written by the plan stage
+/// (`openai_plan::plan`, upstream `openai.zig:122-134`). Returns the trace
+/// and whether the request was quarantined.
 ///
 /// Upstream: `openai.zig:211-216` (`runNamed`'s Trace and `begin`).
 #[must_use]
@@ -127,11 +128,6 @@ pub fn begin_request(
     #[cfg(not(unix))]
     let mut trace = Trace::new(id, reply_log);
     let quarantined = trace.begin(body, chat, key);
-    if config.request_log_replies {
-        if let Some(path) = &config.request_log {
-            request_log::append_request(path, Some(id), body, request_log::FILE_LIMIT);
-        }
-    }
     (trace, quarantined)
 }
 

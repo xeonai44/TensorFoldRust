@@ -76,7 +76,7 @@ fn plan_refusal(refused: &Refused, field: &str) -> Verdict {
 pub fn check(state: &AppState, is_chat: bool, raw: &Value) -> Verdict {
     let field = if is_chat { "messages" } else { "prompt" };
     // openai.runNamed's plan step: the unified host plan in upstream order
-    let plan = match crate::openai_plan::plan(state, is_chat, raw, None, true) {
+    let plan = match crate::openai_plan::plan(state, is_chat, raw, None, true, None) {
         Ok(plan) => plan,
         Err(refused) => return plan_refusal(&refused, field),
     };
@@ -89,7 +89,7 @@ pub fn check(state: &AppState, is_chat: bool, raw: &Value) -> Verdict {
     let prepared = if is_chat {
         crate::chat::prepare_from_plan_for_check(state, raw, &plan)
     } else {
-        crate::chat::prepare_completion_for_check(state, raw)
+        crate::chat::prepare_completion_from_plan_for_check(state, raw, &plan)
     };
     match prepared {
         Ok(prepared) => Verdict::Admitted {

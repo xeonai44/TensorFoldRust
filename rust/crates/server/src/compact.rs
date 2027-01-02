@@ -633,34 +633,16 @@ fn update(
     Ok(Piece { text: note, tokens })
 }
 
-/// The request's cache salt for this port's compaction notes: the body's
-/// `cache_salt` keyed under the server's tool-id key, mixed with the matched
-/// API key's digest under `--cache-salt-per-key`. Upstream resolves the salt
-/// in `openai.plan` + `openai.runNamed` and `compact.prepare` assigns it to
-/// `cx.cache_salt` (`compact.zig:105`); the note rounds and the rebuilt
-/// request keep their states under the same salt.
-fn request_salt(
-    state: &AppState,
-    raw: &Value,
-    key_digest: Option<[u8; 32]>,
-) -> Result<u64, Refused> {
-    crate::cache_salt::request_salt(
-        &state.tool_ids,
-        state.config.cache_salt_per_key,
-        raw,
-        key_digest,
-    )
-}
-
 /// The conversation rebuilt: the note over the compacted middle, the kept
 /// tail, the retry that drops the split and cuts further back. Upstream:
 /// `rebuild` (compact.zig:105).
 fn rebuild(
     state: &AppState,
-    raw: &Value,
+    plan: &crate::openai_plan::Plan,
     at: CompactAt,
     msgs: &[Value],
     salt: u64,
+    key_digest: Option<[u8; 32]>,
 ) -> Result<(Prepared, Stamp), Refused> {
     let Some(text) = state.text.as_ref() else {
         return Err(Refused::request(state.engineless_problem.clone()));
@@ -730,9 +712,15 @@ fn rebuild(
             tail,
             marker,
         );
-        let mut next = raw.clone();
-        next["messages"] = Value::Array(built.clone());
-        match chat::prepare_messages_with_salt(state, &next, &built, salt) {
+        match chat::prepare_from_plan_with_messages(
+            state,
+            &plan.body,
+            plan,
+            built.clone(),
+            key_digest,
+            Some(salt),
+            true,
+        ) {
             Ok(prepared) => {
                 if let Some(dir) = state.config.compact_memory.as_deref() {
                     crate::compact_mem::store_mem(dir, msgs, tail, &note, salt);
@@ -776,9 +764,82 @@ fn rebuild(
             Err(r) => return Err(r),
         }
     }
-    let prepared = chat::prepare_with_salt(state, raw, salt)?;
+    let prepared = chat::prepare_from_plan_with_messages(
+        state,
+        &plan.body,
+        plan,
+        msgs.to_vec(),
+        key_digest,
+        Some(salt),
+        true,
+    )?;
     let used = prepared.prompt_len;
     Ok((prepared, Stamp::plain(window, used)))
+}
+
+/// The planned compact-aware prepare (compact.zig:88): the plain plan-based
+/// prepare when the request fits, the rebuild when it does not or the window
+/// refused it. The plan's resolved fields, messages and salt are reused; the
+/// rebuilt conversation prepares through `prepare_from_plan_with_messages`
+/// without repeating plan-stage checks (compact.zig:176's `chat.prepare` over
+/// `input` with only `messages` replaced).
+pub(crate) fn prepare_compact_from_plan(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+    at: CompactAt,
+    key_digest: Option<[u8; 32]>,
+) -> Result<(Prepared, Stamp), Refused> {
+    let salt = crate::cache_salt::of_request(
+        &state.tool_ids,
+        state.config.cache_salt_per_key,
+        plan.cache_salt,
+        key_digest,
+    );
+    prepare_compact_planned(state, raw, plan, at, salt, key_digest)
+}
+
+fn prepare_compact_planned(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+    at: CompactAt,
+    salt: u64,
+    key_digest: Option<[u8; 32]>,
+) -> Result<(Prepared, Stamp), Refused> {
+    let window: i64 = state
+        .engine_info
+        .as_ref()
+        .map(|i| i.context_window as i64)
+        .unwrap_or(0);
+    let has_msgs = raw.get("messages").and_then(Value::as_array).is_some();
+    let can = has_msgs && window > 0;
+    let messages: Vec<Value> = plan.messages.as_array().cloned().unwrap_or_default();
+    match chat::prepare_from_plan_with_messages(
+        state,
+        raw,
+        plan,
+        messages.clone(),
+        key_digest,
+        Some(salt),
+        true,
+    ) {
+        Ok(prepared) => {
+            let used = prepared.prompt_len;
+            let wanted = prepared.request.max_tokens as i64;
+            if !can || !over(used, wanted, window, at) {
+                return Ok((prepared, Stamp::plain(window, used)));
+            }
+        }
+        Err(r) if r.kind == Kind::ContextLength && can => {}
+        Err(r) => return Err(r),
+    }
+    // The normalized list upstream's plan handed compaction
+    // (openai.zig:126's normalize, compact.zig:104's input.messages)
+    if raw.get("messages").and_then(Value::as_array).is_none() {
+        return Err(Refused::request("messages must be a list"));
+    }
+    rebuild(state, plan, at, &messages, salt, key_digest)
 }
 
 /// The compact-aware prepare (compact.zig:88): the plain one when the
@@ -798,8 +859,8 @@ pub fn prepare_compact_with_digest(
     at: CompactAt,
     key_digest: Option<[u8; 32]>,
 ) -> Result<(Prepared, Stamp), Refused> {
-    let salt = request_salt(state, raw, key_digest)?;
-    prepare_compact_with_salt(state, raw, at, salt)
+    let plan = crate::openai_plan::plan(state, true, raw, None, false, None)?;
+    prepare_compact_from_plan(state, raw, &plan, at, key_digest)
 }
 
 /// `prepare_compact` with an already-resolved request salt (Cortheon holds
@@ -810,39 +871,8 @@ pub fn prepare_compact_with_salt(
     at: CompactAt,
     salt: u64,
 ) -> Result<(Prepared, Stamp), Refused> {
-    let window: i64 = state
-        .engine_info
-        .as_ref()
-        .map(|i| i.context_window as i64)
-        .unwrap_or(0);
-    let has_msgs = raw.get("messages").and_then(Value::as_array).is_some();
-    let can = has_msgs && window > 0;
-    match chat::prepare_with_salt(state, raw, salt) {
-        Ok(prepared) => {
-            let used = prepared.prompt_len;
-            let wanted = prepared.request.max_tokens as i64;
-            if !can || !over(used, wanted, window, at) {
-                return Ok((prepared, Stamp::plain(window, used)));
-            }
-        }
-        Err(r) if r.kind == Kind::ContextLength && can => {}
-        Err(r) => return Err(r),
-    }
-    // The normalized list upstream's plan handed compaction
-    // (openai.zig:126's normalize, compact.zig:104's input.messages)
-    let messages_value = raw
-        .get("messages")
-        .ok_or_else(|| Refused::request("messages must be a list"))?;
-    let needs_user_after_tool = state
-        .text
-        .as_ref()
-        .map(|t| t.needs_user_after_tool)
-        .unwrap_or_default();
-    let normalized =
-        crate::messages::normalize(Some(messages_value), "system", needs_user_after_tool)
-            .map_err(Refused::request)?;
-    let normalized = crate::messages::tool_arguments(normalized);
-    rebuild(state, raw, at, &normalized, salt)
+    let plan = crate::openai_plan::plan(state, true, raw, None, true, None)?;
+    prepare_compact_planned(state, raw, &plan, at, salt, None)
 }
 
 /// The stamp on a reply (compact.zig:83): the compaction object beside the
@@ -884,6 +914,25 @@ pub(crate) fn run_cancel_with_digest(
     key_digest: Option<[u8; 32]>,
 ) -> crate::chat::Reply {
     let (prepared, stamp) = match prepare_compact_with_digest(state, raw, at, key_digest) {
+        Ok(ready) => ready,
+        Err(r) => return crate::chat::failed_reply(r),
+    };
+    let mut reply = chat::generate_prepared_cancel(state, prepared, cancel);
+    stamp_reply(&mut reply, &stamp);
+    reply
+}
+
+/// `run_cancel_with_digest` over an already-validated route plan: the plan's
+/// checks are not repeated and its request log line is not written again.
+pub(crate) fn run_planned_cancel(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+    at: CompactAt,
+    cancel: Option<std::sync::Arc<crate::cancel_ids::Entry>>,
+    key_digest: Option<[u8; 32]>,
+) -> crate::chat::Reply {
+    let (prepared, stamp) = match prepare_compact_from_plan(state, raw, plan, at, key_digest) {
         Ok(ready) => ready,
         Err(r) => return crate::chat::failed_reply(r),
     };

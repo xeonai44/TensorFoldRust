@@ -135,6 +135,10 @@ fn stream_messages(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let chunk_model = model.clone();
+    let call_ids = Some(crate::chat::BridgeCallIds {
+        calls: crate::ids::Calls::new(&state.tool_ids, chat.clone()),
+        choice: 0,
+    });
     std::thread::spawn(move || {
         let _ = crate::chat::bridge(
             start,
@@ -149,6 +153,7 @@ fn stream_messages(
             true,
             false,
             state,
+            call_ids,
         );
     });
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<TypedEvent>(16);
@@ -560,7 +565,15 @@ pub async fn messages(
         Ok(tools) => tools,
         Err(m) => return send_error(&m, 400),
     };
-    let _ = crate::chat::attach_calls_with_metrics(&mut reply, &tools, &policy, Some(&state.metrics));
+    let mut call_ids = crate::ids::Calls::new(&state.tool_ids, chat.clone());
+    let _ = crate::chat::attach_calls_numbered(
+        &mut reply,
+        &tools,
+        &policy,
+        Some(&state.metrics),
+        &mut call_ids,
+        0,
+    );
     if let Some(refused) = &reply.failed {
         return send_error(&refused.message, refused.status());
     }

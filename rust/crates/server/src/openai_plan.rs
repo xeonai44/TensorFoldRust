@@ -57,6 +57,13 @@ pub struct Plan {
     /// `type: "function"`-style helper unavailable here: set by the caller when
     /// a route names the grammar field (`openai.Input.format`).
     pub format: Option<String>,
+    /// Whether the request is a chat completion (`is_chat`).
+    pub is_chat: bool,
+    /// A completion's resolved prompt (messages when non-empty, else the
+    /// legacy/FIM prompt); None for chat and message completions.
+    pub completion_prompt: Option<crate::chat::CompletionPrompt>,
+    /// End tokens a completion's FIM `suffix` adds to the model's eos.
+    pub extra_eos: Vec<u32>,
 }
 
 /// The request body validated in upstream `openai.plan` order, the engine
@@ -72,8 +79,22 @@ pub fn plan(
     raw: &Value,
     format: Option<&str>,
     skip_request_log: bool,
+    request_id: Option<&str>,
 ) -> Result<Plan, Refused> {
-    let _ = skip_request_log;
+    // first, so a refusal below still pairs its 400 reply with the request line
+    // that named the id (openai.zig:122-125).
+    if !skip_request_log {
+        if let Some(path) = &state.config.request_log {
+            if state.config.request_log_replies {
+                crate::request_log::append_request(
+                    path,
+                    request_id,
+                    raw,
+                    crate::request_log::FILE_LIMIT,
+                );
+            }
+        }
+    }
     // first: fields.parseNumbers (openai.zig:120)
     crate::fields::require_object(raw)?;
     let body = crate::fields::parse_numbers(raw).map_err(Refused::request)?;
@@ -94,6 +115,15 @@ pub fn plan(
     }
     .map_err(Refused::request)?;
     let choices = crate::fields::choice_count(&body).map_err(Refused::request)?;
+    // the request body appended when a log is named, before the later plan
+    // checks can refuse it (openai.zig:132-134).
+    if !skip_request_log {
+        if let Some(path) = &state.config.request_log {
+            if !state.config.request_log_replies {
+                crate::request_log::append(path, &body, crate::request_log::FILE_LIMIT);
+            }
+        }
+    }
     // input: messages, prefill and tools (openai.zig:126-139)
     let late_system = text.map(|t| t.late_system).unwrap_or("system");
     let needs_user = text.is_some_and(|t| t.needs_user_after_tool);
@@ -156,9 +186,14 @@ pub fn plan(
             "n above 1 cannot be served with a list of prompts",
         ));
     }
-    if !is_chat {
-        crate::chat::plan_completion_prompt(state, &body, !resolved.is_empty(), &prompts)?;
-    }
+    let completion = if !is_chat {
+        crate::chat::completion_input(state, &body, !resolved.is_empty(), &prompts)?
+    } else {
+        crate::chat::CompletionInput {
+            prompt: None,
+            extra_eos: Vec::new(),
+        }
+    };
     // The request's fields object (openai.zig:139-155)
     let levels: Vec<&str> = text
         .map(|t| t.effort_levels.iter().map(String::as_str).collect())
@@ -305,6 +340,9 @@ pub fn plan(
         scope,
         prefill,
         format: format.map(str::to_string),
+        is_chat,
+        completion_prompt: completion.prompt,
+        extra_eos: completion.extra_eos,
     })
 }
 
@@ -354,7 +392,8 @@ mod tests {
         config.handover = false;
         let off = crate::AppState::new(config);
         let invalid = json!({"id": "bad", "token": "bad"});
-        let off_plan = super::plan(&off, true, &chat_body(invalid.clone()), None, false).unwrap();
+        let off_plan =
+            super::plan(&off, true, &chat_body(invalid.clone()), None, false, None).unwrap();
         assert_eq!(off_plan.scope, 0, "handover off ignores the field");
 
         let mut config = crate::Config::new("m".into());
@@ -364,7 +403,7 @@ mod tests {
             "id": "00112233445566778899aabbccddeeff",
             "token": "a".repeat(64),
         });
-        let refused = super::plan(&on, true, &chat_body(unknown), None, false).unwrap_err();
+        let refused = super::plan(&on, true, &chat_body(unknown), None, false, None).unwrap_err();
         assert_eq!(refused.status(), 404);
         assert_eq!(refused.code.as_deref(), Some("handover_not_found"));
         assert_eq!(
@@ -387,6 +426,7 @@ mod tests {
             })),
             None,
             false,
+            None,
         )
         .unwrap_err();
         assert_eq!(denied.status(), 403);
@@ -395,7 +435,114 @@ mod tests {
             "id": crate::handover::hex(&made.id),
             "token": crate::handover::hex(&made.token),
         });
-        let on_plan = super::plan(&on, true, &chat_body(valid), None, false).unwrap();
+        let on_plan = super::plan(&on, true, &chat_body(valid), None, false, None).unwrap();
         assert_eq!(on_plan.scope, made.scope);
+    }
+
+    fn log_path(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "tf-plan-log-{}-{}-{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("requests.jsonl");
+        (dir, path)
+    }
+
+    fn log_lines(path: &std::path::Path) -> Vec<Value> {
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    /// Port-added: `openai.plan` writes the request log line at the plan
+    /// stage in upstream order (`openai.zig:122-134`): the typed request
+    /// record before `parseNumbers` when replies are on, the numeric-coerced
+    /// body after `choiceCount` when replies are off, and nothing when
+    /// `skip_request_log` is set (`--check-request`).
+    #[test]
+    fn plan_logs_at_plan_stage_and_honors_skip_request_log() {
+        // plain request line (request_log_replies off)
+        let (dir, path) = log_path("plain");
+        let mut config = crate::Config::new("m".into());
+        config.request_log = Some(path.clone());
+        config.request_log_replies = false;
+        let state = crate::AppState::new(config);
+        let body = json!({
+            "model": "m",
+            "max_tokens": 4,
+            "temperature": "0.5",
+            "messages": [{"role": "user", "content": "x"}],
+        });
+        super::plan(&state, true, &body, None, true, Some("chatcmpl-skip")).unwrap();
+        assert!(!path.exists(), "skip_request_log writes no plain body line");
+        super::plan(&state, true, &body, None, false, Some("chatcmpl-x")).unwrap();
+        let lines = log_lines(&path);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["temperature"], json!(0.5), "parse_numbers coerce");
+        // a refusal after choiceCount still pairs its body line: the log is
+        // written before messages/grammar checks.
+        let refused = super::plan(
+            &state,
+            true,
+            &json!({
+                "model": "m",
+                "messages": [{"role": "user", "content": "x"}],
+                "response_format": {"type": "banana"},
+            }),
+            None,
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert!(refused.message.contains("response_format"));
+        assert_eq!(log_lines(&path).len(), 2);
+        // an early refusal before choiceCount writes nothing.
+        let early = super::plan(
+            &state,
+            true,
+            &json!({"model": "m", "messages": [{"role": "user", "content": "x"}], "logprobs": "bad"}),
+            None,
+            false,
+            None,
+        )
+        .unwrap_err();
+        assert!(early.message.contains("logprobs"), "{}", early.message);
+        assert_eq!(log_lines(&path).len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+
+        // typed request record (request_log_replies on)
+        let (dir, path) = log_path("typed");
+        let mut config = crate::Config::new("m".into());
+        config.request_log = Some(path.clone());
+        config.request_log_replies = true;
+        let state = crate::AppState::new(config);
+        super::plan(&state, true, &body, None, true, Some("chatcmpl-skip")).unwrap();
+        assert!(!path.exists(), "skip_request_log writes no typed line");
+        super::plan(&state, true, &body, None, false, Some("chatcmpl-abc")).unwrap();
+        let lines = log_lines(&path);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["type"], json!("request"));
+        assert_eq!(lines[0]["id"], json!("chatcmpl-abc"));
+        assert_eq!(lines[0]["body"], body);
+        // the typed line is written before parseNumbers, so even a non-object
+        // raw body pairs its refusal with a request line under its id.
+        let _ =
+            super::plan(&state, true, &json!(5), None, false, Some("chatcmpl-bad")).unwrap_err();
+        let lines = log_lines(&path);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1]["id"], json!("chatcmpl-bad"));
+        super::plan(&state, true, &json!(5), None, true, Some("chatcmpl-skip2")).unwrap_err();
+        assert_eq!(log_lines(&path).len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

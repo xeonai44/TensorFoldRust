@@ -519,8 +519,23 @@ async fn chat_or_generate(
         )
             .into_response();
     }
+    let plan = match tokio::task::block_in_place(|| {
+        crate::openai_plan::plan(state, true, &translated, None, false, Some(&trace_id))
+    }) {
+        Ok(plan) => plan,
+        Err(refused) => {
+            let wrapped = errors::wrap_error(errors::error_body(&refused, "messages"));
+            trace.reply(refused.status(), &wrapped);
+            trace.finish();
+            if streaming {
+                let line = error_line(&wrapped);
+                return ndjson(&[line]);
+            }
+            return openai_error_response(&refused, "messages");
+        }
+    };
     let reply = match tokio::task::block_in_place(|| {
-        crate::chat::generate_with_digest(state, &translated, key_digest)
+        crate::chat::generate_planned_cancel(state, &translated, &plan, None, key_digest)
     }) {
         Ok(reply) => reply,
         Err(refused) => {

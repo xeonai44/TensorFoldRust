@@ -215,7 +215,15 @@ pub(crate) fn run_turn_whole(
         });
     let mut reply =
         crate::chat::generate_with_cancel_with_digest(state, &request.chat, cancel, owner)?;
-    let calls = crate::chat::attach_calls_with_metrics(&mut reply, &tools, policy, Some(&state.metrics));
+    let mut call_ids = crate::ids::Calls::new(&state.tool_ids, request.chat.clone());
+    let calls = crate::chat::attach_calls_numbered(
+        &mut reply,
+        &tools,
+        policy,
+        Some(&state.metrics),
+        &mut call_ids,
+        0,
+    );
     let id = crate::ids::make("chatcmpl-", 32);
     let model = crate::chat::reply_model(state, &request.chat);
     let whole = crate::chat::whole_body(&id, &model, now, &reply, calls.as_deref());
@@ -298,6 +306,10 @@ pub(crate) fn run_turn_streamed_collect(
     let chunk_tools = tools;
     let chunk_policy = policy;
     let bridge_state = Arc::clone(state);
+    let call_ids = Some(crate::chat::BridgeCallIds {
+        calls: crate::ids::Calls::new(&state.tool_ids, request.chat.clone()),
+        choice: 0,
+    });
     std::thread::spawn(move || {
         let _cancellation = cancellation;
         let _ = crate::chat::bridge(
@@ -312,6 +324,7 @@ pub(crate) fn run_turn_streamed_collect(
             true,
             false,
             bridge_state,
+            call_ids,
         );
     });
     let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<TypedEvent>(64);
@@ -568,6 +581,10 @@ fn stream_response(
     let chunk_tools = tools.clone();
     let chunk_policy = policy.clone();
     let bridge_state = state.clone();
+    let call_ids = Some(crate::chat::BridgeCallIds {
+        calls: crate::ids::Calls::new(&state.tool_ids, request.chat.clone()),
+        choice: 0,
+    });
     std::thread::spawn(move || {
         let _cancellation = cancellation;
         let _ = crate::chat::bridge(
@@ -583,6 +600,7 @@ fn stream_response(
             true,
             false,
             bridge_state,
+            call_ids,
         );
     });
     let (event_tx, event_rx) = tokio::sync::mpsc::channel::<TypedEvent>(16);

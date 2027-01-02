@@ -219,18 +219,20 @@ fn request_digest(body: &serde_json::Value) -> [u8; 32] {
 
 /// One request's tool-call ids: ``call_`` and 24 hex digits of HMAC(key, label, request digest, choice, call index).
 ///
-/// Upstream: `Calls` (ids.zig:96).
-pub struct Calls<'a> {
-    pub key: &'a Key,
+/// Upstream: `Calls` (ids.zig:96). Upstream borrows the server's key; this
+/// port keeps an owned copy so a stream bridge can carry it across threads.
+#[derive(Clone)]
+pub struct Calls {
+    pub key: Key,
     pub body: serde_json::Value,
     digest: Option<[u8; 32]>,
 }
 
-impl<'a> Calls<'a> {
+impl Calls {
     /// Upstream: `.id` (ids.zig:101).
-    pub fn new(key: &'a Key, body: serde_json::Value) -> Calls<'a> {
+    pub fn new(key: &Key, body: serde_json::Value) -> Calls {
         Calls {
-            key,
+            key: key.clone(),
             body,
             digest: None,
         }

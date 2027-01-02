@@ -291,3 +291,58 @@ fn compaction_notes_skip_salted_requests_and_accept_the_plain_body() {
     );
     std::fs::remove_dir_all(&plain_dir).ok();
 }
+
+/// Port-added: a compacted reply writes its request log line once at the plan
+/// stage; the rebuild's planned message prepares do not repeat the log
+/// (`openai.zig:122-134`, `compact.zig:176` reuses the planned input).
+#[test]
+fn compacted_request_logs_its_body_once_across_rebuild_prepares() {
+    let dir = std::env::temp_dir().join(format!(
+        "tf-srv-compact-log-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("chat_template.jinja"), PROMPTS).unwrap();
+    let log = dir.join("requests.jsonl");
+    let template = tensorfold_core::ChatTemplate::open(&dir).expect("the template");
+    let text = Arc::new(Text::read(byte_tokenizer(), template, vec![]));
+    let engine = Arc::new(Eng::new(8192));
+    let mut config = Config::new("m".to_string());
+    config.enable_thinking = false;
+    config.use_drafts = true;
+    config.default_max_tokens = 32;
+    config.compact_at = Some(CompactAt::Auto);
+    config.compact_keep = Some(8);
+    config.request_log = Some(log.clone());
+    config.request_log_replies = false;
+    let state =
+        Arc::new(AppState::new(config).with_engine(engine.clone() as Arc<dyn Engine>, text));
+    let reply = chat::generate_with(
+        &state,
+        &json!({
+            "model": "m",
+            "messages": [
+                {"role": "user", "content": pads("BIG-", 7000)},
+                {"role": "user", "content": "TAIL"}
+            ],
+            "max_tokens": 8,
+            "temperature": 0
+        }),
+    )
+    .expect("the compacted reply");
+    assert!(reply.runtime.get("compaction").is_some());
+    let logged = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<Value> = logged
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["messages"].as_array().unwrap().len(), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
