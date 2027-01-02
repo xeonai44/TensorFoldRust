@@ -671,3 +671,9 @@ mod hf_text_walks;
 mod models_id_walks;
 #[cfg(test)]
 mod keyless_destructive_walks;
+#[cfg(test)]
+mod cli_flag_walks;
+#[cfg(test)]
+mod compact_auto_walks;
+#[cfg(test)]
+mod tool_parse_bounds_walks;

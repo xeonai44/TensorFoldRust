@@ -1051,4 +1051,71 @@ mod tests {
             .expect("render default");
         assert_eq!(out.text, "chat|False|||True|no-tools");
     }
+
+    /// Mirrors `hf_glm_vocab_test.zig:15` test "GLM embedding: a tokenizer
+    /// larger than the model vocabulary refuses startup; padded vocabularies
+    /// load". Labelled adaptation: the temp dir replaces `std.testing.tmpDir`
+    /// and the `refuses` helper is a local closure over `problem`.
+    #[test]
+    fn glm_embedding_a_tokenizer_larger_than_the_model_vocabulary_refuses_startup_padded_vocabularies_load()
+    {
+        const TOO_MANY: &str = "more tokens than the model vocabulary";
+        let tmp = TmpDir::new();
+        let dir = &tmp.0;
+        std::fs::write(
+            dir.join("tokenizer.json"),
+            r#"{"model":{"type":"BPE","vocab":{"H":0,"I":1},"merges":[]},"added_tokens":[]}"#,
+        )
+        .unwrap();
+        let mut problem = String::new();
+        let refuses = |dir: &Path, problem: &mut String| {
+            match HfText::load(dir, None, problem) {
+                Ok(text) => panic!(
+                    "loaded a tokenizer larger than the model vocabulary: {:?}",
+                    text.tok.vocab_size()
+                ),
+                Err(LoadError::Load) => {}
+            }
+            assert!(
+                problem.contains(TOO_MANY),
+                "the refusal names the vocabulary: {problem}"
+            );
+        };
+        // Flash reads text_config: two tokens against one embedding row
+        // refuse; equal and padded rows load
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"model_type":"glm5_next","text_config":{"vocab_size":1}}"#,
+        )
+        .unwrap();
+        refuses(dir, &mut problem);
+        for config in [
+            r#"{"model_type":"glm5_next","text_config":{"vocab_size":2}}"#,
+            r#"{"model_type":"glm5_next","text_config":{"vocab_size":3}}"#,
+        ] {
+            std::fs::write(dir.join("config.json"), config).unwrap();
+            problem.clear();
+            let valid = HfText::load(dir, None, &mut problem).expect("padded vocabulary loads");
+            assert_eq!(valid.tok.vocab_size(), 2);
+        }
+        // full GLM sizes its embedding from the root: a nested or empty
+        // text_config must not hide a short root
+        for config in [
+            r#"{"model_type":"glm_moe_dsa","vocab_size":1}"#,
+            r#"{"model_type":"glm_moe_dsa","vocab_size":1,"text_config":{"vocab_size":2}}"#,
+            r#"{"model_type":"glm_moe_dsa","vocab_size":1,"text_config":{}}"#,
+        ] {
+            std::fs::write(dir.join("config.json"), config).unwrap();
+            problem.clear();
+            refuses(dir, &mut problem);
+        }
+        std::fs::write(
+            dir.join("config.json"),
+            r#"{"model_type":"glm_moe_dsa","vocab_size":3,"text_config":{"vocab_size":1}}"#,
+        )
+        .unwrap();
+        problem.clear();
+        let full = HfText::load(dir, None, &mut problem).expect("root vocabulary rules");
+        assert_eq!(full.tok.vocab_size(), 2);
+    }
 }
