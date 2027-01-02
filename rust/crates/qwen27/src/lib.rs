@@ -38,11 +38,8 @@ pub mod partial_tap;
 pub mod loop_host;
 pub mod sn_mtp;
 pub mod attention;
-#[cfg(target_os = "macos")]
 pub mod attention_plan;
-#[cfg(target_os = "macos")]
 pub mod attention_plan_masks;
-#[cfg(target_os = "macos")]
 pub mod attention_memory;
 #[cfg(test)]
 mod attention_wide_walks;

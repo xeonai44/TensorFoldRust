@@ -62,6 +62,8 @@ pub enum BlockMask {
 }
 
 /// A sparse attention's record (upstream operators.zig:50  Attention).
+/// `streams`: a batched pass's contexts, one `block` of rows each, stream k's
+/// caches the backend's batch[k].
 #[derive(Clone, Debug)]
 pub struct Attention<'a> {
     pub context: Context,
@@ -72,6 +74,8 @@ pub struct Attention<'a> {
     pub values: View,
     pub positions: &'a [u64],
     pub mask: BlockMask,
+    pub streams: &'a [Context],
+    pub block: u32,
 }
 
 /// The adapter's protocol (upstream operators.zig:53  Ops and its VTable —
