@@ -328,6 +328,8 @@ fn encode(
                 values,
                 positions: &positions[..block as usize],
                 mask: operators::BlockMask::AllSlots,
+                streams: &[],
+                block: 0,
             },
         )?;
         attended.check(block, c.q_width(), DType::BF16)?;

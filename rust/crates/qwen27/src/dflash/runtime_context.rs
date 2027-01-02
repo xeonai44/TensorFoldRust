@@ -11,9 +11,12 @@ use tensorfold_core::shared_attention;
 use tensorfold_metal::Encoder;
 use tensorfold_safetensors::DType;
 
-use crate::dflash::operators::{self, BlockMask, Context, Error, View};
+use crate::dflash::attention_host;
+use crate::dflash::operators::{self, Context, Error, View};
 use crate::dflash::runtime_backend::{Backend, BackendError, Ref};
 use crate::dflash::runtime_frame::FrameError;
+
+pub use crate::dflash::attention_host::{fill_mask, layer_context};
 
 fn map(e: BackendError) -> Error {
     e.into_op()
@@ -177,15 +180,17 @@ pub fn abort(b: &mut Backend, transaction: u64) {
 fn gather(
     b: &Backend,
     e: &Encoder<'_>,
+    context: Context,
     cache: &tensorfold_metal::Buffer,
+    window: u32,
     out: &Ref,
 ) -> Result<(), Error> {
-    let rows = (b.context.end - b.context.begin) as u32;
+    let rows = (context.end - context.begin) as u32;
     if rows == 0 {
         return Ok(());
     }
-    let at = (b.context.begin % b.config.window as u64) as u32;
-    let first = rows.min(b.config.window - at);
+    let at = (context.begin % window as u64) as u32;
+    let first = rows.min(window - at);
     let width = b.config.kv_width();
     b.copy(
         e,
@@ -215,18 +220,25 @@ fn gather(
 }
 
 /// The merged-context attention (upstream runtime_context.zig:89
-/// attention).
+/// attention). The host planning (`attention_host::attention_blocks`) checks
+/// the present-or-batched stream loop and clips each block to the layer's
+/// window; the port has no parked batch contexts, so a batched pass refuses
+/// as upstream does with an empty `b.batch`, and the Metal encoding stays on
+/// the merged-buffer path.
 pub fn attention(b: &mut Backend, epoch: u64, p: &operators::Attention<'_>) -> Result<View, Error> {
     b.encoder(epoch).map_err(map)?;
-    if b.transaction.is_some()
-        || p.layer >= b.config.layers
-        || p.context != b.context
-        || p.mask != BlockMask::AllSlots
-    {
+    if b.transaction.is_some() {
         return Err(Error::BadDraftContext);
     }
-    let context_rows = (b.context.end - b.context.begin) as u32;
-    let keys = context_rows + p.query.rows;
+    let blocks = attention_host::attention_blocks(p, b.context, 0)?;
+    let block = &blocks[0];
+    let context_rows = block.context_rows;
+    let keys = block.keys;
+    let window = b.config.layer_window(p.layer as usize);
+    let result = b
+        .frame
+        .alloc(p.query.rows, b.config.q_width(), DType::BF16)
+        .map_err(map_frame)?;
     let merged_k = b
         .frame
         .alloc(keys, b.config.kv_width(), DType::BF16)
@@ -241,8 +253,8 @@ pub fn attention(b: &mut Backend, epoch: u64, p: &operators::Attention<'_>) -> R
     {
         let frame = &b.frame;
         let e = frame.encoder();
-        gather(b, &e, &cache.keys, &k)?;
-        gather(b, &e, &cache.values, &v)?;
+        gather(b, &e, block.context, &cache.keys, window, &k)?;
+        gather(b, &e, block.context, &cache.values, window, &v)?;
     }
     let off = context_rows as usize * b.config.kv_width() as usize * 2;
     {
@@ -279,18 +291,7 @@ pub fn attention(b: &mut Backend, epoch: u64, p: &operators::Attention<'_>) -> R
         .map_err(map_frame)?;
     let mask_ref = b.frame.ref_(&mask).map_err(map_frame)?;
     let mut mask_buf = mask_ref.buf.clone();
-    fill_mask(
-        &mut mask_buf.bytes_mut()[mask_ref.off..][..p.query.rows as usize * keys as usize],
-        context_rows,
-        p.query.rows,
-        b.config.window,
-        b.config.block,
-    )
-    .map_err(|_| Error::BadDraftContext)?;
-    let result = b
-        .frame
-        .alloc(p.query.rows, b.config.q_width(), DType::BF16)
-        .map_err(map_frame)?;
+    mask_buf.bytes_mut()[mask_ref.off..][..block.mask.len()].copy_from_slice(&block.mask);
     let q = b.frame.ref_(&p.query).map_err(map_frame)?;
     let y = b.frame.ref_(&result).map_err(map_frame)?;
     let frame = &b.frame;
@@ -304,7 +305,7 @@ pub fn attention(b: &mut Backend, epoch: u64, p: &operators::Attention<'_>) -> R
             1.0 / (b.config.head_dim as f32).sqrt(),
             &shared_attention::Ref {
                 buf: q.buf.clone(),
-                off: q.off,
+                off: q.off + block.first as usize * p.query.stride as usize * 2,
             },
             &shared_attention::Ref {
                 buf: k.buf.clone(),
@@ -320,7 +321,7 @@ pub fn attention(b: &mut Backend, epoch: u64, p: &operators::Attention<'_>) -> R
             },
             &shared_attention::Ref {
                 buf: y.buf.clone(),
-                off: y.off,
+                off: y.off + block.first as usize * result.stride as usize * 2,
             },
         )
         .map_err(|_| Error::BadDraftContext)?;
@@ -328,49 +329,6 @@ pub fn attention(b: &mut Backend, epoch: u64, p: &operators::Attention<'_>) -> R
     let e = frame.encoder();
     e.barrier();
     Ok(result)
-}
-
-/// The rows a layer of window `window` attends: the kept context's last
-/// `window` - 1 (all of it for a full layer) (upstream runtime_context.zig:151
-/// layerContext).
-pub fn layer_context(kept: Context, window: u32) -> Context {
-    Context {
-        cache: kept.cache,
-        begin: kept.begin.max(kept.end.saturating_sub(window as u64 - 1)),
-        end: kept.end,
-    }
-}
-
-/// The sliding window's byte mask (upstream runtime_context.zig:161
-/// fillMask). Slots before `trained` cannot see later slots, retaining their
-/// trained-block mask.
-pub fn fill_mask(
-    out: &mut [u8],
-    context_rows: u32,
-    queries: u32,
-    window: u32,
-    trained: u32,
-) -> Result<(), Error> {
-    if queries == 0 || window == 0 || context_rows >= window || trained == 0 {
-        return Err(Error::BadDraftContext);
-    }
-    let keys = context_rows
-        .checked_add(queries)
-        .ok_or(Error::BadDraftContext)?;
-    if out.len() != queries as usize * keys as usize {
-        return Err(Error::BadDraftContext);
-    }
-    out.fill(1);
-    for query in 0..queries as usize {
-        let hidden = (context_rows as usize)
-            .min((context_rows as usize + query + 1).saturating_sub(window as usize));
-        out[query * keys as usize..][..hidden].fill(0);
-        if query < trained as usize && queries > trained {
-            let start = query * keys as usize + context_rows as usize + trained as usize;
-            out[start..][..(queries - trained) as usize].fill(0);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
