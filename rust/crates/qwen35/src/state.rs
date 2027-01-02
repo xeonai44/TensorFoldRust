@@ -13,6 +13,38 @@ pub const DELTA_BYTES: usize = config::LINEAR_HEADS * config::LINEAR_DIM * confi
 pub const CONV_BYTES: usize = (config::CONV_TAPS - 1) * config::CONV_DIM * 2;
 pub const WINDOW_ROWS: usize = 16;
 pub const BATCH_ROWS: usize = 32;
+/// Layers with a KV cache (every fourth): a page holds 256 positions of
+/// each (`state.zig:14  attention_layers`).
+pub const ATTENTION_LAYERS: usize = config::LAYERS / 4;
+
+/// The fixed bytes of a stream's cache: logits plus every linear layer's
+/// recurrence and conv (`state.zig:27  pagedLayout`'s `fixed_bytes`).
+#[must_use]
+pub fn paged_fixed_bytes() -> u64 {
+    (config::VOCAB * 2 + (config::LAYERS - ATTENTION_LAYERS) * (DELTA_BYTES + CONV_BYTES)) as u64
+}
+
+/// The KV bytes one cache row takes across the attention layers
+/// (`state.zig:27  pagedLayout`'s `token_bytes`).
+#[must_use]
+pub fn paged_token_bytes() -> u64 {
+    (ATTENTION_LAYERS * 2 * config::KV_HEADS * config::HEAD_DIM * 2) as u64
+}
+
+/// Bytes a stream's `Cache` takes at `capacity` rows: its logits, delta
+/// layers' states and attention layers' KV (`state.zig:206  cacheBytes`).
+#[must_use]
+pub fn cache_bytes(capacity: usize) -> u64 {
+    let mut bytes = (config::VOCAB * 2) as u64;
+    for i in 0..config::LAYERS {
+        bytes += if config::linear(i) {
+            (DELTA_BYTES + CONV_BYTES) as u64
+        } else {
+            2 * capacity as u64 * config::KV_HEADS as u64 * config::HEAD_DIM as u64 * 2
+        };
+    }
+    bytes
+}
 
 /// A pool of device buffers freed together. Upstream: state.zig:11  Storage.
 pub struct Storage {
@@ -21,13 +53,6 @@ pub struct Storage {
 }
 
 impl Storage {
-    pub(crate) fn new(gpu: std::sync::Arc<Gpu>) -> Storage {
-        Storage {
-            gpu,
-            buffers: Vec::new(),
-        }
-    }
-
     /// Upstream: `alloc(bytes)` — max(bytes, 16), shared+untracked.
     pub fn alloc(&mut self, bytes: usize) -> Buffer {
         let buffer = self
@@ -81,7 +106,10 @@ impl Cache {
     /// Upstream: `init` (state.zig:41) — the committed recurrence starts zeroed, the
     /// KV rows are capacity-sized.
     pub fn new(gpu: std::sync::Arc<Gpu>, capacity: usize) -> Cache {
-        let mut memory = Storage { gpu, buffers: Vec::new() };
+        let mut memory = Storage {
+            gpu,
+            buffers: Vec::new(),
+        };
         let logits = memory.alloc(config::VOCAB * 2);
         let mut blocks: Vec<Mixer> = Vec::with_capacity(config::LAYERS);
         for i in 0..config::LAYERS {
@@ -119,12 +147,28 @@ impl Cache {
             if let Mixer::Delta(delta) = block {
                 let snapshot = snapshot.as_ref().expect("linear layers hold snapshots");
                 let saved = if record { base + rows - 1 } else { 0 };
-                copy_bytes(&delta.recurrence, 0, &snapshot.recurrence, saved * DELTA_BYTES, DELTA_BYTES);
-                copy_bytes(&delta.conv, 0, &snapshot.conv, (base + rows - 1) * CONV_BYTES, CONV_BYTES);
+                copy_bytes(
+                    &delta.recurrence,
+                    0,
+                    &snapshot.recurrence,
+                    saved * DELTA_BYTES,
+                    DELTA_BYTES,
+                );
+                copy_bytes(
+                    &delta.conv,
+                    0,
+                    &snapshot.conv,
+                    (base + rows - 1) * CONV_BYTES,
+                    CONV_BYTES,
+                );
             }
         }
         self.last = if record {
-            Some(Last { start: self.len, base, rows })
+            Some(Last {
+                start: self.len,
+                base,
+                rows,
+            })
         } else {
             None
         };
@@ -156,13 +200,25 @@ impl Cache {
             if let Mixer::Delta(delta) = block {
                 let snapshot = snapshot.as_ref().expect("linear layers hold snapshots");
                 let src = last.base + path.len() - 1;
-                copy_bytes(&delta.recurrence, 0, &snapshot.recurrence, src * DELTA_BYTES, DELTA_BYTES);
+                copy_bytes(
+                    &delta.recurrence,
+                    0,
+                    &snapshot.recurrence,
+                    src * DELTA_BYTES,
+                    DELTA_BYTES,
+                );
                 copy_bytes(&delta.conv, 0, &snapshot.conv, src * CONV_BYTES, CONV_BYTES);
             }
         }
         self.len = last.start + path.len();
         let row = last.base + path.len() - 1;
-        copy_bytes(&self.logits, 0, &scratch.logits, row * config::VOCAB * 2, config::VOCAB * 2);
+        copy_bytes(
+            &self.logits,
+            0,
+            &scratch.logits,
+            row * config::VOCAB * 2,
+            config::VOCAB * 2,
+        );
         self.last = None;
         Ok(())
     }
@@ -220,7 +276,10 @@ impl Scratch {
         snapshot_rows: usize,
     ) -> Scratch {
         assert!((1..=BATCH_ROWS).contains(&snapshot_rows));
-        let mut memory = Storage { gpu, buffers: Vec::new() };
+        let mut memory = Storage {
+            gpu,
+            buffers: Vec::new(),
+        };
         let mut snapshot_list: Vec<Option<Delta>> = Vec::with_capacity(config::LAYERS);
         let ids = memory.alloc(rows * 4);
         let windows = memory.alloc(rows * config::CONV_TAPS * 4);
@@ -309,17 +368,30 @@ pub(crate) fn copy_bytes(dst: &Buffer, dst_at: usize, src: &Buffer, src_at: usiz
     debug_assert!(dst_at + bytes <= dst.len());
     debug_assert!(src_at + bytes <= src.len());
     unsafe {
-        std::ptr::copy_nonoverlapping(
-            src.as_ptr().add(src_at),
-            dst.as_ptr().add(dst_at),
-            bytes,
-        );
+        std::ptr::copy_nonoverlapping(src.as_ptr().add(src_at), dst.as_ptr().add(dst_at), bytes);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mirrors `zig/src/families/qwen3_5/state.zig:212` "a stream's cache
+    /// bytes: about 19.5 MB of states and logits, and 12 KiB of keys and
+    /// values a row".
+    #[test]
+    fn a_streams_cache_bytes_are_about_19_5_mb_of_states_and_logits_and_12_kib_of_keys_and_values_a_row()
+     {
+        assert_eq!(cache_bytes(0), 18_874_368 + 663_552 + 496_640);
+        assert_eq!(cache_bytes(1) - cache_bytes(0), 12_288);
+        assert_eq!(paged_fixed_bytes(), 18_874_368 + 663_552 + 496_640);
+        assert_eq!(paged_token_bytes(), 12_288);
+        assert_eq!(ATTENTION_LAYERS, 6);
+        assert_eq!(
+            cache_bytes(4096),
+            paged_fixed_bytes() + 4096 * paged_token_bytes()
+        );
+    }
 
     #[test]
     fn snapshot_rows_do_not_change_prefill_or_logits_capacity() {

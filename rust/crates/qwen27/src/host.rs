@@ -7,8 +7,8 @@
 
 #![cfg(target_os = "macos")]
 
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use tensorfold_engine::Id;
 use tensorfold_engine::engine::Info;
@@ -18,9 +18,9 @@ use tensorfold_engine::request::Request;
 use tensorfold_engine::sampling::Sampling;
 use tensorfold_lanes::serial_host::{self, Driver};
 
+use crate::decode_round::Runner;
 use crate::dflash::draft::Draft;
 use crate::dflash::runtime_model::Model as DraftModel;
-use crate::decode_round::Runner;
 use crate::model::Model;
 use crate::session::Session;
 
@@ -35,6 +35,7 @@ pub enum Error {
     RoundNotReady,
     HostBusy,
     DraftAlreadyAttached,
+    CacheOverCap,
 }
 
 impl std::fmt::Display for Error {
@@ -47,6 +48,7 @@ impl std::fmt::Display for Error {
             Error::RoundNotReady => "the runner is not ready for this round",
             Error::HostBusy => "the serialized host is busy",
             Error::DraftAlreadyAttached => "a drafter is already attached",
+            Error::CacheOverCap => "the prompt cache budget would pass the memory cap",
         };
         write!(f, "{text}")
     }
@@ -130,7 +132,11 @@ impl Qwen27Driver {
     pub fn attach(runner: *mut Runner, context: u32) -> Result<Qwen27Driver, Error> {
         let r = unsafe { &*runner };
         let max_position = r.max_position_limit();
-        let capacity = if context == 0 { max_position.min(32768) } else { context };
+        let capacity = if context == 0 {
+            max_position.min(32768)
+        } else {
+            context
+        };
         if capacity == 0 || capacity > max_position {
             return Err(Error::ContextFull);
         }
@@ -181,9 +187,7 @@ impl Driver for Qwen27Driver {
 
     fn reset(&mut self) -> Result<(), String> {
         match self.draft {
-            Some(d) => unsafe { &mut *d }
-                .reset()
-                .map_err(|e| e.to_string()),
+            Some(d) => unsafe { &mut *d }.reset().map_err(|e| e.to_string()),
             None => unsafe { &mut *self.runner }
                 .reset(0)
                 .map_err(|e| e.to_string()),
@@ -222,12 +226,9 @@ impl Driver for Qwen27Driver {
         }
         if let Some(s) = sampling {
             let (vocab, buffer) = r.logits();
-            let words: Vec<f64> = buffer.bytes()
-                [r.offset(0) as usize * vocab * 2..][..vocab * 2]
+            let words: Vec<f64> = buffer.bytes()[r.offset(0) as usize * vocab * 2..][..vocab * 2]
                 .chunks_exact(2)
-                .map(|b| {
-                    f32::from_bits((u16::from_le_bytes([b[0], b[1]]) as u32) << 16) as f64
-                })
+                .map(|b| f32::from_bits((u16::from_le_bytes([b[0], b[1]]) as u32) << 16) as f64)
                 .collect();
             let ids: Vec<u64> = (0..vocab as u64).collect();
             return tensorfold_engine::sampling::choose(&words, &ids, r.offset(0) as u64, s)
@@ -239,9 +240,7 @@ impl Driver for Qwen27Driver {
 
     fn advance(&mut self, token: u32) -> Result<(), String> {
         match self.draft {
-            Some(d) => unsafe { &mut *d }
-                .advance(token)
-                .map_err(|e| e.to_string()),
+            Some(d) => unsafe { &mut *d }.advance(token).map_err(|e| e.to_string()),
             None => self.session().step(token).map_err(|e| e.to_string()),
         }
     }
@@ -250,7 +249,11 @@ impl Driver for Qwen27Driver {
         self.draft.is_some()
     }
 
-    fn draft_batch(&mut self, remaining: u32, eos: &[u32]) -> Result<Option<serial_host::Batch>, String> {
+    fn draft_batch(
+        &mut self,
+        remaining: u32,
+        eos: &[u32],
+    ) -> Result<Option<serial_host::Batch>, String> {
         let Some(d) = self.draft else {
             return Err("DraftNotAttached".into());
         };
@@ -271,7 +274,12 @@ impl Driver for Qwen27Driver {
             .map_err(|e| e.to_string())
     }
 
-    fn draft_begin(&mut self, _prompt: &[u32], _max_tokens: u32, _eos: &[u32]) -> Result<(), String> {
+    fn draft_begin(
+        &mut self,
+        _prompt: &[u32],
+        _max_tokens: u32,
+        _eos: &[u32],
+    ) -> Result<(), String> {
         Ok(())
     }
 
@@ -280,9 +288,18 @@ impl Driver for Qwen27Driver {
     }
 }
 
+/// `--prompt-cache-gib` and its override for the Qwen27 direct host
+/// (upstream `qwen27_served.zig:44-45  Options.cache_gib` /
+/// `cache_over_cap`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CacheOptions {
+    pub gib: Option<f64>,
+    pub over_cap: bool,
+}
+
 /// The host's pieces (upstream qwen27_host.zig's Host; the serial host
-/// itself rides the port's `serial_host::Host`, the resident set and the
-/// prompt cache's enable walk with the server tranche).
+/// itself rides the port's `serial_host::Host`, and the prompt cache's
+/// enable walk arms through `qwen27_served::enable_cache_plan`).
 /// The host's raw pointers share the driver's contract (one worker).
 unsafe impl Send for Qwen27Host {}
 unsafe impl Sync for Qwen27Host {}
@@ -299,30 +316,69 @@ pub struct Qwen27Host {
     /// serial host's closing covers the worker)
     #[allow(dead_code)]
     closing: Arc<AtomicBool>,
+    /// whether a prompt-cache store was attached (`advertiseCache`'s
+    /// capability source, `qwen27_served.zig:526-528` / `lane_host.zig:204-205`)
+    cache_armed: bool,
+    prompt_cache_plan: Option<tensorfold_engine::PromptCachePlan>,
 }
 
 impl Qwen27Host {
     /// The host's open (upstream qwen27_host.zig:180  open → attach): the
     /// model's load, the runner over one stream at the capacity, and the
-    /// worker's start.
+    /// worker's start with the automatic prompt cache.
     #[allow(clippy::not_unsafe_ptr_arg_deref)] // upstream's pointer signatures
     pub fn open(model: Box<Model>, context: u32) -> Result<Arc<Qwen27Host>, Error> {
+        Self::open_with_cache(model, context, CacheOptions::default())
+    }
+
+    /// `open` with the serve flags' prompt-cache budget
+    /// (`qwen27_served.zig:517 enableCache`): plan beside the room, arm the
+    /// store with `cacheRules` when the budget is positive and advertise the
+    /// capability fields.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)] // upstream's pointer signatures
+    pub fn open_with_cache(
+        model: Box<Model>,
+        context: u32,
+        cache: CacheOptions,
+    ) -> Result<Arc<Qwen27Host>, Error> {
         let model: &'static mut Model = Box::leak(model);
         let runner = Runner::init(model as *mut Model, 1, capacity_of(context, model))
             .map_err(|_| Error::ContextFull)?;
         let runner = Box::into_raw(Box::new(runner));
         let driver = Qwen27Driver::attach(runner, context)?;
+        // Port adaptation: the direct host has no open vision/tower/draft
+        // accounting at this seam, so the later-slot footprint is zero; the
+        // room comes from the device working set (the OS footprint reading in
+        // cache_fit still counts the loaded weights).
+        let r = unsafe { &*runner };
+        let device = r.device();
+        let room = crate::prompt_memory::room(
+            usize::try_from(device.max_working_set()).unwrap_or(usize::MAX),
+            0,
+            None,
+        )
+        .unwrap_or(0) as u64;
+        let starts = crate::qwen27_resume::message_starts(model.config.looped).unwrap_or(0);
+        let arm = crate::qwen27_served::enable_cache_plan(
+            cache.gib,
+            cache.over_cap,
+            room,
+            0,
+            128,
+            starts,
+        )
+        .map_err(|_| Error::CacheOverCap)?;
+        let cache_armed = arm.is_some();
+        let prompt_cache_plan = arm.as_ref().map(|a| a.plan);
         let snaps = Snaps {
             runner,
             draft: None,
         };
         let driver_box: Box<dyn Driver + Send> = Box::new(driver);
-        let store = tensorfold_lanes::prompt_cache::Store::new(
-            snaps,
-            tensorfold_lanes::prompt_cache::Rules::default(),
-            0,
-        );
-        let host = serial_host::Host::init(driver_box, Some(store))
+        let store = arm.map(|a| {
+            tensorfold_lanes::prompt_cache::Store::new(snaps, a.rules, a.plan.budget_bytes)
+        });
+        let host = serial_host::Host::init(driver_box, store)
             .inspect_err(|_| {
                 unsafe { drop(Box::from_raw(runner)) };
             })
@@ -333,6 +389,8 @@ impl Qwen27Host {
             host,
             draft: None,
             closing: Arc::new(AtomicBool::new(false)),
+            cache_armed,
+            prompt_cache_plan,
         }))
     }
 
@@ -366,8 +424,8 @@ impl Qwen27Host {
         if !self.host.idle() {
             return Err(Error::HostBusy);
         }
-        let (_model, draft) = Draft::open(self.runner, dir, mode)
-            .map_err(|_| Error::BadDraftOptions)?;
+        let (_model, draft) =
+            Draft::open(self.runner, dir, mode).map_err(|_| Error::BadDraftOptions)?;
         let draft = Box::into_raw(draft);
         // the worker's driver carries the pointer: its draft_batch walk
         // derefs it (upstream's `h.serial.driver.draft_batch = Host.batch`)
@@ -415,7 +473,9 @@ fn stats_witness(_: &Stats) {}
 /// hook rides the runner's queue, the Metal-only hook this family sets).
 impl tensorfold_engine::Engine for Qwen27Host {
     fn info(&self) -> tensorfold_engine::Info {
-        self.driver.info()
+        let mut info = self.host.info();
+        crate::qwen27_served::advertise_cache(&mut info, self.cache_armed, self.prompt_cache_plan);
+        info
     }
 
     /// Upstream serial_host.zig's submit — the spans validate where the

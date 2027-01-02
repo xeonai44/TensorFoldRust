@@ -769,6 +769,10 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
             let core_config: &'static tensorfold_lanes::config::Config = Box::leak(Box::new(core_config));
             let metal: &'static mut tensorfold_qwen35::backend::Metal =
                 Box::leak(Box::new(metal));
+            // The leaked backend's address for the snapshots bridge (the
+            // same disjoint-times alias the lane core holds; carried as a
+            // usize so the open closure stays Send like the nemotron path's).
+            let metal_addr = metal as *mut tensorfold_qwen35::backend::Metal as usize;
             let clock: &'static mut tensorfold_lanes::WallClock = Box::leak(Box::new(
                 tensorfold_lanes::WallClock::default(),
             ));
@@ -776,19 +780,29 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
             // backend's own 128-row chunk, the step the chunk plan floors to —
             // the device-based rule belongs to the nemotron path, not this one
             let step = tensorfold_qwen35::backend::Options::DEFAULT_CHUNK;
+            // The prompt-cache arm (native/qwen35.zig:184-204): only
+            // --prompt-cache-gib arms a store, planned beside the streams'
+            // caches; a refusal prints and fails the open.
+            let cache_arm = match tensorfold_qwen35::cache_arm::arm_plan(
+                flags.prompt_cache_gib,
+                flags.prompt_cache_over_cap,
+                lanes,
+                window as usize,
+                false,
+                step as u32,
+            ) {
+                Ok(arm) => arm,
+                Err(why) => {
+                    eprintln!("tensorfold: {why}");
+                    return Err(tensorfold_server::startup::StartupError::EngineFailed);
+                }
+            };
+            let cache_armed = tensorfold_qwen35::cache_arm::store_armed(cache_arm.as_ref());
             // the model's queue as a handle, before the backend's borrow
             // moves into the core (upstream qwen35.zig:57's warm target)
             let warm_queue = metal.model.gpu.queue();
             let core = tensorfold_lanes::engine::Engine::init(core_config, metal, clock);
-            // No prompt cache for this family (native/qwen35.zig — 61 lines, arms
-            // none): upstream's qwen3_5 host serves with no retained states — a
-            // rerun's cached_tokens stays 0 and /v1/memory carries no plan. The
-            // store, the snapshots and the budget plan (prompt_cache.rs,
-            // snapshot.rs, cache_fit.rs) are the ported machinery for the family
-            // that arms one (upstream's nemotron host, metal.zig:154-166);
-            // --prompt-cache-gib parses, exactly as upstream's cli does, and
-            // stays inert here.
-            let info = tensorfold_engine::Info {
+            let mut info = tensorfold_engine::Info {
                 // The Info the server reads: the window under the flag, the lane
                 // bound from --parallel, the prefill step.
                 context_window,
@@ -796,6 +810,10 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
                 prefill_step: step as u32,
                 ..tensorfold_engine::Info::default()
             };
+            // The plan rides the Info whenever --prompt-cache-gib was given
+            // (qwen35.zig:194); prompt_cache/warm_turns follow the store and
+            // cache_salt is dynamic in LaneHost (lane_host.zig:204-205).
+            tensorfold_qwen35::cache_arm::apply_plan(&mut info, cache_arm.as_ref());
             // The idle keepalive's tick closure: one tiny commit on the
             // model's queue (upstream qwen35.zig:57-58's warm target — the
             // queue only, this family holds no residency sets).
@@ -806,9 +824,22 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
             let warm: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::new(move || {
                 warm.tick();
             });
-            let host = tensorfold_lanes::LaneHost::new(core, info)
-                .with_keepalive(warm)
-                .start();
+            let mut host = tensorfold_lanes::LaneHost::new(core, info)
+                .with_keepalive(warm);
+            if cache_armed {
+                let arm = cache_arm.expect("armed plan");
+                let snaps = tensorfold_qwen35::snapshot::Cached {
+                    backend: metal_addr as *mut tensorfold_qwen35::backend::Metal,
+                };
+                let store = tensorfold_lanes::prompt_cache::Store::new(
+                    snaps,
+                    arm.rules,
+                    arm.plan.budget_bytes,
+                );
+                host = host.with_cache(Box::new(store));
+            }
+            host.advertise_cache(cache_armed);
+            let host = host.start();
             let engine: std::sync::Arc<dyn tensorfold_engine::Engine> = host.clone();
             Ok(Some(ServeEngine(engine, context_window, step as u32)))
         };
@@ -1256,7 +1287,14 @@ fn serve_metal_qwen27(
             return 1;
         }
     };
-    let host = match Qwen27Host::open(model, context) {
+    // The prompt-cache arm (qwen27_served.zig:517 enableCache) under
+    // --prompt-cache-gib / --prompt-cache-over-cap; the host advertises the
+    // capability fields once its store is attached.
+    let cache = tensorfold_qwen27::host::CacheOptions {
+        gib: flags.prompt_cache_gib,
+        over_cap: flags.prompt_cache_over_cap,
+    };
+    let host = match Qwen27Host::open_with_cache(model, context, cache) {
         Ok(h) => h,
         Err(err) => {
             eprintln!(

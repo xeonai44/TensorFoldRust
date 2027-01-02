@@ -562,4 +562,27 @@ mod tests {
         assert!(stream.prefill_widths.is_empty());
         assert_eq!(stream.fill_at, 8);
     }
+
+    /// Mirrors `zig/src/qwen35_cache_test.zig:334` "Qwen retained: completed
+    /// widths record actual chunks and one pass". Labelled adaptation: the
+    /// device `state.Cache` and sentinel Metal forward become a host
+    /// `FakeCache` and chunk-counting `Advance` callback (the cache's committed
+    /// bytes are not touched).
+    #[test]
+    fn completed_widths_record_actual_chunks_and_one_pass() {
+        for chunked in [false, true] {
+            let mut stream: HostStream<'_, HostSnap> = HostStream::new(vec![7u32; 23]);
+            stream.chunks = if chunked { vec![5, 18] } else { Vec::new() };
+            let mut cache = FakeCache::new(false);
+            let mut rec = Recorder {
+                chunks: Vec::new(),
+                fail: false,
+                at: 0,
+            };
+            run(&mut cache, &mut stream, 128, &mut rec).unwrap();
+            let want: &[u32] = if chunked { &[5, 13, 5] } else { &[23] };
+            assert_eq!(stream.prefill_widths, want);
+            assert_eq!(rec.at, 23);
+        }
+    }
 }
