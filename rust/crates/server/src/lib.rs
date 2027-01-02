@@ -319,6 +319,9 @@ pub struct Config {
     pub reasoning_effort: Option<String>,
     pub thinking_budget: i64,
     pub loop_guard: bool,
+    /// --loop-guard-stop: a guarded reply ends where the guard fires, with the
+    /// loop error and no answer (`server_config.zig:34`).
+    pub loop_stop: bool,
     /// Seconds the idle keepalive runs after the last request ends (0: off).
     pub keep_warm_s: i64,
     /// --idle-unload: seconds of idle before the engine closes (0: off).
@@ -441,6 +444,7 @@ impl Config {
             reasoning_effort: None,
             thinking_budget: 0,
             loop_guard: false,
+            loop_stop: false,
             keep_warm_s: 900,
             idle_unload_s: 0,
             dashboard: false,

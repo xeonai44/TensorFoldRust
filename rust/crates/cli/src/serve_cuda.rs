@@ -263,6 +263,7 @@ pub fn open(
         context_window: window as u32,
         prefill_step: cuda_native::PROMPT_ROWS,
         prompt_cache: cache > 0,
+        cache_salt: cache > 0,
         ..tensorfold_engine::Info::default()
     };
     let mut host_builder = tensorfold_lanes::LaneHost::new(core, info);

@@ -189,16 +189,10 @@ pub fn normalize_with(
                             );
                         }
                         let img = image_part(part, media.image_type)?;
-                        // one image per named part, the same limit normalizes before prepare
-                        if kept.iter().filter(|p| {
-                            p.get("type").and_then(Value::as_str) == Some(media.image_type)
-                        }).count() as u32 >= media.max_images
-                        {
-                            return Err(format!(
-                                "a request may hold at most {} images",
-                                media.max_images
-                            ));
-                        }
+                        // The request-wide image limit is enforced by
+                        // `images.expandWith` (images.zig:181), whose refusal
+                        // names the flag and the total count; normalizing
+                        // keeps every part in order as upstream does.
                         kept.push(img);
                         has_image = true;
                         continue;
