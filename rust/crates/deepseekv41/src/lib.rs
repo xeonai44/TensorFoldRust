@@ -217,3 +217,5 @@ mod session_restore_identity_test;
 mod session_residency_test;
 #[cfg(test)]
 mod boundary_walks;
+#[cfg(test)]
+mod dsv41_exl3_experts_host_test;
