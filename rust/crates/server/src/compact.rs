@@ -516,6 +516,7 @@ fn one_note(
     task: &str,
     prev: &str,
     msgs: &[Value],
+    salt: u64,
 ) -> Result<Piece, Refused> {
     if msgs.is_empty() {
         return Ok(Piece {
@@ -544,12 +545,12 @@ fn one_note(
             "chat_template_kwargs": {"enable_thinking": false},
         })
     };
-    let mut prepared = match chat::prepare(state, &request_body(1024)) {
+    let mut prepared = match chat::prepare_with_salt(state, &request_body(1024), salt) {
         Ok(p) => p,
         Err(r) if r.kind == Kind::ContextLength => {
             // Measured: max_tokens 1 renders the transcript, the room is
             // what the window has past it (compact.zig:166-172)
-            let mut fitted = match chat::prepare(state, &request_body(1)) {
+            let mut fitted = match chat::prepare_with_salt(state, &request_body(1), salt) {
                 Ok(f) => f,
                 Err(r2) if r2.kind == Kind::ContextLength => {
                     return Ok(Piece {
@@ -596,6 +597,7 @@ fn update(
     task: &str,
     prev: &str,
     msgs: &[Value],
+    salt: u64,
 ) -> Result<Piece, Refused> {
     if msgs.is_empty() {
         return Ok(Piece {
@@ -623,7 +625,7 @@ fn update(
             n += more;
             j += 1;
         }
-        let piece = one_note(state, task, &note, &msgs[i..j])?;
+        let piece = one_note(state, task, &note, &msgs[i..j], salt)?;
         note = piece.text;
         tokens += piece.tokens;
         i = j;
@@ -632,12 +634,22 @@ fn update(
 }
 
 /// The request's cache salt for this port's compaction notes: the body's
-/// `cache_salt` keyed under the server's tool-id key. Upstream resolves the
-/// salt in `openai.plan` and `compact.prepare` assigns it to `cx.cache_salt`
-/// (`compact.zig:105`); per-key mixing and engine cache-key salting remain
-/// route-wiring gaps, so this is the field-only mix (0 when absent).
-fn request_salt(state: &AppState, raw: &Value) -> Result<u64, Refused> {
-    crate::cache_salt::field(&state.tool_ids, raw)
+/// `cache_salt` keyed under the server's tool-id key, mixed with the matched
+/// API key's digest under `--cache-salt-per-key`. Upstream resolves the salt
+/// in `openai.plan` + `openai.runNamed` and `compact.prepare` assigns it to
+/// `cx.cache_salt` (`compact.zig:105`); the note rounds and the rebuilt
+/// request keep their states under the same salt.
+fn request_salt(
+    state: &AppState,
+    raw: &Value,
+    key_digest: Option<[u8; 32]>,
+) -> Result<u64, Refused> {
+    crate::cache_salt::request_salt(
+        &state.tool_ids,
+        state.config.cache_salt_per_key,
+        raw,
+        key_digest,
+    )
 }
 
 /// The conversation rebuilt: the note over the compacted middle, the kept
@@ -690,13 +702,13 @@ fn rebuild(
     let split_at = split_index(msgs, prefix, tail, marker);
     let middle_to = split_at.unwrap_or(tail);
     let middle = collect(msgs, prefix, middle_to, marker, skip);
-    let mut model = update(state, text, at, NOTE_TASK, without_extra(prev), &middle)?;
+    let mut model = update(state, text, at, NOTE_TASK, without_extra(prev), &middle, salt)?;
     let mut tokens = model.tokens;
     let mut split_text = String::new();
     if let Some(s) = split_at {
         let part = collect(msgs, s, tail, marker, skip);
         if !part.is_empty() {
-            let piece = update(state, text, at, SPLIT_TASK, "", &part)?;
+            let piece = update(state, text, at, SPLIT_TASK, "", &part, salt)?;
             split_text = piece.text;
             tokens += piece.tokens;
         }
@@ -720,7 +732,7 @@ fn rebuild(
         );
         let mut next = raw.clone();
         next["messages"] = Value::Array(built.clone());
-        match chat::prepare_messages(state, &next, &built) {
+        match chat::prepare_messages_with_salt(state, &next, &built, salt) {
             Ok(prepared) => {
                 if let Some(dir) = state.config.compact_memory.as_deref() {
                     crate::compact_mem::store_mem(dir, msgs, tail, &note, salt);
@@ -755,6 +767,7 @@ fn rebuild(
                     NOTE_TASK,
                     without_extra(&model.text),
                     &dropped,
+                    salt,
                 )?;
                 tokens += piece.tokens;
                 model = piece;
@@ -763,7 +776,7 @@ fn rebuild(
             Err(r) => return Err(r),
         }
     }
-    let prepared = chat::prepare(state, raw)?;
+    let prepared = chat::prepare_with_salt(state, raw, salt)?;
     let used = prepared.prompt_len;
     Ok((prepared, Stamp::plain(window, used)))
 }
@@ -775,6 +788,28 @@ pub fn prepare_compact(
     raw: &Value,
     at: CompactAt,
 ) -> Result<(Prepared, Stamp), Refused> {
+    prepare_compact_with_digest(state, raw, at, None)
+}
+
+/// `prepare_compact` with the matched API key digest for `--cache-salt-per-key`.
+pub fn prepare_compact_with_digest(
+    state: &AppState,
+    raw: &Value,
+    at: CompactAt,
+    key_digest: Option<[u8; 32]>,
+) -> Result<(Prepared, Stamp), Refused> {
+    let salt = request_salt(state, raw, key_digest)?;
+    prepare_compact_with_salt(state, raw, at, salt)
+}
+
+/// `prepare_compact` with an already-resolved request salt (Cortheon holds
+/// the mixed salt in its input).
+pub fn prepare_compact_with_salt(
+    state: &AppState,
+    raw: &Value,
+    at: CompactAt,
+    salt: u64,
+) -> Result<(Prepared, Stamp), Refused> {
     let window: i64 = state
         .engine_info
         .as_ref()
@@ -782,7 +817,7 @@ pub fn prepare_compact(
         .unwrap_or(0);
     let has_msgs = raw.get("messages").and_then(Value::as_array).is_some();
     let can = has_msgs && window > 0;
-    match chat::prepare(state, raw) {
+    match chat::prepare_with_salt(state, raw, salt) {
         Ok(prepared) => {
             let used = prepared.prompt_len;
             let wanted = prepared.request.max_tokens as i64;
@@ -807,7 +842,6 @@ pub fn prepare_compact(
         crate::messages::normalize(Some(messages_value), "system", needs_user_after_tool)
             .map_err(Refused::request)?;
     let normalized = crate::messages::tool_arguments(normalized);
-    let salt = request_salt(state, raw)?;
     rebuild(state, raw, at, &normalized, salt)
 }
 
@@ -838,7 +872,18 @@ pub(crate) fn run_cancel(
     at: CompactAt,
     cancel: Option<std::sync::Arc<crate::cancel_ids::Entry>>,
 ) -> crate::chat::Reply {
-    let (prepared, stamp) = match prepare_compact(state, raw, at) {
+    run_cancel_with_digest(state, raw, at, cancel, None)
+}
+
+/// `run_cancel` with the matched API key digest for `--cache-salt-per-key`.
+pub(crate) fn run_cancel_with_digest(
+    state: &AppState,
+    raw: &Value,
+    at: CompactAt,
+    cancel: Option<std::sync::Arc<crate::cancel_ids::Entry>>,
+    key_digest: Option<[u8; 32]>,
+) -> crate::chat::Reply {
+    let (prepared, stamp) = match prepare_compact_with_digest(state, raw, at, key_digest) {
         Ok(ready) => ready,
         Err(r) => return crate::chat::failed_reply(r),
     };

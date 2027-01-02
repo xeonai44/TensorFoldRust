@@ -214,7 +214,7 @@ pub(crate) fn run_turn_whole(
                 .unwrap_or(0)
         });
     let mut reply =
-        crate::chat::generate_with_cancel(state, &request.chat, cancel)?;
+        crate::chat::generate_with_cancel_with_digest(state, &request.chat, cancel, owner)?;
     let calls = crate::chat::attach_calls_with_metrics(&mut reply, &tools, policy, Some(&state.metrics));
     let id = crate::ids::make("chatcmpl-", 32);
     let model = crate::chat::reply_model(state, &request.chat);
@@ -241,6 +241,13 @@ pub(crate) fn run_turn_whole(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let warm_salt = crate::cache_salt::request_salt(
+        &state.tool_ids,
+        state.config.cache_salt_per_key,
+        &request.chat,
+        owner,
+    )
+    .unwrap_or(0);
     crate::warm::reply(
         state,
         &conversation,
@@ -248,6 +255,7 @@ pub(crate) fn run_turn_whole(
         &crate::warm::message_of(&reply, calls.as_ref()),
         reply.thinking,
         reply.effort.as_deref(),
+        warm_salt,
     );
     Ok(final_response)
 }
@@ -277,7 +285,7 @@ pub(crate) fn run_turn_streamed_collect(
     gate_held: crate::request_gate::Held,
 ) -> Result<StreamedTurn, Refused> {
     let start = tokio::task::block_in_place(|| {
-        crate::chat::submit_streaming_cancel(state, &request.chat, cancel)
+        crate::chat::submit_streaming_cancel_with_digest(state, &request.chat, cancel, owner)
     })?;
     let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::channel::<crate::chat::ChunkOut>(16);
     let text_arc = state.text.clone().expect("checked by the route");
@@ -531,7 +539,7 @@ fn stream_response(
     gate_held: crate::request_gate::Held,
 ) -> Result<axum::response::Response, Refused> {
     let start = match tokio::task::block_in_place(|| {
-        crate::chat::submit_streaming_cancel(&state, &request.chat, cancel)
+        crate::chat::submit_streaming_cancel_with_digest(&state, &request.chat, cancel, owner)
     }) {
         Ok(start) => start,
         // A context-window refusal reaches the client inside the stream

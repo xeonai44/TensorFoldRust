@@ -360,6 +360,9 @@ pub struct Config {
     pub identity_device: String,
     /// Whether extra lesson wordings use the prompt seed policy (upstream --prompt-seed).
     pub prompt_seed: bool,
+    /// --cache-salt-per-key: the matched API key salts each request's prompt cache
+    /// (upstream `server_config.zig:58`).
+    pub cache_salt_per_key: bool,
     /// Enables the fixed-panel drift gate and supplied recall sets.
     pub slide_drift_gate: bool,
     /// Enables Folded Memory / pocket usage features (upstream slide_forget).
@@ -459,6 +462,7 @@ impl Config {
             identity_backend: String::new(),
             identity_device: String::new(),
             prompt_seed: false,
+            cache_salt_per_key: false,
             slide_drift_gate: false,
             slide_forget: false,
             slide_forget_fail: 0,

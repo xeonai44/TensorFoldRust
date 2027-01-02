@@ -36,6 +36,7 @@ pub fn reply(
     message: &Value,
     thinking: bool,
     effort: Option<&str>,
+    salt: u64,
 ) {
     if !state
         .engine_info
@@ -44,7 +45,7 @@ pub fn reply(
     {
         return;
     }
-    if start(state, conversation, tools, message, thinking, effort).is_err() {
+    if start(state, conversation, tools, message, thinking, effort, salt).is_err() {
         // No background prefill: the next turn prefills from the start
         // (warm.zig:32's log line, quiet in the port)
     }
@@ -58,6 +59,7 @@ fn start(
     message: &Value,
     thinking: bool,
     effort: Option<&str>,
+    salt: u64,
 ) -> Result<(), Refused> {
     let text = state
         .text
@@ -99,15 +101,29 @@ fn start(
         .into_iter()
         .map(|[start, end]| tensorfold_engine::Span { start, end })
         .collect();
+    // A salted conversation's pass keeps its states under the same salt; an
+    // engine keyed by tokens alone gets no pass (warm.zig:92-94).
+    let cache_key: &'static [u32] = if salt != 0 {
+        if !state.engine_info.as_ref().is_some_and(|i| i.cache_salt) {
+            return Ok(());
+        }
+        match crate::cache_salt::salted(&prompt, salt) {
+            Ok(key) => Box::leak(key.into_boxed_slice()),
+            Err(_) => return Ok(()),
+        }
+    } else {
+        &[]
+    };
+    let salted = salt != 0;
     let request: Box<tensorfold_engine::Request<'static>> =
         Box::new(tensorfold_engine::Request {
             prompt: Box::leak(prompt.to_vec().into_boxed_slice()),
             return_progress: false,
             untaught: false,
             unread: None,
-            cache_key: &[],
-            salted: false,
-            cache_salt: 0,
+            cache_key,
+            salted,
+            cache_salt: salt,
             scope: 0,
             max_tokens: 0,
             sampling: None,

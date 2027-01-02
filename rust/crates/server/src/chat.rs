@@ -369,15 +369,27 @@ pub fn submit_streaming_cancel(
     raw: &Value,
     cancel: Option<Arc<crate::cancel_ids::Entry>>,
 ) -> Result<StreamStart, crate::errors::Refused> {
+    submit_streaming_cancel_with_digest(state, raw, cancel, None)
+}
+
+/// `submit_streaming_cancel` with the matched API key digest for
+/// `--cache-salt-per-key` (upstream `openai.runNamed`'s
+/// `ofRequest(srv, input.cache_salt, conn.key_digest)`).
+pub fn submit_streaming_cancel_with_digest(
+    state: &AppState,
+    raw: &Value,
+    cancel: Option<Arc<crate::cancel_ids::Entry>>,
+    key_digest: Option<[u8; 32]>,
+) -> Result<StreamStart, crate::errors::Refused> {
     // The same prepared request the non-streaming path runs — through
     // compaction when the server compacts (openai.zig:465's compact.prepare):
     // the stream only differs in its mailbox
     let (prepared, compaction) = match state.config.compact_at {
-        Some(at) => match crate::compact::prepare_compact(state, raw, at) {
+        Some(at) => match crate::compact::prepare_compact_with_digest(state, raw, at, key_digest) {
             Ok((p, stamp)) => (p, stamp.object()),
             Err(r) => return Err(r),
         },
-        None => (prepare(state, raw)?, Value::Null),
+        None => (prepare_with_digest(state, raw, key_digest)?, Value::Null),
     };
     submit_prepared_streaming_cancel(state, prepared, compaction, cancel)
 }
@@ -754,31 +766,32 @@ pub(crate) fn whole_body(
 /// reasoning and reasoning tokens come from generate; this adds what the
 /// response bodies read.
 pub fn generate_with(state: &AppState, body: &Value) -> Result<Reply, crate::errors::Refused> {
-    let mut reply = run(state, body);
-    if let Some(refused) = reply.failed.clone() {
-        return Err(refused);
-    }
-    reply.usage = Some(json!({
-        "prompt_tokens": reply.prompt_tokens,
-        "completion_tokens": reply.completion_tokens,
-        "total_tokens": reply.prompt_tokens + reply.completion_tokens,
-        "prompt_tokens_details": {"cached_tokens": reply.cached_tokens},
-        "completion_tokens_details": {"reasoning_tokens": reply.reasoning_tokens},
-    }));
-    Ok(reply)
+    generate_with_cancel_with_digest(state, body, None, None)
+}
+
+/// `generate_with` with the matched API key digest for `--cache-salt-per-key`
+/// (upstream `openai.runNamed`'s `ofRequest(srv, input.cache_salt,
+/// conn.key_digest)`).
+pub fn generate_with_digest(
+    state: &AppState,
+    body: &Value,
+    key_digest: Option<[u8; 32]>,
+) -> Result<Reply, crate::errors::Refused> {
+    generate_with_cancel_with_digest(state, body, None, key_digest)
 }
 
 /// `generate_with` with a cancel registry entry: the engine's request is
 /// cancelled when the entry is asked (upstream chat_generation.zig's
 /// `asked` check).
-pub(crate) fn generate_with_cancel(
+pub(crate) fn generate_with_cancel_with_digest(
     state: &AppState,
     body: &Value,
     cancel: Option<Arc<crate::cancel_ids::Entry>>,
+    key_digest: Option<[u8; 32]>,
 ) -> Result<Reply, crate::errors::Refused> {
     let mut reply = match state.config.compact_at {
-        Some(at) => crate::compact::run_cancel(state, body, at, cancel),
-        None => match prepare(state, body) {
+        Some(at) => crate::compact::run_cancel_with_digest(state, body, at, cancel, key_digest),
+        None => match prepare_with_digest(state, body, key_digest) {
             Ok(prepared) => generate_prepared_cancel(state, prepared, cancel),
             Err(r) => failed_reply(r),
         },
@@ -1739,6 +1752,37 @@ pub(crate) fn reply_spans(text: &crate::Text, prompt: &[u32]) -> Vec<[u32; 2]> {
 /// Render ``body`` and run every check that can refuse it. Upstream:
 /// chat.zig:145's `prepare`.
 pub(crate) fn prepare(state: &AppState, raw: &Value) -> Result<Prepared, crate::errors::Refused> {
+    prepare_with_digest(state, raw, None)
+}
+
+/// `prepare` with the matched API key digest for `--cache-salt-per-key`:
+/// the body's `cache_salt` field mixed with the key (upstream
+/// `openai.plan`'s `cache_salt.field` + `openai.runNamed`'s `ofRequest`).
+pub(crate) fn prepare_with_digest(
+    state: &AppState,
+    raw: &Value,
+    key_digest: Option<[u8; 32]>,
+) -> Result<Prepared, crate::errors::Refused> {
+    prepare_inner(state, raw, key_digest, None)
+}
+
+/// `prepare` with an already-resolved salt (the body's `cache_salt` field was
+/// resolved by the caller, e.g. compaction's note rounds or Cortheon's
+/// rounds).
+pub(crate) fn prepare_with_salt(
+    state: &AppState,
+    raw: &Value,
+    salt: u64,
+) -> Result<Prepared, crate::errors::Refused> {
+    prepare_inner(state, raw, None, Some(salt))
+}
+
+fn prepare_inner(
+    state: &AppState,
+    raw: &Value,
+    key_digest: Option<[u8; 32]>,
+    explicit_salt: Option<u64>,
+) -> Result<Prepared, crate::errors::Refused> {
     // ``parseNumbers`` first (openai.zig:120): a body that is not an
     // object fails there as Python's AttributeError does (the Other
     // kind, the bare message), before the messages read
@@ -1765,15 +1809,26 @@ pub(crate) fn prepare(state: &AppState, raw: &Value) -> Result<Prepared, crate::
     )
     .map_err(crate::errors::Refused::request)?;
     let normalized = crate::messages::tool_arguments(normalized);
-    prepare_messages(state, raw, &normalized)
+    prepare_messages_with(state, raw, &normalized, key_digest, explicit_salt)
 }
 
 /// The prepared request over an already-normalized message list. Upstream:
 /// chat.zig:145's prepare over its Input.
-pub(crate) fn prepare_messages(
+pub(crate) fn prepare_messages_with_salt(
     state: &AppState,
     raw: &Value,
     normalized: &[Value],
+    salt: u64,
+) -> Result<Prepared, crate::errors::Refused> {
+    prepare_messages_with(state, raw, normalized, None, Some(salt))
+}
+
+fn prepare_messages_with(
+    state: &AppState,
+    raw: &Value,
+    normalized: &[Value],
+    key_digest: Option<[u8; 32]>,
+    explicit_salt: Option<u64>,
 ) -> Result<Prepared, crate::errors::Refused> {
     let received = std::time::Instant::now();
     let Some(text) = state.text.as_ref() else {
@@ -1796,6 +1851,17 @@ pub(crate) fn prepare_messages(
             crate::request_log::append(path, body, crate::request_log::FILE_LIMIT);
         }
     }
+    // The request's salt (openai.zig:176's `cache_salt.field`, then
+    // `runNamed`'s `ofRequest` with the matched key digest).
+    let salt = match explicit_salt {
+        Some(salt) => salt,
+        None => crate::cache_salt::request_salt(
+            &state.tool_ids,
+            state.config.cache_salt_per_key,
+            raw,
+            key_digest,
+        )?,
+    };
     // A malformed grammar, or one beside a required call, refused before
     // anything else (openai.zig:145's grammar.refusal)
     if let Err(m) = crate::grammar::refusal(body) {
@@ -1996,6 +2062,7 @@ pub(crate) fn prepare_messages(
         None,
         false,
         false,
+        salt,
     )
 }
 
@@ -2162,9 +2229,10 @@ fn prompt_text(text: &crate::Text, p: &Value) -> Result<String, crate::errors::R
 /// messages when a non-empty array came, else the legacy prompt — and the
 /// same shared tail the chat plan runs. Upstream: openai.zig:119's `plan`
 /// with `is_chat = false` over chat.zig:145's prepare.
-pub(crate) fn prepare_completion(
+pub(crate) fn prepare_completion_with_digest(
     state: &AppState,
     raw: &Value,
+    key_digest: Option<[u8; 32]>,
 ) -> Result<Prepared, crate::errors::Refused> {
     let received = std::time::Instant::now();
     let text = state
@@ -2185,6 +2253,14 @@ pub(crate) fn prepare_completion(
             crate::request_log::append(path, &body, crate::request_log::FILE_LIMIT);
         }
     }
+    // The request's salt (openai.zig:176's `cache_salt.field`, then
+    // `runNamed`'s `ofRequest` with the matched key digest).
+    let salt = crate::cache_salt::request_salt(
+        &state.tool_ids,
+        state.config.cache_salt_per_key,
+        raw,
+        key_digest,
+    )?;
     if let Err(m) = crate::grammar::refusal(&body) {
         return Err(crate::errors::Refused::request(m));
     }
@@ -2421,6 +2497,7 @@ pub(crate) fn prepare_completion(
         prompt_logprobs,
         echo_plan.echo,
         echo_plan.prompt_only,
+        salt,
     )
 }
 
@@ -2457,6 +2534,7 @@ fn finish_prepare(
     prompt_logprobs: Option<u8>,
     echo: bool,
     prompt_only: bool,
+    salt: u64,
 ) -> Result<Prepared, crate::errors::Refused> {
     if prompt_only {
         // the engine still draws one token, which the reply drops
@@ -2581,6 +2659,21 @@ fn finish_prepare(
     };
     let kept_probs = crate::kept_probs::asked(body, logprobs_count)?;
     let logprob_sampling = sampling;
+    // The request's prompt-cache salt (chat.zig:337-340): the engine's request
+    // carries the salted key and the salt id; an absent salt keeps today's key.
+    let mut cache_key = cache_key;
+    let salted = salt != 0;
+    if salted {
+        let info = state.engine_info.as_ref();
+        let supported = info.is_some_and(|i| i.cache_salt);
+        let backend = info.map(|i| i.name.as_str()).unwrap_or("");
+        let base: &[u32] = if cache_key.is_empty() {
+            &ids
+        } else {
+            &cache_key
+        };
+        cache_key = crate::cache_salt::key(base, salt, supported, backend)?;
+    }
     let mut request: Box<Request<'static>> = Box::new(Request {
         prompt: Box::leak(ids.into_boxed_slice()),
         return_progress: false,
@@ -2588,8 +2681,8 @@ fn finish_prepare(
         decide,
         unread: None,
         cache_key: Box::leak(cache_key.into_boxed_slice()),
-        salted: false,
-        cache_salt: 0,
+        salted,
+        cache_salt: salt,
         scope: 0,
         max_tokens,
         sampling,
@@ -3032,6 +3125,10 @@ pub(crate) fn generate_prepared_cancel(
 /// The `/v1/chat/completions` handler: the non-streaming reply in one body, the
 /// streamed reply as SSE chunks (the whole text, then the finish, then the
 /// usage's final chunk, as OpenAI's stream_options.usage shapes it).
+///
+/// The route's plan and run resolve the request's `cache_salt` with the
+/// matched API key digest (`--cache-salt-per-key`) as upstream
+/// `openai.zig:176/235` do.
 pub async fn chat_completions(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -3042,9 +3139,10 @@ pub async fn chat_completions(
     // The gate every engine-using POST passes (upstream request_gate.zig): its
     // counts, drain and opt-in admission reservation stay held until the reply
     // ends (moved into the stream's worker when streamed).
+    let key_digest = state.auth.key_digest(&headers);
     let gate = crate::request_gate::enter(
         &state,
-        state.auth.key_digest(&headers),
+        key_digest,
         crate::load_ledger::RouteGroup::ChatCompletions,
         crate::request_gate::RouteKind::TEXT,
     );
@@ -3136,7 +3234,7 @@ pub async fn chat_completions(
     let id = crate::ids::make("chatcmpl-", 32);
     // The reply's public id is in the cancel registry while it runs
     // (upstream openai.zig:230 runNamed's registry.add + defer remove).
-    let owner = state.auth.key_digest(&headers);
+    let owner = key_digest;
     let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
     let cancel_entry = cancellation.entry();
     let created = std::time::SystemTime::now()
@@ -3180,6 +3278,24 @@ pub async fn chat_completions(
         )
         .map(crate::messages::tool_arguments);
         if let Ok(normalized) = normalized {
+            let cache_salt = match crate::cache_salt::request_salt(
+                &state.tool_ids,
+                state.config.cache_salt_per_key,
+                &body,
+                key_digest,
+            ) {
+                Ok(salt) => salt,
+                Err(refused) => {
+                    let code = StatusCode::from_u16(refused.status())
+                        .unwrap_or(StatusCode::BAD_REQUEST);
+                    let payload = crate::errors::wrap_error(crate::errors::error_body(
+                        &refused, "messages",
+                    ));
+                    trace.reply(code.as_u16(), &payload);
+                    trace.finish();
+                    return (code, crate::json_write::PythonJson(payload)).into_response();
+                }
+            };
             let mut fields = body.clone();
             if let Some(o) = fields.as_object_mut() {
                 o.remove("messages");
@@ -3192,7 +3308,7 @@ pub async fn chat_completions(
             let mut input = crate::cortheon::cortheon::Input {
                 messages: normalized,
                 tools: tools.clone(),
-                cache_salt: 0,
+                cache_salt,
                 fields,
             };
             if let Some(turn) = crate::cortheon::cortheon::begin(
@@ -3220,7 +3336,12 @@ pub async fn chat_completions(
         // content chunk a round through the incremental decode, the last chunk
         // with the finish reason and the usage, then [DONE].
         let start = match tokio::task::block_in_place(|| {
-            submit_streaming_cancel(&state, &body, Some(cancel_entry.clone()))
+            submit_streaming_cancel_with_digest(
+                &state,
+                &body,
+                Some(cancel_entry.clone()),
+                key_digest,
+            )
         }) {
             Ok(parts) => parts,
             // A context refusal reaches the client inside the stream the way
@@ -3363,7 +3484,7 @@ pub async fn chat_completions(
         (reply, calls)
     } else {
         let mut reply = match tokio::task::block_in_place(|| {
-            generate_with_cancel(&state, &body, Some(cancel_entry))
+            generate_with_cancel_with_digest(&state, &body, Some(cancel_entry), key_digest)
         }) {
             Ok(reply) => reply,
             Err(refused) => {
@@ -3395,6 +3516,13 @@ pub async fn chat_completions(
                 .unwrap_or_default()
         });
         let warm_tools = cortheon_tools.as_deref().unwrap_or(&tools);
+        let warm_salt = crate::cache_salt::request_salt(
+            &state.tool_ids,
+            state.config.cache_salt_per_key,
+            &body,
+            key_digest,
+        )
+        .unwrap_or(0);
         crate::warm::reply(
             &state,
             &conversation,
@@ -3402,6 +3530,7 @@ pub async fn chat_completions(
             &crate::warm::message_of(&reply, calls.as_ref()),
             reply.thinking,
             reply.effort.as_deref(),
+            warm_salt,
         );
         trace.reply(StatusCode::OK.as_u16(), &whole);
         trace.finish();

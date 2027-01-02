@@ -470,9 +470,10 @@ async fn chat_or_generate(
     body: &axum::body::Bytes,
     generate: bool,
 ) -> axum::response::Response {
+    let key_digest = state.auth.key_digest(headers);
     let gate = crate::request_gate::enter(
         state,
-        state.auth.key_digest(headers),
+        key_digest,
         crate::load_ledger::RouteGroup::ChatCompletions,
         crate::request_gate::RouteKind::TEXT,
     );
@@ -518,7 +519,9 @@ async fn chat_or_generate(
         )
             .into_response();
     }
-    let reply = match tokio::task::block_in_place(|| crate::chat::generate_with(state, &translated)) {
+    let reply = match tokio::task::block_in_place(|| {
+        crate::chat::generate_with_digest(state, &translated, key_digest)
+    }) {
         Ok(reply) => reply,
         Err(refused) => {
             let wrapped = errors::wrap_error(errors::error_body(&refused, "messages"));

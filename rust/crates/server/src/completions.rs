@@ -27,9 +27,10 @@ pub async fn completions(
 ) -> axum::response::Response {
     // The gate every engine-using POST passes (upstream request_gate.zig); the
     // counts and admission reservation stay held until the reply ends.
+    let key_digest = state.auth.key_digest(&headers);
     let gate = crate::request_gate::enter(
         &state,
-        state.auth.key_digest(&headers),
+        key_digest,
         crate::load_ledger::RouteGroup::Completions,
         crate::request_gate::RouteKind::TEXT,
     );
@@ -113,8 +114,9 @@ pub async fn completions(
     }
     // The completion's plan: the prompt as the model reads it, the same
     // shared tail the chat plan runs
-    let prepared = match tokio::task::block_in_place(|| crate::chat::prepare_completion(&state, &body))
-    {
+    let prepared = match tokio::task::block_in_place(|| {
+        crate::chat::prepare_completion_with_digest(&state, &body, key_digest)
+    }) {
         Ok(p) => p,
         Err(refused) => {
             let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
@@ -127,7 +129,7 @@ pub async fn completions(
                 .into_response();
         }
     };
-    let owner = state.auth.key_digest(&headers);
+    let owner = key_digest;
     let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
     let cancel_entry = cancellation.entry();
     let created = std::time::SystemTime::now()
