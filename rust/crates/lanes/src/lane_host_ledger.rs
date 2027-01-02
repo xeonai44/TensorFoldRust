@@ -442,4 +442,64 @@ mod tests {
         rig.host.stop();
         assert!(rig.idle());
     }
+
+    /// Upstream's `rounds = .{ .ctx = &c, .vtable = undefined }` is never called:
+    /// `start` refuses first. A marker planner keeps the vtable undefined in
+    /// spirit while satisfying the safe trait.
+    struct NoPlanner;
+
+    impl crate::lane_rounds::Planner for NoPlanner {
+        fn begin_admit(&mut self) {
+            unreachable!("a refused start never runs its planner");
+        }
+        fn admit(
+            &mut self,
+            _ask: crate::lane_rounds::Ask<'_>,
+        ) -> (crate::lane_rounds::Verdict, String) {
+            unreachable!("a refused start never runs its planner");
+        }
+        fn admitted(&mut self) -> Result<(), String> {
+            unreachable!("a refused start never runs its planner");
+        }
+        fn arm(&mut self, _key: usize) {
+            unreachable!("a refused start never runs its planner");
+        }
+        fn began(&mut self, _key: usize, _damaged: bool) {
+            unreachable!("a refused start never runs its planner");
+        }
+        fn plan(
+            &mut self,
+            _pieces: &mut Vec<crate::lane_rounds::Piece>,
+            _finals: &mut Vec<usize>,
+        ) -> Result<(), String> {
+            unreachable!("a refused start never runs its planner");
+        }
+        fn left(&mut self, _key: usize) {
+            unreachable!("a refused start never runs its planner");
+        }
+        fn after(&mut self, _piece_s: f64, _decode_s: f64) {
+            unreachable!("a refused start never runs its planner");
+        }
+    }
+
+    /// Upstream: `lane_host_ledger_test.zig:272  test "ledger: a round
+    /// planner, which admits past takeJob's promise, is refused at start"`.
+    ///
+    /// Labelled adaptation: upstream sets `host.rounds = .{ .ctx = &c,
+    /// .vtable = undefined }`; Rust installs a marker `Planner` whose callbacks
+    /// are never reached because `try_start` refuses before spawning the
+    /// engine thread.
+    #[test]
+    fn a_round_planner_is_refused_at_start() {
+        let host = LaneHost::new(
+            core_for_test(),
+            Info {
+                lanes: 2,
+                ..Info::default()
+            },
+        )
+        .with_ledger(16, |prompt, _| u64::from(prompt))
+        .with_rounds(Box::new(NoPlanner));
+        assert!(matches!(host.try_start(), Err("LedgerWithRounds")));
+    }
 }
