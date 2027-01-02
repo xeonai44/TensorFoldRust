@@ -12,6 +12,7 @@
 use crate::pull_auth::Auth;
 use crate::pull_meta;
 use crate::pull_parts::{File, count, discard};
+use crate::pull_route;
 use std::io::Write;
 use std::os::unix::fs::FileExt;
 
@@ -89,18 +90,20 @@ fn range(
     body: &mut crate::pull_auth::Body,
     handle: &std::fs::File,
     done: &mut u64,
+    settings: &pull_route::Settings,
 ) -> Result<(), FetchError> {
     let from = shared.first + *done;
     if from >= shared.end {
         return Ok(());
     }
     let range_header = format!("bytes={from}-{}", shared.end - 1);
-    let response = pull_meta::send(
+    let response = pull_meta::send_with_settings(
         auth,
         "GET",
         &shared.file.url,
         &[("Range", &range_header)],
         Some("identity"),
+        settings,
     )
     .map_err(request_error)?;
     if response.status() != 206 || start_of(&response) != Some(from) {
@@ -149,11 +152,12 @@ fn get(
     body: &mut crate::pull_auth::Body,
     handle: &std::fs::File,
     piece: &Piece,
+    settings: &pull_route::Settings,
 ) -> Result<(), FetchError> {
     let mut done: u64 = 0;
     let mut last = FetchError::Failed("the piece never ran".into());
     for _ in 0..ATTEMPTS {
-        match range(shared, auth, body, handle, &mut done) {
+        match range(shared, auth, body, handle, &mut done, settings) {
             Ok(()) => {
                 std::fs::write(&piece.marker, b"")
                     .map_err(|e| FetchError::Failed(e.to_string()))?;
@@ -167,6 +171,7 @@ fn get(
     Err(last)
 }
 
+#[allow(clippy::too_many_arguments)] // worker context mirrors upstream's Shared fields
 fn run(
     files: &[File],
     _bytes: u64,
@@ -175,6 +180,7 @@ fn run(
     bodies: &mut [crate::pull_auth::Body],
     todo: &[Piece],
     _progress: Option<&mut dyn Write>,
+    settings: &pull_route::Settings,
 ) -> Result<(), FetchError> {
     for piece in todo {
         let shared = RangePiece {
@@ -188,6 +194,7 @@ fn run(
             &mut bodies[piece.file],
             &handles[piece.file],
             piece,
+            settings,
         )?;
     }
     if auth.bearer.is_some() {
@@ -224,6 +231,21 @@ pub fn fetch(
     bytes: u64,
     auth: &Auth,
     progress: Option<&mut dyn Write>,
+) -> Result<(), FetchError> {
+    let settings = pull_route::settings();
+    fetch_with_settings(files, bytes, auth, progress, &settings)
+}
+
+/// [`fetch`] against explicit route settings (port-added).
+///
+/// # Errors
+/// The same refusals as [`fetch`].
+pub fn fetch_with_settings(
+    files: Vec<File>,
+    bytes: u64,
+    auth: &Auth,
+    progress: Option<&mut dyn Write>,
+    settings: &pull_route::Settings,
 ) -> Result<(), FetchError> {
     if auth.bearer.is_none() {
         return crate::pull_parts::fetch(files, bytes, progress).map_err(|error| match error {
@@ -266,6 +288,7 @@ pub fn fetch(
         &mut bodies,
         &todo,
         progress,
+        settings,
     );
     drop(handles);
     drop(bodies);

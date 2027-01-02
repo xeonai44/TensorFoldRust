@@ -22,6 +22,12 @@ mod models;
 mod pull_auth;
 #[allow(dead_code)]
 mod pull_route;
+#[allow(dead_code)]
+mod pull_meta;
+#[allow(dead_code)]
+mod pull_parts_auth;
+#[allow(dead_code)]
+mod pull_security_host;
 mod rm;
 mod rm_remove;
 mod pull;

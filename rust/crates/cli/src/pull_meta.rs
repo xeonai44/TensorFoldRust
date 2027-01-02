@@ -178,6 +178,25 @@ pub fn send(
     headers: &[(&str, &str)],
     accept_encoding: Option<&str>,
 ) -> Result<ureq::Response, Error> {
+    let settings = pull_route::settings();
+    send_with_settings(auth, method, url, headers, accept_encoding, &settings)
+}
+
+/// [`send`] against explicit route settings, so a live pull keeps the proxy
+/// and timeout settings it configured even while other code reads the globals.
+///
+/// Port-added.
+///
+/// # Errors
+/// The redirect, denial or transport refusal named by [`Error`].
+pub fn send_with_settings(
+    auth: &Auth,
+    method: &str,
+    url: &str,
+    headers: &[(&str, &str)],
+    accept_encoding: Option<&str>,
+    settings: &pull_route::Settings,
+) -> Result<ureq::Response, Error> {
     let mut at = url.to_string();
     let mut left = MAX_REDIRECTS;
     loop {
@@ -188,8 +207,7 @@ pub fn send(
         if pull_route::note(origin.tls, &origin.host, origin.port).is_err() {
             return Err(Error::HubUnreachable);
         }
-        let agent =
-            pull_route::ureq_agent(&pull_route::settings(), &at).ok_or(Error::HubUnreachable)?;
+        let agent = pull_route::ureq_agent(settings, &at).ok_or(Error::HubUnreachable)?;
         let mut request = agent.request(method, &at);
         if let Some(header) = auth.header(&at) {
             request = request.set("Authorization", header);
@@ -204,7 +222,7 @@ pub fn send(
             Ok(response) => response,
             Err(ureq::Error::Status(_, response)) => response,
             Err(e) => {
-                pull_route::record_transport_failure(&at, &e);
+                pull_route::record_transport_failure_with(&at, &e, settings);
                 return Err(Error::HubUnreachable);
             }
         };
@@ -245,7 +263,22 @@ pub fn send(
 /// [`Error::HubTooLarge`], [`Error::HubStatus`], [`Error::HubDenied`] or
 /// [`Error::HubUnreachable`].
 pub fn get_json(auth: &Auth, url: &str, limit: usize) -> Result<Vec<u8>, Error> {
-    let response = match send(auth, "GET", url, &[], None) {
+    let settings = pull_route::settings();
+    get_json_with_settings(auth, url, limit, &settings)
+}
+
+/// [`get_json`] against explicit route settings (port-added).
+///
+/// # Errors
+/// [`Error::HubTooLarge`], [`Error::HubStatus`], [`Error::HubDenied`] or
+/// [`Error::HubUnreachable`].
+pub fn get_json_with_settings(
+    auth: &Auth,
+    url: &str,
+    limit: usize,
+    settings: &pull_route::Settings,
+) -> Result<Vec<u8>, Error> {
+    let response = match send_with_settings(auth, "GET", url, &[], None, settings) {
         Ok(response) => response,
         Err(Error::HubDenied) => return Err(Error::HubDenied),
         Err(_) => return Err(Error::HubUnreachable),

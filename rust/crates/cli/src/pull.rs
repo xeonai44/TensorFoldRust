@@ -9,7 +9,10 @@
 //! becomes a blob — is the same here, noted in the map as deferred.
 
 use crate::hub;
-use crate::pull_auth::EnvMap;
+use crate::pull_auth::{Auth, EnvMap};
+use crate::pull_meta;
+use crate::pull_route;
+use crate::pull_security_host::{self, CONFIG_JSON_BYTES, REVISION_JSON_BYTES, TREE_JSON_BYTES};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
@@ -142,6 +145,11 @@ fn run_with_sizes_admission(
     admission: Admission,
     sizes: Sizes,
 ) -> u8 {
+    // Pull's route settings are process-global (upstream `pull_route.settings`);
+    // serialize live pulls in this process so two pulls cannot read each
+    // other's proxy/stall configuration.
+    static RUN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _serial = RUN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     match try_run(out, env, cache_override, spec, admission, sizes) {
         Ok(code) => code,
         Err(e) => {
@@ -151,15 +159,23 @@ fn run_with_sizes_admission(
     }
 }
 
-fn env_value(env: Option<&EnvMap>, name: &str) -> Option<String> {
-    match env {
-        Some(m) => m.get(name).cloned(),
-        None => std::env::var(name).ok(),
-    }
-}
-
 fn err(message: String) -> PullError {
     PullError { message, code: 1 }
+}
+
+/// An explicit environment map replaces the process environment; `None`
+/// reads the pull/auth/route process variables.
+fn effective_env(env: Option<&EnvMap>) -> Option<std::borrow::Cow<'_, EnvMap>> {
+    match env {
+        Some(m) => Some(std::borrow::Cow::Borrowed(m)),
+        None => {
+            let mut merged = crate::pull_auth::process_env();
+            for (k, v) in pull_route::process_env() {
+                merged.insert(k, v);
+            }
+            Some(std::borrow::Cow::Owned(merged))
+        }
+    }
 }
 
 fn try_run(
@@ -180,8 +196,34 @@ fn try_run(
             code: 2,
         });
     }
-    let endpoint = env_value(env, "HF_ENDPOINT")
-        .unwrap_or_else(|| "https://huggingface.co".into());
+    let env_map = effective_env(env);
+    let env_ref = env_map.as_deref();
+    let mut auth_err = Vec::new();
+    let auth = match Auth::init(env_ref, &mut auth_err) {
+        Ok(Some(auth)) => auth,
+        Ok(None) => {
+            return Err(err(String::from_utf8_lossy(&auth_err)
+                .trim_end()
+                .to_string()));
+        }
+        Err(e) => return Err(err(e.to_string())),
+    };
+    if let Err(e) = pull_route::configure(env_ref) {
+        let mut message = Vec::new();
+        let _ = pull_route::refusal(&mut message, e);
+        return Err(PullError {
+            message: format!("tensorfold pull: {}", String::from_utf8_lossy(&message)),
+            code: 2,
+        });
+    }
+    let settings = pull_route::settings();
+    if !settings.skipped.is_empty() {
+        let _ = writeln!(
+            out,
+            "tensorfold pull: {} names a socks or https:// proxy, which pull cannot use; connecting directly",
+            settings.skipped
+        );
+    }
     let root = hub::cache_dir_with(env, cache_override);
     // The cache folder exists before the lock is taken: a pull refuses a cache
     // held by another mutation before any network request (pull.zig:80-85).
@@ -198,8 +240,18 @@ fn try_run(
         ))
     })?;
 
-    let sha = resolve_revision(&endpoint, repo, revision).map_err(err)?;
-    let entries = list_tree(&endpoint, repo, &sha).map_err(err)?;
+    let sha = match resolve_revision(&auth, &settings, repo, revision) {
+        Ok(sha) => sha,
+        Err(failure) => {
+            return finish_failure(out, &auth, repo, revision, MetaKind::Revision, failure);
+        }
+    };
+    let entries = match list_tree(&auth, &settings, repo, &sha) {
+        Ok(entries) => entries,
+        Err(failure) => {
+            return finish_failure(out, &auth, repo, &sha, MetaKind::Tree, failure);
+        }
+    };
     for entry in &entries {
         if !snapshot_path_ok(&entry.path) {
             return Err(err(format!(
@@ -214,29 +266,43 @@ fn try_run(
     let index = entries.iter().find(|e| e.path == "model_index.json");
     let config = entries.iter().find(|e| e.path == "config.json");
     if index.is_some() {
-        let index_bytes = fetch_bytes(&endpoint, repo, &sha, "model_index.json")
-            .map_err(|message| err(format!("{}: {}", repo, message)))?;
+        let index_bytes = match fetch_bytes(&auth, &settings, repo, &sha, "model_index.json") {
+            Ok(bytes) => bytes,
+            Err(failure) => {
+                return finish_failure(out, &auth, repo, revision, MetaKind::Config, failure);
+            }
+        };
         let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
         let mut refused = Vec::new();
-        if !admit_pipeline_index(out, &mut refused, repo, &index_bytes, &paths) {
+        if !admit_pipeline_index_with_auth(out, &mut refused, &auth, repo, &index_bytes, &paths) {
             let message = String::from_utf8_lossy(&refused).trim_end().to_string();
             return Err(err(message));
         }
     } else {
         let Some(_config) = config else {
-            return Err(err(format!("{}: the hub tree has no config.json; refusing", repo)));
+            return Err(err(format!(
+                "{}: the hub tree has no config.json; refusing",
+                repo
+            )));
         };
-        let config_bytes = fetch_bytes(&endpoint, repo, &sha, "config.json")
-            .map_err(|message| err(format!("{}: {}", repo, message)))?;
+        let config_bytes = match fetch_bytes(&auth, &settings, repo, &sha, "config.json") {
+            Ok(bytes) => bytes,
+            Err(failure) => {
+                return finish_failure(out, &auth, repo, revision, MetaKind::Config, failure);
+            }
+        };
         let mut refused = Vec::new();
-        if !admit_config(out, &mut refused, repo, &config_bytes, admission) {
+        if !admit_config_with_auth(out, &mut refused, &auth, repo, &config_bytes, admission) {
             let message = String::from_utf8_lossy(&refused).trim_end().to_string();
             return Err(err(message));
         }
     }
 
     let repo_dir = root.join(hub::repo_dir_name(repo).ok_or_else(|| {
-        err(format!("{} is not a Hugging Face repo id (owner/name)", repo))
+        err(format!(
+            "{} is not a Hugging Face repo id (owner/name)",
+            repo
+        ))
     })?);
     let blobs_dir = repo_dir.join("blobs");
     let snapshot_dir = repo_dir.join("snapshots").join(&sha);
@@ -257,17 +323,19 @@ fn try_run(
     for entry in &entries {
         let blob_path = blobs_dir.join(&entry.blob);
         // A cached blob is reused only when its size and advertised digest
-        // still match; a poisoned or stale one is removed and fetched again
+        // still match and its bytes do not reflect the token; a poisoned,
+        // stale or reflected one is removed and fetched again
         // (pull.zig:195-205, pull_file.zig:178 cachedMatches).
         if fs::metadata(&blob_path).is_ok() {
-            if cached_blob_ok(&blob_path, entry) {
+            let clean = !auth.file_contains(&blob_path).unwrap_or(true);
+            if cached_blob_ok(&blob_path, entry) && clean {
                 let _ = writeln!(out, "  {}: cached", entry.path);
                 link_into_snapshot(&snapshot_dir, &entry.path, &entry.blob).map_err(err)?;
                 continue;
             }
             let _ = fs::remove_file(&blob_path);
         }
-        let url = format!("{}/{}/resolve/{}/{}", endpoint, repo, sha, entry.path);
+        let url = format!("{}/{}/resolve/{}/{}", auth.endpoint, repo, sha, entry.path);
         if entry.sha256.is_some() && entry.size >= sizes.threshold {
             // The pieces land in a staging file beside the blob
             // (pull.zig:101's ".ranges")
@@ -284,11 +352,32 @@ fn try_run(
             });
             continue;
         }
-        download_retrying(&url, &blobs_dir, out, entry)
-            .map_err(|message| err(format!("  {}: {}", entry.path, message)))?;
+        match download_retrying(&url, &blobs_dir, out, entry, &auth, &settings) {
+            Ok(()) => {}
+            Err(DownloadFailure::HubDenied) => {
+                let code = auth.refuse(out, repo).map_err(|e| err(e.to_string()))?;
+                return Ok(code);
+            }
+            Err(failure) => {
+                return Err(err(format!(
+                    "  {}: {}",
+                    entry.path,
+                    describe_download_failure(&failure, &settings)
+                )));
+            }
+        }
         link_into_snapshot(&snapshot_dir, &entry.path, &entry.blob).map_err(err)?;
     }
-    if !fetch_big(out, big, &blobs_dir, &snapshot_dir, sizes.piece)? {
+    if !fetch_big(
+        out,
+        big,
+        &blobs_dir,
+        &snapshot_dir,
+        sizes.piece,
+        &auth,
+        &settings,
+        repo,
+    )? {
         return Ok(1);
     }
     publish_refs(&refs_dir, revision, &sha).map_err(refs_error)?;
@@ -318,12 +407,39 @@ struct Big {
 /// The large files as pieces: each matches its sha256 before it becomes
 /// a blob, else it comes once more; a hub that answers a range with the
 /// whole file falls back to one stream a file (pull.zig:117's fetchBig).
+enum BigFailure {
+    RangeUnsupported,
+    HubDenied,
+    HubCredentialBody,
+    Failed(String),
+}
+
+fn big_failure(error: crate::pull_parts_auth::FetchError) -> BigFailure {
+    match error {
+        crate::pull_parts_auth::FetchError::RangeUnsupported => BigFailure::RangeUnsupported,
+        crate::pull_parts_auth::FetchError::HubDenied => BigFailure::HubDenied,
+        crate::pull_parts_auth::FetchError::HubCredentialBody => BigFailure::HubCredentialBody,
+        crate::pull_parts_auth::FetchError::Failed(message) => BigFailure::Failed(message),
+    }
+}
+
+fn plain_big_failure(error: crate::pull_parts::FetchError) -> BigFailure {
+    match error {
+        crate::pull_parts::FetchError::RangeUnsupported => BigFailure::RangeUnsupported,
+        crate::pull_parts::FetchError::Failed(message) => BigFailure::Failed(message),
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // upstream fetchBig carries the same live context
 fn fetch_big(
     out: &mut dyn Write,
     big: Vec<Big>,
     blobs_dir: &std::path::Path,
     snapshot_dir: &std::path::Path,
     piece: u64,
+    auth: &Auth,
+    settings: &pull_route::Settings,
+    repo: &str,
 ) -> Result<bool, PullError> {
     if big.is_empty() {
         return Ok(true);
@@ -336,10 +452,16 @@ fn fetch_big(
             size: b.entry.size,
         })
         .collect();
-    if let Err(problem) = crate::pull_parts::fetch(files, piece, Some(out)) {
+    let outcome = if auth.bearer.is_some() {
+        crate::pull_parts_auth::fetch_with_settings(files, piece, auth, Some(out), settings)
+            .map_err(big_failure)
+    } else {
+        crate::pull_parts::fetch(files, piece, Some(out)).map_err(plain_big_failure)
+    };
+    if let Err(problem) = outcome {
         match problem {
             // The hub sent whole files: one stream each (pull.zig:122)
-            crate::pull_parts::FetchError::RangeUnsupported => {
+            BigFailure::RangeUnsupported => {
                 for b in &big {
                     let file = crate::pull_parts::File {
                         url: b.url.clone(),
@@ -347,14 +469,35 @@ fn fetch_big(
                         size: b.entry.size,
                     };
                     crate::pull_parts::discard(&file, piece);
-                    download_retrying(&b.url, blobs_dir, out, &b.entry)
-                        .map_err(|message| err(format!("  {}: {}", b.entry.path, message)))?;
-                    link_into_snapshot(snapshot_dir, &b.entry.path, &b.entry.blob)
-                        .map_err(err)?;
+                    match download_retrying(&b.url, blobs_dir, out, &b.entry, auth, settings) {
+                        Ok(()) => {}
+                        Err(DownloadFailure::HubDenied) => {
+                            let _ = auth.refuse(out, repo).map_err(|e| err(e.to_string()))?;
+                            return Ok(false);
+                        }
+                        Err(failure) => {
+                            return Err(err(format!(
+                                "  {}: {}",
+                                b.entry.path,
+                                describe_download_failure(&failure, settings)
+                            )));
+                        }
+                    }
+                    link_into_snapshot(snapshot_dir, &b.entry.path, &b.entry.blob).map_err(err)?;
                 }
                 return Ok(true);
             }
-            crate::pull_parts::FetchError::Failed(message) => {
+            BigFailure::HubDenied => {
+                let _ = auth.refuse(out, repo).map_err(|e| err(e.to_string()))?;
+                return Ok(false);
+            }
+            BigFailure::HubCredentialBody => {
+                return Err(err(
+                    "  the download reflected the request token; pull again to fetch only the missing pieces"
+                        .into(),
+                ));
+            }
+            BigFailure::Failed(message) => {
                 return Err(err(format!(
                     "  the download failed ({}); pull again to fetch only the missing pieces",
                     message
@@ -382,16 +525,34 @@ fn fetch_big(
         if !matches {
             crate::pull_parts::discard(&file, piece);
             let one = vec![file.clone()];
-            crate::pull_parts::fetch(one, piece, Some(out))
-                .map_err(|problem| match problem {
-                    crate::pull_parts::FetchError::RangeUnsupported => err(format!(
+            let outcome = if auth.bearer.is_some() {
+                crate::pull_parts_auth::fetch_with_settings(one, piece, auth, Some(out), settings)
+                    .map_err(big_failure)
+            } else {
+                crate::pull_parts::fetch(one, piece, Some(out)).map_err(plain_big_failure)
+            };
+            match outcome {
+                Ok(()) => {}
+                Err(BigFailure::RangeUnsupported) => {
+                    return Err(err(format!(
                         "  {}: the hub stopped answering ranges",
                         b.entry.path
-                    )),
-                    crate::pull_parts::FetchError::Failed(message) => {
-                        err(format!("  {}: {}", b.entry.path, message))
-                    }
-                })?;
+                    )));
+                }
+                Err(BigFailure::HubDenied) => {
+                    let _ = auth.refuse(out, repo).map_err(|e| err(e.to_string()))?;
+                    return Ok(false);
+                }
+                Err(BigFailure::HubCredentialBody) => {
+                    return Err(err(format!(
+                        "  {}: the download reflected the request token; refusing",
+                        b.entry.path
+                    )));
+                }
+                Err(BigFailure::Failed(message)) => {
+                    return Err(err(format!("  {}: {}", b.entry.path, message)));
+                }
+            }
             let again = match crate::pull_parts::digest(&b.staged, b.entry.size) {
                 Ok(got) => b
                     .entry
@@ -411,8 +572,7 @@ fn fetch_big(
         }
         // The staged whole becomes the blob (pull.zig:152's rename)
         let blob_path = blobs_dir.join(&b.entry.blob);
-        fs::rename(&b.staged, &blob_path)
-            .map_err(|e| err(format!("  {}: {}", b.entry.path, e)))?;
+        fs::rename(&b.staged, &blob_path).map_err(|e| err(format!("  {}: {}", b.entry.path, e)))?;
         let _ = writeln!(
             out,
             "  {}: {:.2} MiB in {} pieces",
@@ -440,28 +600,97 @@ fn hex_to_bytes(hex: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DownloadFailure {
+    HubDenied,
+    HubCredentialBody,
+    Stalled,
+    ShaMismatch,
+    Message(String),
+}
+
+impl DownloadFailure {
+    fn is_sha_mismatch(&self) -> bool {
+        matches!(self, DownloadFailure::ShaMismatch)
+    }
+}
+
+fn stalled_message(settings: &pull_route::Settings) -> String {
+    let mut proxy = Vec::new();
+    let _ = pull_route::proxy_in_use_with(settings, &mut proxy);
+    format!(
+        "no bytes arrived for {} s ({}), and {} range resumes stalled too; {}; pull again to resume",
+        settings.stall_s,
+        pull_route::STALL_NAME,
+        MAX_RESUMES,
+        String::from_utf8_lossy(&proxy)
+    )
+}
+
+fn describe_download_failure(failure: &DownloadFailure, settings: &pull_route::Settings) -> String {
+    match failure {
+        DownloadFailure::HubDenied => "HubDenied".into(),
+        DownloadFailure::HubCredentialBody => {
+            "the download reflected the request token; refusing".into()
+        }
+        DownloadFailure::Stalled => stalled_message(settings),
+        DownloadFailure::ShaMismatch => "sha256 mismatch".into(),
+        DownloadFailure::Message(message) => message.clone(),
+    }
+}
+
+/// Whether a socket read failed because the peer went quiet past the stall
+/// timeout. ureq sets the read timeout from the route's `stall_s`.
+fn is_stall_io(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    ) || matches!(
+        error.raw_os_error(),
+        Some(11) | Some(35) | Some(110) | Some(60) | Some(10060)
+    )
+}
+
 /// The single-stream download with upstream's retry shape (pull_file.zig:26):
-/// five attempts with the wait doubling, a sha mismatch restarting once.
+/// five attempts with the wait doubling, a sha mismatch restarting once, and
+/// a stall timeout resuming from the persisted `.incomplete` bytes up to
+/// `MAX_RESUMES` times before failing with `Stalled`.
 fn download_retrying(
     url: &str,
     blobs_dir: &Path,
     out: &mut dyn Write,
     entry: &TreeEntry,
-) -> Result<(), String> {
-    let attempts = ATTEMPTS;
+    auth: &Auth,
+    settings: &pull_route::Settings,
+) -> Result<(), DownloadFailure> {
     let mut wait_ms: u64 = 250;
     let mut restarted = false;
-    let mut attempt = 1;
+    let mut attempt = 1usize;
+    let mut resumes = 0usize;
     let partial = blobs_dir.join(format!("{}.incomplete", entry.blob));
     loop {
-        match download_one(url, blobs_dir, out, entry) {
+        let stalls = pull_route::stalls();
+        match download_once(url, blobs_dir, out, entry, auth, settings) {
             Ok(()) => return Ok(()),
-            Err(message) => {
-                let mismatch = message.contains("sha256 mismatch");
-                if attempt == attempts || (mismatch && restarted) {
-                    return Err(message);
+            Err(failure) => {
+                if matches!(failure, DownloadFailure::HubCredentialBody) {
+                    let _ = fs::remove_file(&partial);
+                    return Err(failure);
                 }
-                if mismatch {
+                if pull_route::stalls() != stalls {
+                    resumes += 1;
+                    if resumes > MAX_RESUMES {
+                        return Err(DownloadFailure::Stalled);
+                    }
+                    continue;
+                }
+                if attempt == ATTEMPTS
+                    || matches!(failure, DownloadFailure::HubDenied)
+                    || (failure.is_sha_mismatch() && restarted)
+                {
+                    return Err(failure);
+                }
+                if failure.is_sha_mismatch() {
                     restarted = true;
                     let _ = fs::remove_file(&partial);
                 }
@@ -473,53 +702,183 @@ fn download_retrying(
     }
 }
 
+enum HubFetchError {
+    Hub(pull_meta::Error),
+    Invalid(String),
+    UnsafePath,
+}
+
+#[derive(Clone, Copy)]
+enum MetaKind {
+    Revision,
+    Tree,
+    Config,
+}
+
+fn finish_failure(
+    out: &mut dyn Write,
+    auth: &Auth,
+    repo: &str,
+    revision: &str,
+    kind: MetaKind,
+    failure: HubFetchError,
+) -> Result<u8, PullError> {
+    match failure {
+        HubFetchError::UnsafePath => Err(err(format!(
+            "{repo}@{revision}: the hub returned an unsafe file path"
+        ))),
+        HubFetchError::Invalid(message) => Err(err(message)),
+        HubFetchError::Hub(pull_meta::Error::HubDenied) => {
+            let code = auth.refuse(out, repo).map_err(|e| err(e.to_string()))?;
+            Ok(code)
+        }
+        HubFetchError::Hub(error) => match error {
+            pull_meta::Error::HubTooLarge => Err(err(match kind {
+                MetaKind::Revision => {
+                    format!(
+                        "{repo}@{revision}: revision metadata exceeds its decompressed byte cap"
+                    )
+                }
+                MetaKind::Tree => {
+                    format!("{repo}@{revision}: file tree exceeds its decompressed byte cap")
+                }
+                MetaKind::Config => {
+                    format!("{repo}: config.json exceeds its decompressed byte cap")
+                }
+            })),
+            pull_meta::Error::HubUnreachable => {
+                let mut why = Vec::new();
+                let _ = pull_route::explain(&mut why, &error);
+                let why = String::from_utf8_lossy(&why);
+                let prefix = match kind {
+                    MetaKind::Revision => format!(
+                        "{repo}@{revision}: the hub at the configured HF_ENDPOINT is unreachable: "
+                    ),
+                    MetaKind::Tree => {
+                        format!("{repo}@{revision}: the hub's file tree is unreachable: ")
+                    }
+                    MetaKind::Config => {
+                        format!(
+                            "{repo}: config.json is unreachable at the configured HF_ENDPOINT: "
+                        )
+                    }
+                };
+                let suffix = if matches!(kind, MetaKind::Revision) {
+                    "; check the network, HF_ENDPOINT or the proxy settings"
+                } else {
+                    ""
+                };
+                Err(err(format!("{prefix}{why}{suffix}")))
+            }
+            pull_meta::Error::HubCredentialRedirect => Err(err(format!(
+                "{repo}@{revision}: the hub returned a redirect reflecting the request token; refusing"
+            ))),
+            pull_meta::Error::HubCredentialBody => Err(err(format!(
+                "{repo}@{revision}: the hub response reflected the request token; refusing"
+            ))),
+            pull_meta::Error::HubStatus => Err(err(format!(
+                "{repo}@{revision}: the hub refused the request"
+            ))),
+            other => Err(err(format!(
+                "{repo}@{revision}: the hub response was refused ({other})"
+            ))),
+        },
+    }
+}
+
 /// Resolve `revision` (a branch, tag or commit) to the commit sha.
 /// Upstream: pull.zig's `resolveRevision`.
-fn resolve_revision(endpoint: &str, repo: &str, revision: &str) -> Result<String, String> {
-    let url = format!("{}/api/models/{}/revision/{}", endpoint, repo, revision);
-    let body = http_get(&url)?;
-    let value: serde_json::Value =
-        serde_json::from_str(&body).map_err(|_| "the hub's reply is not JSON".to_string())?;
+fn resolve_revision(
+    auth: &Auth,
+    settings: &pull_route::Settings,
+    repo: &str,
+    revision: &str,
+) -> Result<String, HubFetchError> {
+    if !hub::revision_ok(revision) {
+        return Err(HubFetchError::Invalid(format!(
+            "{}@{}: not a revision Hugging Face names (a branch, tag or 40-hex commit)",
+            repo, revision
+        )));
+    }
+    let url = format!(
+        "{}/api/models/{}/revision/{}",
+        auth.endpoint, repo, revision
+    );
+    let body = pull_meta::get_json_with_settings(auth, &url, REVISION_JSON_BYTES, settings)
+        .map_err(HubFetchError::Hub)?;
+    let value: serde_json::Value = serde_json::from_slice(&body)
+        .map_err(|_| HubFetchError::Invalid("the hub's reply is not JSON".to_string()))?;
     value
         .get("sha")
         .and_then(serde_json::Value::as_str)
         .filter(|sha| hub::hex_sha(sha))
         .map(str::to_string)
         .ok_or_else(|| {
-            format!(
+            HubFetchError::Invalid(format!(
                 "{}@{}: not a revision Hugging Face names (a branch, tag or 40-hex commit)",
                 repo, revision
-            )
+            ))
         })
+}
+
+fn valid_entry_text(path: &str) -> bool {
+    !path.is_empty()
+        && path
+            .chars()
+            .all(|cp| !(cp < '\u{20}' || ('\u{7f}'..='\u{9f}').contains(&cp)))
 }
 
 /// The hub's file tree. Upstream: pull.zig's `listTree` (the paginated
 /// tree API).
-fn list_tree(endpoint: &str, repo: &str, sha: &str) -> Result<Vec<TreeEntry>, String> {
+fn list_tree(
+    auth: &Auth,
+    settings: &pull_route::Settings,
+    repo: &str,
+    sha: &str,
+) -> Result<Vec<TreeEntry>, HubFetchError> {
     // The hub's tree API: one page covers every checkpoint the port serves
     // today (the model trees are within a page); upstream paginates via the
     // Link header (pull.zig's listTree), a TODO when the tree grows past one
     // page.
-    let url = format!("{}/api/models/{}/tree/{}?recursive=true", endpoint, repo, sha);
-    let body = http_get(&url)?;
-    let value: serde_json::Value =
-        serde_json::from_str(&body).map_err(|_| "the hub's tree is not JSON".to_string())?;
+    let url = format!(
+        "{}/api/models/{}/tree/{}?recursive=true",
+        auth.endpoint, repo, sha
+    );
+    let body = pull_meta::get_json_with_settings(auth, &url, TREE_JSON_BYTES, settings)
+        .map_err(HubFetchError::Hub)?;
+    let value: serde_json::Value = serde_json::from_slice(&body)
+        .map_err(|_| HubFetchError::Invalid("the hub's tree is not JSON".to_string()))?;
     let list = value
         .as_array()
-        .ok_or_else(|| "the hub's tree is not a list".to_string())?;
+        .ok_or_else(|| HubFetchError::Invalid("the hub's tree is not a list".to_string()))?;
     let mut entries = Vec::with_capacity(list.len());
     for file in list {
-        let Some(path) = file.get("path").and_then(serde_json::Value::as_str) else {
+        let Some(object) = file.as_object() else {
             continue;
         };
-        let size = file.get("size").and_then(serde_json::Value::as_u64).unwrap_or(0);
-        let lfs = file.get("lfs");
+        if object.get("type").and_then(serde_json::Value::as_str) != Some("file") {
+            continue;
+        }
+        let Some(path) = object.get("path").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if auth.reflects(path) {
+            return Err(HubFetchError::UnsafePath);
+        }
+        if !valid_entry_text(path) {
+            return Err(HubFetchError::UnsafePath);
+        }
+        let size = object
+            .get("size")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        let lfs = object.get("lfs");
         let (blob, sha256) = match lfs {
             Some(lfs) => (
                 lfs.get("oid").and_then(serde_json::Value::as_str),
                 lfs.get("oid").and_then(serde_json::Value::as_str),
             ),
-            None => (file.get("oid").and_then(serde_json::Value::as_str), None),
+            None => (object.get("oid").and_then(serde_json::Value::as_str), None),
         };
         let Some(blob) = blob else { continue };
         entries.push(TreeEntry {
@@ -530,36 +889,39 @@ fn list_tree(endpoint: &str, repo: &str, sha: &str) -> Result<Vec<TreeEntry>, St
         });
     }
     if entries.is_empty() {
-        return Err("the hub tree is empty".into());
+        return Err(HubFetchError::Invalid("the hub tree is empty".into()));
     }
     Ok(entries)
 }
 
-/// Download to `path` and verify the file's hash before it becomes a blob.
-/// Upstream: pull_file.zig's `downloadRetrying` — every file checks out or the
-/// download fails; nothing unverified is ever linked.
-fn fetch_bytes(endpoint: &str, repo: &str, sha: &str, path: &str) -> Result<Vec<u8>, String> {
-    let url = format!("{}/{}/resolve/{}/{}", endpoint, repo, sha, path);
-    let mut buf = Vec::new();
-    let mut sink = |chunk: &[u8]| -> Result<(), String> {
-        buf.extend_from_slice(chunk);
-        Ok(())
-    };
-    http_get_into(&url, &mut sink)?;
-    Ok(buf)
+/// Fetch one bounded metadata file (config.json or model_index.json) through
+/// the authenticated, capped seam. Upstream: `fetchOne` (pull.zig:449).
+fn fetch_bytes(
+    auth: &Auth,
+    settings: &pull_route::Settings,
+    repo: &str,
+    sha: &str,
+    path: &str,
+) -> Result<Vec<u8>, HubFetchError> {
+    let url = format!("{}/{}/resolve/{}/{}", auth.endpoint, repo, sha, path);
+    pull_meta::get_json_with_settings(auth, &url, CONFIG_JSON_BYTES, settings)
+        .map_err(HubFetchError::Hub)
 }
 
 /// One file from the hub into ``blobs`` with HTTP range resume, size and
-/// sha256 checks. Upstream: `download` (pull_file.zig:36) — the LFS files
-/// resume into their `.incomplete` file (the on-disk prefix feeding the
-/// same digest), a hub that ignores the range restarting from zero; the
-/// small files check git's blob sha1 (``sha1("blob SIZE\0" + bytes)``).
-fn download_one(
+/// sha256 checks, the authenticated redirect rules, a guarded body and the
+/// route's proxy/stall settings. Upstream: `download` (pull_file.zig:36) —
+/// the LFS files resume into their `.incomplete` file (the on-disk prefix
+/// feeding the same digest), a hub that ignores the range restarting from
+/// zero; the small files check git's blob sha1 (``sha1("blob SIZE\0" + bytes)``).
+fn download_once(
     url: &str,
     blobs_dir: &Path,
     out: &mut dyn Write,
     entry: &TreeEntry,
-) -> Result<(), String> {
+    auth: &Auth,
+    settings: &pull_route::Settings,
+) -> Result<(), DownloadFailure> {
     use std::os::unix::fs::FileExt;
     let final_path = blobs_dir.join(&entry.blob);
     let partial_path = blobs_dir.join(format!("{}.incomplete", entry.blob));
@@ -572,16 +934,29 @@ fn download_one(
     if resume_from >= entry.size {
         resume_from = 0;
     }
-    let mut request = ureq::get(url).set("Accept-Encoding", "identity");
-    if resume_from > 0 {
-        request = request.set("Range", &format!("bytes={resume_from}-"));
+    if resume_from > 0 && auth.file_contains(&partial_path).unwrap_or(true) {
+        return Err(DownloadFailure::HubCredentialBody);
     }
-    let response = request
-        .call()
-        .map_err(|e| format!("the download failed ({e})"))?;
+    let range_header = format!("bytes={resume_from}-");
+    let mut headers: Vec<(&str, &str)> = Vec::new();
+    if resume_from > 0 {
+        headers.push(("Range", range_header.as_str()));
+    }
+    let response =
+        pull_meta::send_with_settings(auth, "GET", url, &headers, Some("identity"), settings)
+            .map_err(|e| match e {
+                pull_meta::Error::HubDenied => DownloadFailure::HubDenied,
+                pull_meta::Error::HubCredentialBody => DownloadFailure::HubCredentialBody,
+                pull_meta::Error::HubCredentialRedirect => DownloadFailure::Message(
+                    "the hub redirected to a URL reflecting the request token".into(),
+                ),
+                other => DownloadFailure::Message(format!("the download failed ({other})")),
+            })?;
     let status = response.status();
     if status != 200 && status != 206 {
-        return Err(format!("the hub answered {status}"));
+        return Err(DownloadFailure::Message(format!(
+            "the hub answered {status}"
+        )));
     }
     let mut restart = false;
     if resume_from > 0 && status != 206 {
@@ -591,13 +966,14 @@ fn download_one(
     }
     // Read access too: a resumed blob feeds its on-disk prefix into the
     // same digest (pull_file.zig:62)
-    let file = fs::OpenOptions::new()
+    let mut file = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(restart)
         .open(&partial_path)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| DownloadFailure::Message(e.to_string()))?;
+    let mut body = auth.body();
     let mut hasher = Sha256::new();
     let check_git = entry.sha256.is_none();
     let mut git = sha1::Sha1::new();
@@ -616,6 +992,18 @@ fn download_one(
                 break;
             }
             hasher.update(&prefix[..read]);
+            if check_git {
+                git.update(&prefix[..read]);
+            }
+            if auth.bearer.is_some() {
+                let safe_len = {
+                    let safe = body
+                        .feed(&prefix[..read])
+                        .map_err(|_| DownloadFailure::HubCredentialBody)?;
+                    safe.len()
+                };
+                body.commit(safe_len);
+            }
             at += read as u64;
         }
     }
@@ -623,52 +1011,80 @@ fn download_one(
     let mut chunk = [0u8; 32 << 10];
     let mut offset = resume_from;
     loop {
-        let n = reader.read(&mut chunk).map_err(|e| e.to_string())?;
+        let n = match reader.read(&mut chunk) {
+            Ok(n) => n,
+            Err(e) => {
+                if is_stall_io(&e) {
+                    pull_route::stalled();
+                    return Err(DownloadFailure::Message("the read timed out".into()));
+                }
+                return Err(DownloadFailure::Message(e.to_string()));
+            }
+        };
         if n == 0 {
             break;
         }
         // A hub body past the manifest size is refused before any byte of it is
         // written (pull_file.zig:123: `if (bytes.len > e.size - offset) return error.SizeMismatch`).
         if n as u64 > entry.size.saturating_sub(offset) {
-            return Err(format!(
+            return Err(DownloadFailure::Message(format!(
                 "size mismatch: expected {} bytes, got more than {}",
                 entry.size,
                 entry.size.saturating_sub(offset)
-            ));
+            )));
         }
         hasher.update(&chunk[..n]);
         if check_git {
             git.update(&chunk[..n]);
         }
-        file.write_all_at(&chunk[..n], offset)
-            .map_err(|e| e.to_string())?;
+        write_guarded(&mut file, &mut body, &chunk[..n], offset).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::InvalidData {
+                DownloadFailure::HubCredentialBody
+            } else {
+                DownloadFailure::Message(e.to_string())
+            }
+        })?;
         offset += n as u64;
     }
     let total = offset;
     if total != entry.size {
-        return Err(format!(
+        return Err(DownloadFailure::Message(format!(
             "size mismatch: expected {} bytes, got {}",
             entry.size, total
-        ));
+        )));
     }
     let digest: [u8; 32] = hasher.finalize().into();
     if let Some(want) = &entry.sha256 {
         if let Some(want) = hex_to_bytes(want) {
             if digest != want {
-                return Err("sha256 mismatch".into());
+                return Err(DownloadFailure::ShaMismatch);
             }
         } else {
-            return Err("the hub's sha256 is not hex".into());
+            return Err(DownloadFailure::Message(
+                "the hub's sha256 is not hex".into(),
+            ));
         }
     } else if let Some(want) = hex_sha1_to_bytes(&entry.blob) {
         if git.finalize()[..] != want[..] {
-            return Err("sha256 mismatch".into());
+            return Err(DownloadFailure::ShaMismatch);
         }
     }
-    file.set_len(total).map_err(|e| e.to_string())?;
+    let tail = {
+        let tail = body
+            .finish()
+            .map_err(|_| DownloadFailure::HubCredentialBody)?;
+        tail.to_vec()
+    };
+    if !tail.is_empty() {
+        file.write_all_at(&tail, total - tail.len() as u64)
+            .map_err(|e| DownloadFailure::Message(e.to_string()))?;
+        body.commit(tail.len());
+    }
+    file.set_len(total)
+        .map_err(|e| DownloadFailure::Message(e.to_string()))?;
     let _ = file.sync_all();
     drop(file);
-    fs::rename(&partial_path, &final_path).map_err(|e| e.to_string())?;
+    fs::rename(&partial_path, &final_path).map_err(|e| DownloadFailure::Message(e.to_string()))?;
     let _ = writeln!(
         out,
         "  {}: {:.2} MiB",
@@ -676,6 +1092,27 @@ fn download_one(
         total as f64 / (1 << 20) as f64
     );
     Ok(())
+}
+
+/// Single-attempt test seam over [`download_once`] with default auth and
+/// route settings. Upstream: `download` (pull_file.zig:36).
+#[cfg(test)]
+fn download_one(
+    url: &str,
+    blobs_dir: &Path,
+    out: &mut dyn Write,
+    entry: &TreeEntry,
+) -> Result<(), String> {
+    let settings = pull_route::Settings::default();
+    download_once(url, blobs_dir, out, entry, &Auth::default(), &settings).map_err(|failure| {
+        match failure {
+            DownloadFailure::HubDenied => "HubDenied".into(),
+            DownloadFailure::HubCredentialBody => "HubCredentialBody".into(),
+            DownloadFailure::Stalled => "Stalled".into(),
+            DownloadFailure::ShaMismatch => "sha256 mismatch".into(),
+            DownloadFailure::Message(message) => message,
+        }
+    })
 }
 
 /// The hub's 40-hex git sha1 as raw bytes (the non-LFS check's own shape).
@@ -994,39 +1431,37 @@ fn relative_path(from: &Path, to: &Path) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn http_get(url: &str) -> Result<String, String> {
-    let mut buf = Vec::new();
-    let mut sink = |chunk: &[u8]| -> Result<(), String> {
-        buf.extend_from_slice(chunk);
-        Ok(())
-    };
-    http_get_into(url, &mut sink)?;
-    String::from_utf8(buf).map_err(|_| "the hub's reply is not UTF-8".into())
-}
-
-fn http_get_into(url: &str, sink: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
-    let response = ureq::get(url).call().map_err(|e| e.to_string())?;
-    let mut reader = response.into_reader();
-    let mut buffer = [0u8; 256 << 10];
-    loop {
-        let n = reader.read(&mut buffer).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        sink(&buffer[..n])?;
-    }
-    Ok(())
-}
-
 fn refs_error(e: RefsError) -> PullError {
     err(format!("refs: {e}"))
 }
 
 /// Checks config and inference admission before any weight or snapshot
 /// mutation. Upstream: `pull.zig:207  pub fn admitConfig`.
+#[allow(dead_code)] // public wrapper exercised by tests; the live path carries `Auth`
 pub fn admit_config(
     out: &mut dyn Write,
     err_out: &mut dyn Write,
+    repo: &str,
+    config_bytes: &[u8],
+    admission: Admission,
+) -> bool {
+    admit_config_with_auth(
+        out,
+        err_out,
+        &Auth::default(),
+        repo,
+        config_bytes,
+        admission,
+    )
+}
+
+/// [`admit_config`] with the pull's authenticated string containment.
+///
+/// Upstream: `admitConfig` takes `Auth` (pull.zig:207).
+pub fn admit_config_with_auth(
+    out: &mut dyn Write,
+    err_out: &mut dyn Write,
+    auth: &Auth,
     repo: &str,
     config_bytes: &[u8],
     admission: Admission,
@@ -1054,7 +1489,7 @@ pub fn admit_config(
         let _ = writeln!(
             out,
             "{repo}: conversion source ({})",
-            safe_model_type(&model_type)
+            pull_security_host::safe_model_type(&model_type, auth)
         );
         return true;
     }
@@ -1062,7 +1497,7 @@ pub fn admit_config(
         let _ = writeln!(
             out,
             "{repo}: DFlash2 drafter ({}), for serve --drafter",
-            safe_model_type(&model_type)
+            pull_security_host::safe_model_type(&model_type, auth)
         );
         return true;
     }
@@ -1070,15 +1505,15 @@ pub fn admit_config(
         let _ = writeln!(
             out,
             "{repo}: {} ({})",
-            family.title,
-            safe_model_type(&model_type)
+            pull_security_host::safe_title(family.title, auth),
+            pull_security_host::safe_model_type(&model_type, auth)
         );
         true
     } else {
         let _ = writeln!(
             err_out,
             "{repo}: no registered Zig family serves model_type {}; the 0.6 line may: tensorfold@0.6",
-            safe_model_type(&model_type)
+            pull_security_host::safe_model_type(&model_type, auth)
         );
         false
     }
@@ -1132,22 +1567,26 @@ pub fn publish_refs(refs: &Path, revision: &str, sha: &str) -> Result<(), RefsEr
     Ok(())
 }
 
-/// Server-controlled model text made safe for output. Upstream:
-/// `safeModelType` (pull.zig:421), without the auth redaction (this CLI has no
-/// credential-bearing path yet).
-fn safe_model_type(text: &str) -> String {
-    if text.bytes().all(|ch| ch > 0x20 && ch < 0x7f) {
-        text.to_string()
-    } else {
-        "[unprintable model_type]".to_string()
-    }
-}
-
 /// Admits a hub tree's model_index.json and every subcomponent it names before
 /// any weight moves. Upstream: `admitPipelineIndex` (pull.zig:229).
+#[allow(dead_code)] // public wrapper exercised by tests; the live path carries `Auth`
 pub fn admit_pipeline_index<P: AsRef<str>>(
     out: &mut dyn Write,
     err_out: &mut dyn Write,
+    repo: &str,
+    bytes: &[u8],
+    paths: &[P],
+) -> bool {
+    admit_pipeline_index_with_auth(out, err_out, &Auth::default(), repo, bytes, paths)
+}
+
+/// [`admit_pipeline_index`] with the pull's authenticated containment.
+///
+/// Upstream: `admitPipelineIndex` takes `Auth` (pull.zig:229).
+pub fn admit_pipeline_index_with_auth<P: AsRef<str>>(
+    out: &mut dyn Write,
+    err_out: &mut dyn Write,
+    auth: &Auth,
     repo: &str,
     bytes: &[u8],
     paths: &[P],
@@ -1159,14 +1598,19 @@ pub fn admit_pipeline_index<P: AsRef<str>>(
                 out,
                 "{}: {} ({} Diffusers pipeline, {})",
                 repo,
-                safe_model_type(&admitted.class_name),
+                pull_security_host::safe_model_type(&admitted.class_name, auth),
                 admitted.spec.kind.tag_name(),
                 admitted.spec.backend_note
             );
             true
         }
         Err(_) => {
-            let _ = writeln!(err_out, "{}: {}", repo, problem);
+            let _ = writeln!(
+                err_out,
+                "{}: {}",
+                repo,
+                pull_security_host::safe_problem(&problem, auth)
+            );
             false
         }
     }
