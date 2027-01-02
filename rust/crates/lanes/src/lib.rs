@@ -567,3 +567,9 @@ mod stream_guard_walks;
 mod cache_salt_disk_walks;
 #[cfg(test)]
 mod learned_index_orphan_walks;
+#[cfg(test)]
+mod prompt_radix_groups_walks;
+#[cfg(test)]
+mod kv_prompts_why_walks;
+#[cfg(test)]
+mod kv_pool_tail_walks;
