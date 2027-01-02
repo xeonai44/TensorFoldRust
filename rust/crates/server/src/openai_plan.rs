@@ -46,6 +46,14 @@ pub struct Plan {
     pub tools: Vec<Value>,
     /// The request's resolved `fields` thinking switch/effort for the renderer.
     pub thinking: crate::fields::Thinking,
+    /// The handover scope the request's id and token reach (0: shared cache).
+    ///
+    /// Upstream: `input.scope` (openai.zig:173).
+    pub scope: u64,
+    /// A continued final message (continue_final_message / Messages prefill).
+    ///
+    /// Upstream: `input.prefill` (openai.zig:138).
+    pub prefill: bool,
     /// `type: "function"`-style helper unavailable here: set by the caller when
     /// a route names the grammar field (`openai.Input.format`).
     pub format: Option<String>,
@@ -218,7 +226,27 @@ pub fn plan(
     {
         fields["hidden_tools"] = arr.clone();
     }
-    let _ = prefill;
+    // The handover scope the request runs in (#2349, openai.zig:173): checked
+    // before the streamed-progress and cache-salt stage, as upstream orders it.
+    let scope = if let Some(hv) = body.get("handover") {
+        let now_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as i128)
+            .unwrap_or(0);
+        match crate::handover_routes::scope_of(&state.handovers, state.config.handover, hv, now_ns)
+        {
+            Ok(scope) => scope,
+            Err(problem) => {
+                return Err(Refused::handover(
+                    problem.status,
+                    problem.code,
+                    problem.message,
+                ));
+            }
+        }
+    } else {
+        0
+    };
     let stream = body.get("stream").is_some_and(crate::pyrepr::truthy);
     if stream
         && body
@@ -274,6 +302,8 @@ pub fn plan(
         messages: Value::Array(resolved),
         tools: active_tools,
         thinking,
+        scope,
+        prefill,
         format: format.map(str::to_string),
     })
 }
@@ -290,5 +320,82 @@ pub fn refusal_status(refused: &Refused) -> u16 {
         500
     } else {
         refused.status()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn now_ns() -> i128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as i128)
+            .unwrap_or(0)
+    }
+
+    fn chat_body(handover: Value) -> Value {
+        json!({
+            "model": "m",
+            "max_tokens": 4,
+            "messages": [{"role": "user", "content": "x"}],
+            "handover": handover,
+        })
+    }
+
+    /// Port-added: the plan resolves the handover scope after the thinking
+    /// fields and before the streamed-progress stage (openai.zig:173), refuses
+    /// an unknown pair with the handover status and code, and ignores the
+    /// field when --handover is off (`handover_routes.zig:42 scopeOf`).
+    #[test]
+    fn plan_checks_the_handover_scope_when_enabled() {
+        let mut config = crate::Config::new("m".into());
+        config.handover = false;
+        let off = crate::AppState::new(config);
+        let invalid = json!({"id": "bad", "token": "bad"});
+        let off_plan = super::plan(&off, true, &chat_body(invalid.clone()), None, false).unwrap();
+        assert_eq!(off_plan.scope, 0, "handover off ignores the field");
+
+        let mut config = crate::Config::new("m".into());
+        config.handover = true;
+        let on = crate::AppState::new(config);
+        let unknown = json!({
+            "id": "00112233445566778899aabbccddeeff",
+            "token": "a".repeat(64),
+        });
+        let refused = super::plan(&on, true, &chat_body(unknown), None, false).unwrap_err();
+        assert_eq!(refused.status(), 404);
+        assert_eq!(refused.code.as_deref(), Some("handover_not_found"));
+        assert_eq!(
+            refused.message,
+            "this handover's id and token reach no scope here"
+        );
+        let body = crate::errors::error_body(&refused, "messages");
+        assert_eq!(body["type"], json!("invalid_request_error"));
+        assert_eq!(body["code"], json!("handover_not_found"));
+
+        let made = on.handovers.make(now_ns());
+        let mut wrong = made;
+        wrong.token[0] ^= 1;
+        let denied = super::plan(
+            &on,
+            true,
+            &chat_body(json!({
+                "id": crate::handover::hex(&made.id),
+                "token": crate::handover::hex(&wrong.token),
+            })),
+            None,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(denied.status(), 403);
+        assert_eq!(denied.code.as_deref(), Some("handover_denied"));
+        let valid = json!({
+            "id": crate::handover::hex(&made.id),
+            "token": crate::handover::hex(&made.token),
+        });
+        let on_plan = super::plan(&on, true, &chat_body(valid), None, false).unwrap();
+        assert_eq!(on_plan.scope, made.scope);
     }
 }

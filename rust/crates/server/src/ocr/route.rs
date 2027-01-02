@@ -217,6 +217,8 @@ pub fn send_openai(status: u16, kind: crate::errors::Kind, message: &str) -> Res
     let refused = crate::errors::Refused {
         kind,
         message: message.to_string(),
+        code: None,
+        handover_status: None,
     };
     let body = crate::errors::wrap_error(crate::errors::error_body(&refused, "body"));
     json_response(status, &serde_json::to_string(&body).unwrap_or_else(|_| {

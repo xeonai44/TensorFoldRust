@@ -188,6 +188,8 @@ pub fn admit_count(
                         budget.pdf_pages_used.saturating_add(*n),
                         budget.pdf_pages_used.saturating_add(total)
                     ),
+                    code: None,
+                    handover_status: None,
                 });
             }
         }
@@ -205,6 +207,8 @@ pub fn admit_count(
                         message: format!(
                             "page {i} is out of range; the document has {total} pages"
                         ),
+                        code: None,
+                        handover_status: None,
                     });
                 }
             }
@@ -221,6 +225,8 @@ pub fn admit_count(
                 caps.max_images,
                 budget.images_used.saturating_add(count)
             ),
+            code: None,
+            handover_status: None,
         });
     }
     Ok(count)
@@ -248,6 +254,8 @@ pub fn check_page(caps: Caps, budget: &Budget, px: u64, len: usize) -> Result<()
                 "the request's images exceed the {}-megapixel limit",
                 caps.request_pixels >> 20
             ),
+            code: None,
+            handover_status: None,
         });
     }
     if len > caps.page_bytes {
@@ -257,6 +265,8 @@ pub fn check_page(caps: Caps, budget: &Budget, px: u64, len: usize) -> Result<()
                 "rendered PDF page exceeds the {} MB image byte limit",
                 caps.page_bytes >> 20
             ),
+            code: None,
+            handover_status: None,
         });
     }
     if budget.encoded_bytes.saturating_add(len.max(1)) > caps.request_bytes {
@@ -266,6 +276,8 @@ pub fn check_page(caps: Caps, budget: &Budget, px: u64, len: usize) -> Result<()
                 "the request's images exceed {} MB encoded",
                 caps.request_bytes >> 20
             ),
+            code: None,
+            handover_status: None,
         });
     }
     Ok(())

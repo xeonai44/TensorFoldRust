@@ -209,6 +209,7 @@ pub mod image_progress_queue;
 pub mod image_progress_wire;
 pub mod prompt_list;
 pub mod openai_plan;
+pub mod openai_calls;
 pub mod choices;
 pub mod witness;
 pub mod witness_parts;
@@ -367,6 +368,11 @@ pub struct Config {
     /// --cache-salt-per-key: the matched API key salts each request's prompt cache
     /// (upstream `server_config.zig:58`).
     pub cache_salt_per_key: bool,
+    /// --handover: chat requests may name a handover scope (`openai.zig:173`).
+    pub handover: bool,
+    /// Seconds of silence before an SSE stream sends a keepalive (upstream
+    /// `server_config.zig:15`, default 15).
+    pub sse_keepalive_s: f64,
     /// Enables the fixed-panel drift gate and supplied recall sets.
     pub slide_drift_gate: bool,
     /// Enables Folded Memory / pocket usage features (upstream slide_forget).
@@ -468,6 +474,8 @@ impl Config {
             identity_device: String::new(),
             prompt_seed: false,
             cache_salt_per_key: false,
+            handover: false,
+            sse_keepalive_s: 15.0,
             slide_drift_gate: false,
             slide_forget: false,
             slide_forget_fail: 0,

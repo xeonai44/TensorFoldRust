@@ -85,6 +85,8 @@ pub fn plan_failure(id: &str, refused: &Refused, out_of_memory: bool) -> Prepare
         Refused {
             kind: refused.kind,
             message: "out of memory".to_string(),
+            code: None,
+            handover_status: None,
         }
     } else {
         refused.clone()

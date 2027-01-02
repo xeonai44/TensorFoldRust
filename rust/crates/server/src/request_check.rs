@@ -87,7 +87,7 @@ pub fn check(state: &AppState, is_chat: bool, raw: &Value) -> Verdict {
         return Verdict::Unchecked(UNCHECKED_CORTHEON.to_string());
     }
     let prepared = if is_chat {
-        crate::chat::prepare_for_check(state, raw)
+        crate::chat::prepare_from_plan_for_check(state, raw, &plan)
     } else {
         crate::chat::prepare_completion_for_check(state, raw)
     };

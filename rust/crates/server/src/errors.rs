@@ -38,6 +38,10 @@ pub const CONTEXT_LIMIT: &str = "This server's maximum context length is";
 pub struct Refused {
     pub kind: Kind,
     pub message: String,
+    /// A retryable refusal's bounded wait code, or a handover refusal's code.
+    pub code: Option<String>,
+    /// A handover refusal's own HTTP status (403, 404, 409, 422), beside its code.
+    pub handover_status: Option<u16>,
 }
 
 impl Refused {
@@ -46,6 +50,8 @@ impl Refused {
         Refused {
             kind: Kind::Request,
             message: message.into(),
+            code: None,
+            handover_status: None,
         }
     }
 
@@ -54,6 +60,8 @@ impl Refused {
         Refused {
             kind: Kind::ContextLength,
             message: message.into(),
+            code: None,
+            handover_status: None,
         }
     }
 
@@ -62,6 +70,8 @@ impl Refused {
         Refused {
             kind: Kind::Capacity,
             message: message.into(),
+            code: None,
+            handover_status: None,
         }
     }
 
@@ -70,6 +80,8 @@ impl Refused {
         Refused {
             kind: Kind::Unimplemented,
             message: message.into(),
+            code: None,
+            handover_status: None,
         }
     }
 
@@ -78,6 +90,8 @@ impl Refused {
         Refused {
             kind: Kind::Server,
             message: message.into(),
+            code: None,
+            handover_status: None,
         }
     }
 
@@ -86,11 +100,29 @@ impl Refused {
         Refused {
             kind: Kind::Other,
             message: message.into(),
+            code: None,
+            handover_status: None,
+        }
+    }
+
+    /// A handover refused with its documented status and code (#2349).
+    ///
+    /// Upstream: `handover` (errors.zig:67).
+    #[must_use]
+    pub fn handover(status: u16, code: impl Into<String>, message: impl Into<String>) -> Refused {
+        Refused {
+            kind: Kind::Request,
+            message: message.into(),
+            code: Some(code.into()),
+            handover_status: Some(status),
         }
     }
 
     /// Upstream: `status` (errors.zig:46).
     pub fn status(&self) -> u16 {
+        if let Some(status) = self.handover_status {
+            return status;
+        }
         match self.kind {
             Kind::Unimplemented => 501,
             Kind::Capacity => 503,
@@ -120,6 +152,8 @@ pub fn error_body(refused: &Refused, param: &str) -> Value {
     if refused.kind == Kind::ContextLength {
         o.insert("param".into(), json!(param));
         o.insert("code".into(), json!("context_length_exceeded"));
+    } else if let Some(code) = &refused.code {
+        o.insert("code".into(), json!(code));
     }
     Value::Object(o)
 }
@@ -163,6 +197,8 @@ mod tests {
         let r = Refused {
             kind: Kind::Server,
             message: "the reply failed".into(),
+            code: None,
+            handover_status: None,
         };
         assert_eq!(r.status(), 500);
         assert_eq!(error_body(&r, "messages"), json!({"message": "the reply failed"}));

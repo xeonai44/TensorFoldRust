@@ -139,6 +139,8 @@ fn refused(kind: Kind, message: impl Into<String>) -> Error {
     Error::Refused(Refused {
         kind,
         message: message.into(),
+        code: None,
+        handover_status: None,
     })
 }
 
@@ -586,6 +588,8 @@ pub fn parse_child_reply(
             Err(Error::Refused(Refused {
                 kind,
                 message: String::from_utf8_lossy(&frame[6..6 + len]).into_owned(),
+                code: None,
+                handover_status: None,
             }))
         }
         2 => Err(Error::OutOfMemory),
