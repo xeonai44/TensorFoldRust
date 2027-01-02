@@ -6,6 +6,7 @@
 //! helpers). The port's `Config` remains the 2B admission.
 
 use serde_json::{Map, Value};
+use tensorfold_core::qwen35_layers as layers;
 use tensorfold_core::qwen35_rules as rules;
 use tensorfold_core::rope_config;
 
@@ -24,6 +25,14 @@ pub enum Error {
     InvalidMoe,
     InvalidRotary,
     Json,
+    UnsupportedActivation,
+    UnsupportedAttentionGate,
+    UnsupportedStateType,
+    BadTiedHead,
+    BadLayerTypes,
+    UnsupportedLayerTypes,
+    BadFullAttentionInterval,
+    LayerTypesContradictFullAttentionInterval,
 }
 
 impl std::fmt::Display for Error {
@@ -35,6 +44,16 @@ impl std::fmt::Display for Error {
             Error::InvalidMoe => "InvalidMoe",
             Error::InvalidRotary => "InvalidRotary",
             Error::Json => "Json",
+            Error::UnsupportedActivation => "UnsupportedActivation",
+            Error::UnsupportedAttentionGate => "UnsupportedAttentionGate",
+            Error::UnsupportedStateType => "UnsupportedStateType",
+            Error::BadTiedHead => "BadTiedHead",
+            Error::BadLayerTypes => "BadLayerTypes",
+            Error::UnsupportedLayerTypes => "UnsupportedLayerTypes",
+            Error::BadFullAttentionInterval => "BadFullAttentionInterval",
+            Error::LayerTypesContradictFullAttentionInterval => {
+                "LayerTypesContradictFullAttentionInterval"
+            }
         })
     }
 }
@@ -42,14 +61,41 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl From<rules::Error> for Error {
-    fn from(_: rules::Error) -> Self {
-        Error::UnsupportedModel
+    fn from(e: rules::Error) -> Self {
+        match e {
+            rules::Error::UnsupportedActivation => Error::UnsupportedActivation,
+            rules::Error::UnsupportedAttentionGate => Error::UnsupportedAttentionGate,
+            rules::Error::UnsupportedStateType => Error::UnsupportedStateType,
+            rules::Error::BadTiedHead => Error::BadTiedHead,
+        }
+    }
+}
+
+impl From<layers::Error> for Error {
+    fn from(e: layers::Error) -> Self {
+        match e {
+            layers::Error::BadLayerTypes => Error::BadLayerTypes,
+            layers::Error::UnsupportedLayerTypes => Error::UnsupportedLayerTypes,
+            layers::Error::BadFullAttentionInterval => Error::BadFullAttentionInterval,
+            layers::Error::LayerTypesContradictFullAttentionInterval => {
+                Error::LayerTypesContradictFullAttentionInterval
+            }
+        }
     }
 }
 
 impl From<checks::Error> for Error {
-    fn from(_: checks::Error) -> Self {
-        Error::InvalidConfig
+    fn from(e: checks::Error) -> Self {
+        match e {
+            checks::Error::InvalidConfig
+            | checks::Error::ZeroHeadCount
+            | checks::Error::BadEos
+            | checks::Error::TooManyEos
+            | checks::Error::MissingEos => Error::InvalidConfig,
+            checks::Error::InvalidRotary => Error::InvalidRotary,
+            checks::Error::Rules(e) => Error::from(e),
+            checks::Error::Layers(e) => Error::from(e),
+        }
     }
 }
 
@@ -416,5 +462,168 @@ mod tests {
             serde_json::json!({"rope_theta": 10000000, "partial_rotary_factor": 0.0}),
         );
         assert_eq!(geometry(&odd, 4, 64).err(), Some(Error::InvalidRotary));
+    }
+
+    const TOP_LEVEL: &str = r#"{"model_type": "qwen3_5_moe",
+ "hidden_size": 2048, "num_hidden_layers": 4, "num_attention_heads": 16, "num_key_value_heads": 2,
+ "linear_num_key_heads": 16, "linear_num_value_heads": 32, "linear_key_head_dim": 128,
+ "linear_value_head_dim": 128, "linear_conv_kernel_dim": 4, "vocab_size": 1000, "rope_theta": 5000000,
+ "partial_rotary_factor": 0.5, "num_experts": 256, "num_experts_per_tok": 8,
+ "moe_intermediate_size": 512, "shared_expert_intermediate_size": 512}"#;
+
+    /// Mirrors `config.zig:472` test "a top-level config, the partial rotary default and the MoE fields".
+    #[test]
+    fn a_top_level_config_the_partial_rotary_default_and_moe_fields() {
+        let doc = declared(TOP_LEVEL.as_bytes()).unwrap();
+        let tower = text_tower(&doc).unwrap();
+        let s = geometry(&tower, 8, 64).unwrap();
+        assert!(!is_tied(&doc, &tower).unwrap());
+        assert_eq!(128, s.head_dim);
+        assert_eq!(64, s.rotary_dim);
+        assert_eq!(5_000_000.0, s.rope_theta);
+        assert_eq!(256, s.experts);
+        assert_eq!(8, s.top_k);
+        assert_eq!(512, s.moe_width);
+        assert_eq!(512, s.shared_width);
+        assert_eq!(0, s.intermediate);
+        assert!(s.full(3) && !s.full(0) && !s.full(2));
+    }
+
+    /// Mirrors `config.zig:498` test "HIP's tied head: text_config's key, else the root's, untied when absent; a disagreement or a non-flag refused".
+    #[test]
+    fn hips_tied_head_text_config_root_or_absent_and_refusals() {
+        let cases: [(&str, &str, Option<bool>); 10] = [
+            ("", "", Some(false)),
+            ("", "\"tie_word_embeddings\": true, ", Some(true)),
+            ("", "\"tie_word_embeddings\": false, ", Some(false)),
+            ("\"tie_word_embeddings\": true, ", "", Some(true)),
+            (
+                "\"tie_word_embeddings\": true, ",
+                "\"tie_word_embeddings\": true, ",
+                Some(true),
+            ),
+            (
+                "\"tie_word_embeddings\": false, ",
+                "\"tie_word_embeddings\": true, ",
+                None,
+            ),
+            (
+                "\"tie_word_embeddings\": true, ",
+                "\"tie_word_embeddings\": false, ",
+                None,
+            ),
+            ("", "\"tie_word_embeddings\": 1, ", Some(true)),
+            ("", "\"tie_word_embeddings\": \"yes\", ", None),
+            ("\"tie_word_embeddings\": null, ", "", None),
+        ];
+        let body_start = SAMPLE.find("\"hidden_size\"").unwrap();
+        let body = &SAMPLE[body_start..];
+        for (root, inner, want) in cases {
+            let text =
+                format!("{{\"model_type\": \"qwen3_5\", {root}\"text_config\": {{{inner}{body}");
+            let got = declared(text.as_bytes()).and_then(|doc| {
+                let tower = text_tower(&doc)?;
+                is_tied(&doc, &tower)
+            });
+            match want {
+                Some(want) => assert_eq!(got, Ok(want), "{text}"),
+                None => assert_eq!(got, Err(Error::BadTiedHead), "{text}"),
+            }
+        }
+    }
+
+    /// Mirrors `config.zig:526` test "the geometry refuses what the kernels do not compute and sizes past 32 bits".
+    #[test]
+    fn the_geometry_refuses_what_the_kernels_do_not_compute_and_past_32_bits() {
+        let cases: [(&str, &str, Error); 8] = [
+            (
+                "\"rms_norm_eps\"",
+                "\"hidden_act\": \"gelu\", \"rms_norm_eps\"",
+                Error::UnsupportedActivation,
+            ),
+            (
+                "\"rms_norm_eps\"",
+                "\"output_gate_type\": \"sigmoid\", \"rms_norm_eps\"",
+                Error::UnsupportedAttentionGate,
+            ),
+            (
+                "\"rms_norm_eps\"",
+                "\"mamba_ssm_dtype\": \"bfloat16\", \"rms_norm_eps\"",
+                Error::UnsupportedStateType,
+            ),
+            (
+                "\"vocab_size\": 248320",
+                "\"vocab_size\": 1048576",
+                Error::InvalidConfig,
+            ),
+            (
+                "\"rope_theta\": 10000000,",
+                "\"rope_type\": \"yarn\", \"factor\": 4.0, \"rope_theta\": 10000000,",
+                Error::InvalidRotary,
+            ),
+            (
+                "\"rope_theta\": 10000000,",
+                "\"type\": \"yarn\", \"rope_theta\": 10000000,",
+                Error::InvalidRotary,
+            ),
+            (
+                "\"rms_norm_eps\"",
+                "\"rope_scaling\": {\"type\": \"yarn\", \"factor\": 4.0}, \"rms_norm_eps\"",
+                Error::InvalidRotary,
+            ),
+            (
+                "\"rms_norm_eps\"",
+                "\"max_position_embeddings\": 1048576, \"rms_norm_eps\"",
+                Error::InvalidConfig,
+            ),
+        ];
+        for (from, to, want) in cases {
+            let text = SAMPLE.replacen(from, to, 1);
+            assert_ne!(text, SAMPLE, "{from}");
+            let tower = text_tower(&declared(text.as_bytes()).unwrap()).unwrap();
+            assert_eq!(geometry(&tower, 4, 64).err(), Some(want), "{to}");
+        }
+    }
+
+    /// Mirrors `config.zig:548` test "the Python loader's refusals".
+    #[test]
+    fn the_python_loaders_refusals() {
+        let wrong = SAMPLE.replacen("\"qwen3_5\"", "\"llama\"", 1);
+        assert_ne!(wrong, SAMPLE);
+        assert_eq!(
+            declared(wrong.as_bytes()).err(),
+            Some(Error::UnsupportedModel)
+        );
+        let mixed = SAMPLE.replacen("\"full_attention\"],", "\"linear_attention\"],", 1);
+        assert_ne!(mixed, SAMPLE);
+        let tower = text_tower(&declared(mixed.as_bytes()).unwrap()).unwrap();
+        assert_eq!(
+            geometry(&tower, 4, 64).err(),
+            Some(Error::LayerTypesContradictFullAttentionInterval)
+        );
+        let unset = mixed.replacen(
+            "\"full_attention_interval\": 4,",
+            "\"full_attention_interval\": null,",
+            1,
+        );
+        assert_ne!(unset, mixed);
+        let tower = text_tower(&declared(unset.as_bytes()).unwrap()).unwrap();
+        let s = geometry(&tower, 4, 64).unwrap();
+        assert!(s.full(3) && !s.full(7));
+        let types = SAMPLE.replacen("\"full_attention\"],", "\"sliding_attention\"],", 1);
+        assert_ne!(types, SAMPLE);
+        let tower = text_tower(&declared(types.as_bytes()).unwrap()).unwrap();
+        assert_eq!(
+            geometry(&tower, 4, 64).err(),
+            Some(Error::UnsupportedLayerTypes)
+        );
+        let moe = SAMPLE.replacen(
+            "\"vocab_size\"",
+            "\"num_experts\": 8, \"num_experts_per_tok\": 9, \"vocab_size\"",
+            1,
+        );
+        assert_ne!(moe, SAMPLE);
+        let tower = text_tower(&declared(moe.as_bytes()).unwrap()).unwrap();
+        assert_eq!(geometry(&tower, 4, 64).err(), Some(Error::InvalidMoe));
     }
 }

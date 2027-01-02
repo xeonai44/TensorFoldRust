@@ -86,7 +86,6 @@ fn expect_bool(
     Ok(())
 }
 
-
 fn quantization(v: &Value) -> Result<(), crate::Error> {
     let o = object(v)?;
     if integer(o, "bits")? != 4 || integer(o, "group_size")? != GROUP {
@@ -120,11 +119,8 @@ pub fn parse(bytes: &[u8]) -> Result<Config, crate::Error> {
         tensorfold_core::qwen35_rules::Backend::Metal2b,
     )
     .map_err(|_| crate::Error::BadQwenConfig)?;
-    tensorfold_core::qwen35_rules::check(
-        text,
-        tensorfold_core::qwen35_rules::Backend::Metal2b,
-    )
-    .map_err(|_| crate::Error::UnsupportedQwenConfig)?;
+    tensorfold_core::qwen35_rules::check(text, tensorfold_core::qwen35_rules::Backend::Metal2b)
+        .map_err(|_| crate::Error::UnsupportedQwenConfig)?;
     expect_bool(text, "attention_bias", false)?;
     expect_bool(text, "attn_output_gate", true)?;
     expect_string(text, "hidden_act", "silu")?;
@@ -200,7 +196,8 @@ pub fn parse(bytes: &[u8]) -> Result<Config, crate::Error> {
 impl Config {
     /// Upstream: `Config.read` (config.zig:25) — read `dir`'s config.json.
     pub fn read(dir: &std::path::Path) -> Result<Config, crate::Error> {
-        let bytes = std::fs::read(dir.join("config.json")).map_err(|_| crate::Error::BadQwenConfig)?;
+        let bytes =
+            std::fs::read(dir.join("config.json")).map_err(|_| crate::Error::BadQwenConfig)?;
         parse(&bytes)
     }
 }
@@ -306,13 +303,41 @@ mod tests {
         let parsed: Value = serde_json::from_str(FIXTURE).unwrap();
         let compact = serde_json::to_string(&parsed).unwrap();
         let changes: &[(&str, &str, crate::Error)] = &[
-            ("\"hidden_size\":2048", "\"hidden_size\":1024", crate::Error::UnsupportedQwenGeometry),
-            ("\"bits\":4", "\"bits\":8", crate::Error::UnsupportedQwenQuantization),
-            ("\"group_size\":64", "\"group_size\":32", crate::Error::UnsupportedQwenQuantization),
-            ("\"mode\":\"affine\"", "\"mode\":\"mxfp4\"", crate::Error::UnsupportedQwenQuantization),
-            ("\"rope_theta\":10000000", "\"rope_theta\":100000", crate::Error::UnsupportedQwenRotary),
-            ("\"mrope_section\":[11,11,10]", "\"mrope_section\":[16,8,8]", crate::Error::UnsupportedQwenRotary),
-            ("\"max_position_embeddings\":262144", "\"max_position_embeddings\":524288", crate::Error::UnsupportedQwenConfig),
+            (
+                "\"hidden_size\":2048",
+                "\"hidden_size\":1024",
+                crate::Error::UnsupportedQwenGeometry,
+            ),
+            (
+                "\"bits\":4",
+                "\"bits\":8",
+                crate::Error::UnsupportedQwenQuantization,
+            ),
+            (
+                "\"group_size\":64",
+                "\"group_size\":32",
+                crate::Error::UnsupportedQwenQuantization,
+            ),
+            (
+                "\"mode\":\"affine\"",
+                "\"mode\":\"mxfp4\"",
+                crate::Error::UnsupportedQwenQuantization,
+            ),
+            (
+                "\"rope_theta\":10000000",
+                "\"rope_theta\":100000",
+                crate::Error::UnsupportedQwenRotary,
+            ),
+            (
+                "\"mrope_section\":[11,11,10]",
+                "\"mrope_section\":[16,8,8]",
+                crate::Error::UnsupportedQwenRotary,
+            ),
+            (
+                "\"max_position_embeddings\":262144",
+                "\"max_position_embeddings\":524288",
+                crate::Error::UnsupportedQwenConfig,
+            ),
         ];
         for (good, bad, err) in changes {
             let target = compact.replace(good, bad);
@@ -329,13 +354,19 @@ mod tests {
     fn admits_untied_heads_and_refuses_a_tiedness_disagreement() {
         // Both declarations flipped: the language config and the root-level copy
         // agree on untied.
-        let untied = FIXTURE.replace("\"tie_word_embeddings\": true", "\"tie_word_embeddings\": false");
+        let untied = FIXTURE.replace(
+            "\"tie_word_embeddings\": true",
+            "\"tie_word_embeddings\": false",
+        );
         let config = parse(untied.as_bytes()).unwrap();
         assert!(!config.tied);
         assert_eq!(config.context, 262144);
         // Only the root flipped: text_config keeps the tie, the root disagrees ->
         // malformed export.
-        let mismatch = FIXTURE.replace("\"tie_word_embeddings\": true\n}", "\"tie_word_embeddings\": false\n}");
+        let mismatch = FIXTURE.replace(
+            "\"tie_word_embeddings\": true\n}",
+            "\"tie_word_embeddings\": false\n}",
+        );
         assert_eq!(
             parse(mismatch.as_bytes()).unwrap_err(),
             crate::Error::BadQwenConfig
@@ -351,5 +382,30 @@ mod tests {
         assert!(!linear(3));
         assert!(!linear(23));
         assert!(linear(22));
+    }
+
+    /// Mirrors config.zig:571 "Metal 2B format scope: the geometry takes only
+    /// affine q4g64 from the family union".
+    #[test]
+    fn metal_2b_format_scope_takes_only_affine_q4g64() {
+        let parsed: Value = serde_json::from_str(FIXTURE).unwrap();
+        let compact = serde_json::to_string(&parsed).unwrap();
+        assert_eq!(2, compact.matches("\"bits\":4").count());
+        assert_eq!(2, compact.matches("\"group_size\":64").count());
+        for bits in [2u8, 3, 4, 5, 6, 8] {
+            for g in [32u16, 64, 128] {
+                let widened = compact.replace("\"bits\":4", &format!("\"bits\":{bits}"));
+                let changed = widened.replace("\"group_size\":64", &format!("\"group_size\":{g}"));
+                if bits == 4 && g == 64 {
+                    parse(changed.as_bytes()).unwrap();
+                } else {
+                    assert_eq!(
+                        parse(changed.as_bytes()).unwrap_err(),
+                        crate::Error::UnsupportedQwenQuantization,
+                        "bits {bits} group {g}"
+                    );
+                }
+            }
+        }
     }
 }

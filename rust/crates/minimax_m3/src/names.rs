@@ -556,4 +556,13 @@ mod tests {
             unfold(EXL3_FOLD, "minimax-m3-exl3").expect("exl3")
         );
     }
+
+    /// Mirrors `names.zig:178` "the stems give both trees' full paths".
+    #[test]
+    fn the_stems_give_both_trees_full_paths() {
+        assert_eq!(
+            "language_model.model.layers.4.block_sparse_moe.experts.9.w3",
+            expert_exl3(4, 9, "w3")
+        );
+    }
 }
