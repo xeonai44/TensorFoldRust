@@ -21,6 +21,7 @@ pub mod learner;
 pub mod lesson_examples;
 pub mod lesson_route;
 pub mod memory;
+pub mod memory_controller;
 pub mod neuron;
 pub mod pocket;
 pub mod pocket_audit;
