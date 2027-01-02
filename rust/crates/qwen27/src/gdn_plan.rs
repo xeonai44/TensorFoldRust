@@ -6,6 +6,7 @@
 
 use crate::gdn_contract::{Keep, Params, Segment, Shape};
 use crate::state::Window;
+use tensorfold_core::tree_slots::{self, Step};
 
 /// The most rows a frame takes (upstream gpu_frame.zig:10 max_rows).
 pub const MAX_ROWS: usize = 2048;
@@ -20,6 +21,8 @@ pub enum PlanError {
     BadGdnPool,
     BadGdnPoolIndex,
     BadGdnPoolPlan,
+    BadSlotPlan,
+    BadSlotParents,
 }
 
 impl std::fmt::Display for PlanError {
@@ -31,6 +34,8 @@ impl std::fmt::Display for PlanError {
             PlanError::BadGdnPool => "bad GDN pool",
             PlanError::BadGdnPoolIndex => "bad GDN pool index",
             PlanError::BadGdnPoolPlan => "bad GDN pool plan",
+            PlanError::BadSlotPlan => "bad slot plan",
+            PlanError::BadSlotParents => "bad slot parents",
         };
         write!(f, "{text}")
     }
@@ -54,19 +59,41 @@ pub struct Plan {
     pub segments: Vec<Segment>,
     pub keeps: Vec<Keep>,
     pub kept_rows: Vec<u32>,
+    /// One depth-first register schedule a row, or default steps when the
+    /// compact assignment overflowed.
+    pub slot_steps: Vec<Step>,
+    /// The slot steps as the column scan reads them.
+    pub flows: Vec<u32>,
+    /// Every window is one tree, so `flows` holds its steps.
+    pub flowing: bool,
+    /// Every window fit its slot limit and `slot_steps` is a schedule.
+    pub compact: bool,
+    /// The most register slots any window's schedule holds live.
+    pub slot_peak: usize,
 }
 
 impl Plan {
     /// The flatten: parents, conv windows (local before the segment's
-    /// first, absolute after), row slots, the segments and keeps, and the
-    /// kept rows' global indices (upstream gdn_plan.zig:10  init).
+    /// first, absolute after), row slots, the segments and keeps, the kept
+    /// rows' global indices and the tree slot schedule (upstream
+    /// gdn_plan.zig:23  init).
     pub fn init(p: &Params, inputs: &[Input<'_>]) -> Result<Plan, PlanError> {
+        Plan::init_slots(p, inputs, tree_slots::MAX_SLOTS)
+    }
+
+    /// The flatten with an explicit slot limit (upstream gdn_plan.zig:27
+    /// initSlots).
+    pub fn init_slots(
+        p: &Params,
+        inputs: &[Input<'_>],
+        slot_limit: usize,
+    ) -> Result<Plan, PlanError> {
         if inputs.is_empty()
             || p.slots == 0
             || p.slots > 128
             || inputs.len() > p.slots as usize
             || p.rows == 0
-            || p.rows > 128
+            || p.rows as usize > MAX_ROWS
             || p.taps < 2
             || p.taps > 8
         {
@@ -107,15 +134,44 @@ impl Plan {
         let mut segments = Vec::with_capacity(inputs.len());
         let mut keeps = Vec::with_capacity(inputs.len());
         let mut kept_rows = vec![0u32; retained];
+        let mut slot_steps = vec![
+            Step {
+                row: 0,
+                read_slot: -1,
+                write_slot: 0
+            };
+            rows
+        ];
+        let mut flows = vec![0u32; rows];
+        let mut flowing = true;
+        let mut compact = true;
+        let mut slot_peak = 0usize;
         let mut first = 0u32;
         let mut keep_first = 0u32;
         for input in inputs.iter() {
             let n = input.window.parents.len() as u32;
-            parents[first as usize..first as usize + n as usize]
-                .copy_from_slice(&input.window.parents);
-            slots[first as usize..first as usize + n as usize].fill(input.state_slot);
+            let start = first as usize;
+            let end = start + n as usize;
+            parents[start..end].copy_from_slice(&input.window.parents);
+            match tree_slots::build(
+                &input.window.parents,
+                &mut slot_steps[start..end],
+                first,
+                slot_limit,
+            ) {
+                Ok(peak) => slot_peak = slot_peak.max(peak),
+                Err(tree_slots::SlotError::SlotOverflow) => compact = false,
+                Err(tree_slots::SlotError::BadSlotPlan) => return Err(PlanError::BadSlotPlan),
+                Err(tree_slots::SlotError::BadSlotParents) => {
+                    return Err(PlanError::BadSlotParents);
+                }
+            }
+            if compact && !tree_slots::flows(&slot_steps[start..end], &mut flows[start..end]) {
+                flowing = false;
+            }
+            slots[start..end].fill(input.state_slot);
             for (at, &index) in input.window.conv.iter().enumerate() {
-                windows[first as usize * p.taps as usize + at] =
+                windows[start * p.taps as usize + at] =
                     if (index as usize) < p.taps as usize - 1 {
                         index
                     } else {
@@ -147,6 +203,11 @@ impl Plan {
             segments,
             keeps,
             kept_rows,
+            slot_steps,
+            flows,
+            flowing: flowing && compact,
+            compact,
+            slot_peak,
         })
     }
 }
@@ -170,6 +231,9 @@ pub fn validate_plan(
         || plan.segments.len() > slots
         || plan.keeps.len() != plan.segments.len()
     {
+        return Err(PlanError::BadGdnPoolPlan);
+    }
+    if plan.compact && plan.slot_steps.len() != rows {
         return Err(PlanError::BadGdnPoolPlan);
     }
     let mut first = 0usize;
@@ -233,6 +297,15 @@ pub fn validate_plan(
                 return Err(PlanError::BadGdnPoolPlan);
             }
             parent = (global - first as u32) as i32;
+        }
+        if plan.compact {
+            tree_slots::validate(
+                &plan.parents[first..first + segment.rows as usize],
+                &plan.slot_steps[first..first + segment.rows as usize],
+                segment.first,
+                tree_slots::MAX_SLOTS,
+            )
+            .map_err(|_| PlanError::BadGdnPoolPlan)?;
         }
         first += segment.rows as usize;
         kept += keep.rows as usize;

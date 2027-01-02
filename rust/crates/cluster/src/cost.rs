@@ -138,6 +138,9 @@ pub fn expected_max(ranks: u32, per: u32, q: f64) -> f64 {
 /// choosing `k` of `experts` (uniform routing) (upstream cost.zig:88
 /// picked).
 pub fn picked(experts: u32, k: u32, rows: u32) -> f64 {
+    if experts == 0 {
+        return 0.0;
+    }
     1.0 - (1.0 - k as f64 / experts as f64).powf(rows as f64)
 }
 

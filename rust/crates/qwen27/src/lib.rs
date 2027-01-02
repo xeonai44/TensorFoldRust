@@ -44,6 +44,8 @@ pub mod attention_plan;
 pub mod attention_plan_masks;
 #[cfg(target_os = "macos")]
 pub mod attention_memory;
+#[cfg(test)]
+mod attention_wide_walks;
 #[cfg(target_os = "macos")]
 pub mod attention_join;
 pub mod cache_fit;
@@ -74,6 +76,8 @@ pub mod gdn_hook;
 pub mod gdn_pool_gpu;
 pub mod gdn;
 pub mod gdn_plan;
+#[cfg(test)]
+mod gdn_schedule_walks;
 pub mod glue;
 pub mod glue_abi;
 pub mod host;
