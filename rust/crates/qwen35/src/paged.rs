@@ -253,26 +253,31 @@ pub struct HostCache {
     pub arena: Vec<u8>,
 }
 
-impl HostCache {
-    fn blocks_for(capacity: usize) -> Vec<HostBlock> {
-        (0..config::LAYERS)
-            .map(|i| {
-                if config::linear(i) {
-                    HostBlock::Delta {
-                        recurrence: vec![0u8; DELTA_BYTES],
-                        conv: vec![0u8; CONV_BYTES],
-                    }
-                } else {
-                    let bytes = capacity * config::KV_HEADS * config::HEAD_DIM * 2;
-                    HostBlock::Attention {
-                        keys: vec![0u8; bytes],
-                        values: vec![0u8; bytes],
-                    }
+fn blocks_for(capacity: usize, paged: bool) -> Vec<HostBlock> {
+    (0..config::LAYERS)
+        .map(|i| {
+            if config::linear(i) {
+                HostBlock::Delta {
+                    recurrence: vec![0u8; DELTA_BYTES],
+                    conv: vec![0u8; CONV_BYTES],
                 }
-            })
-            .collect()
-    }
+            } else if paged {
+                HostBlock::Attention {
+                    keys: Vec::new(),
+                    values: Vec::new(),
+                }
+            } else {
+                let bytes = capacity * config::KV_HEADS * config::HEAD_DIM * 2;
+                HostBlock::Attention {
+                    keys: vec![0u8; bytes],
+                    values: vec![0u8; bytes],
+                }
+            }
+        })
+        .collect()
+}
 
+impl HostCache {
     /// A contiguous host cache (`state.zig:41 init`).
     #[must_use]
     pub fn new_contiguous(capacity: usize) -> HostCache {
@@ -280,7 +285,7 @@ impl HostCache {
             capacity,
             len: 0,
             logits: vec![0u8; config::VOCAB * 2],
-            blocks: Self::blocks_for(capacity),
+            blocks: blocks_for(capacity, false),
             paged: None,
             arena: Vec::new(),
         }
@@ -290,26 +295,11 @@ impl HostCache {
     /// keys and values name the pool's arena, which `pages`/`lane` maps.
     #[must_use]
     pub fn new_paged(capacity: usize, pages: Pages, lane: usize, arena: Vec<u8>) -> HostCache {
-        let blocks = (0..config::LAYERS)
-            .map(|i| {
-                if config::linear(i) {
-                    HostBlock::Delta {
-                        recurrence: vec![0u8; DELTA_BYTES],
-                        conv: vec![0u8; CONV_BYTES],
-                    }
-                } else {
-                    HostBlock::Attention {
-                        keys: Vec::new(),
-                        values: Vec::new(),
-                    }
-                }
-            })
-            .collect();
         HostCache {
             capacity,
             len: 0,
             logits: vec![0u8; config::VOCAB * 2],
-            blocks,
+            blocks: blocks_for(capacity, true),
             paged: Some(HostPaged { pages, lane }),
             arena,
         }
@@ -334,14 +324,23 @@ pub fn paged_attention_offset(
         + (head * PAGE_TOKENS + row % PAGE_TOKENS) * config::HEAD_DIM * 2
 }
 
-fn transfer_host(cache: &mut HostCache, image: &mut [u8], restoring: bool) -> Result<(), Error> {
+#[allow(clippy::too_many_arguments)]
+fn transfer_blocks(
+    len: usize,
+    capacity: usize,
+    logits: &mut [u8],
+    blocks: &mut [HostBlock],
+    paged: Option<(&Pages, usize)>,
+    arena: &mut [u8],
+    image: &mut [u8],
+    restoring: bool,
+) -> Result<(), Error> {
     let mut off = config::VOCAB * 2;
-    copy_dir(&mut cache.logits[..off], &mut image[..off], restoring);
-    let at = cache.len;
+    copy_dir(&mut logits[..off], &mut image[..off], restoring);
+    let at = len;
     let mut attention = 0usize;
-    let capacity = cache.capacity;
-    let paged_layout = cache.paged.as_ref().map(|p| p.pages.layout);
-    for block in &mut cache.blocks {
+    let paged_layout = paged.map(|(pages, _)| pages.layout);
+    for block in blocks {
         match block {
             HostBlock::Delta { recurrence, conv } => {
                 copy_dir(
@@ -361,13 +360,9 @@ fn transfer_host(cache: &mut HostCache, image: &mut [u8], restoring: bool) -> Re
                 let layer = attention;
                 for (value_index, buffer) in [keys, values].into_iter().enumerate() {
                     for head in 0..config::KV_HEADS {
-                        if let Some(layout) = paged_layout {
-                            let page = cache
-                                .paged
-                                .as_ref()
-                                .expect("paged layout rides paged state");
+                        if let (Some(layout), Some((pages, lane))) = (paged_layout, paged) {
                             let page_bytes = layout.page_bytes();
-                            let ids = page.pages.ids(page.lane);
+                            let ids = pages.ids(lane);
                             let mut row = 0usize;
                             while row < at {
                                 let n = (at - row).min(PAGE_TOKENS - row % PAGE_TOKENS);
@@ -383,7 +378,10 @@ fn transfer_host(cache: &mut HostCache, image: &mut [u8], restoring: bool) -> Re
                                     row,
                                 );
                                 let size = n * config::HEAD_DIM * 2;
-                                let live = &mut cache.arena[start..start + size];
+                                if start.checked_add(size).is_none_or(|end| end > arena.len()) {
+                                    return Err(Error::QwenSnapshotPosition);
+                                }
+                                let live = &mut arena[start..start + size];
                                 copy_dir(live, &mut image[off..off + size], restoring);
                                 off += size;
                                 row += n;
@@ -403,6 +401,21 @@ fn transfer_host(cache: &mut HostCache, image: &mut [u8], restoring: bool) -> Re
     }
     debug_assert_eq!(off, image.len());
     Ok(())
+}
+
+fn transfer_host(cache: &mut HostCache, image: &mut [u8], restoring: bool) -> Result<(), Error> {
+    let HostCache {
+        capacity,
+        len,
+        logits,
+        blocks,
+        paged,
+        arena,
+    } = cache;
+    let mapping = paged.as_ref().map(|p| (&p.pages, p.lane));
+    transfer_blocks(
+        *len, *capacity, logits, blocks, mapping, arena, image, restoring,
+    )
 }
 
 fn copy_dir(live: &mut [u8], saved: &mut [u8], restoring: bool) {
@@ -451,6 +464,245 @@ pub fn restore_host(cache: &mut HostCache, at: u32, image: &mut [u8]) -> Result<
     }
     cache.len = at as usize;
     transfer_host(cache, image, true)
+}
+
+/// Why opening the host page-serving flow refused (`native/qwen35.zig:111`,
+/// `:166`): the page plan's refusal or `attachPages`' arena refusal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostServeError {
+    Plan(PagePlanError),
+    Attach(PageError),
+}
+
+impl std::fmt::Display for HostServeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HostServeError::Plan(e) => e.fmt(f),
+            HostServeError::Attach(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for HostServeError {}
+
+impl From<PagePlanError> for HostServeError {
+    fn from(e: PagePlanError) -> Self {
+        HostServeError::Plan(e)
+    }
+}
+
+impl From<PageError> for HostServeError {
+    fn from(e: PageError) -> Self {
+        HostServeError::Attach(e)
+    }
+}
+
+/// One admitted lane's host cache state (`state.zig:33 Cache` without the
+/// device buffers): the linear blocks plus its attention blocks mapped
+/// through `HostServe`'s shared page pool and arena.
+pub struct HostLane {
+    pub capacity: usize,
+    pub len: usize,
+    pub logits: Vec<u8>,
+    pub blocks: Vec<HostBlock>,
+}
+
+impl HostLane {
+    fn new(capacity: usize) -> HostLane {
+        HostLane {
+            capacity,
+            len: 0,
+            logits: vec![0u8; config::VOCAB * 2],
+            blocks: blocks_for(capacity, true),
+        }
+    }
+}
+
+/// The host page-serving flow: a planned/attached `PagePool` (`native/
+/// qwen35.zig:118 planPages`, `backend.zig:98 attachPages`) with one shared
+/// arena and per-lane host caches, admitting/covering/releasing lanes
+/// (`backend.zig:297 admitLane`, `:308 coverRows`, `:313 leaveLane`) and
+/// saving/restoring paged snapshots through `snapshot.rs`'s byte image
+/// (`snapshot.zig:35-55`). No live Metal backend, buffer or kernel runs.
+pub struct HostServe {
+    pub pool: PagePool,
+    pub arena: Vec<u8>,
+    pub lanes: Vec<Option<HostLane>>,
+    pub window: u64,
+    pub chunk: usize,
+}
+
+impl HostServe {
+    /// Plan and attach the page pool under the room reading
+    /// (`native/qwen35.zig:118-135`, `backend.zig:98 attachPages`), sizing
+    /// the shared host arena from `Pages::bytes`.
+    ///
+    /// # Errors
+    /// [`HostServeError::Plan`] for the load-limit refusals or
+    /// [`HostServeError::Attach`] for an arena past the buffer bound or a
+    /// page refusal.
+    pub fn open(
+        room: u64,
+        lanes: u32,
+        lanes_fixed: bool,
+        window: u64,
+        max_buffer_length: u64,
+        chunk: usize,
+    ) -> Result<HostServe, HostServeError> {
+        let plan = plan_pages_with(room, lanes, lanes_fixed, window)?;
+        let pool = attach_pages_with(max_buffer_length, plan.lanes, plan.pages, window)?;
+        let arena_bytes = usize::try_from(pool.arena_bytes)
+            .map_err(|_| HostServeError::Attach(PageError::ArenaTooLarge))?;
+        let arena = vec![0u8; arena_bytes];
+        Ok(HostServe {
+            pool,
+            arena,
+            lanes: (0..plan.lanes as usize).map(|_| None).collect(),
+            window,
+            chunk,
+        })
+    }
+
+    /// Admit a free lane with `capacity` rows' pages promised and a fresh
+    /// host cache (`backend.zig:297 admitLane`).
+    ///
+    /// # Errors
+    /// [`PageError::LaneMemory`] when no lane is free or the pool cannot
+    /// promise the pages now, or the table refusal.
+    pub fn admit_lane(&mut self, capacity: usize) -> Result<u32, PageError> {
+        let lane = self.pool.admit_lane(capacity)?;
+        self.lanes[lane as usize] = Some(HostLane::new(capacity));
+        Ok(lane)
+    }
+
+    /// Cover `rows` for a paged pass (`backend.zig:308 coverRows`).
+    ///
+    /// # Errors
+    /// The pool's reservation or table refusal.
+    pub fn cover_rows(&mut self, lane: u32, rows: u64) -> Result<(), PageError> {
+        self.pool.cover_rows(lane, rows)
+    }
+
+    /// Advance a lane's host cache by `rows` committed prompt/reply rows:
+    /// covers the lane's pages for the new length first (`backend.zig:308`)
+    /// and then records the length.
+    ///
+    /// # Errors
+    /// [`PageError::LaneMemory`] for a lane not admitted, or the pool's
+    /// reservation/table refusal.
+    pub fn step_rows(&mut self, lane: u32, rows: usize) -> Result<(), PageError> {
+        let Some(Some(state)) = self.lanes.get(lane as usize) else {
+            return Err(PageError::LaneMemory);
+        };
+        let next = state
+            .len
+            .checked_add(rows)
+            .ok_or(PageError::PastReservation)?;
+        if next > state.capacity {
+            return Err(PageError::PastReservation);
+        }
+        self.pool.cover_rows(lane, next as u64)?;
+        if let Some(Some(state)) = self.lanes.get_mut(lane as usize) {
+            state.len = next;
+        }
+        Ok(())
+    }
+
+    /// Save the lane's paged state at `at` into a host snapshot
+    /// (`snapshot.zig:13 save` over the paged `:48-55 transfer` branch).
+    ///
+    /// # Errors
+    /// [`Error::QwenSnapshotPosition`] when the lane is unknown, not at `at`,
+    /// or the page table cannot map the saved rows.
+    pub fn save_snap(&mut self, lane: u32, at: u32) -> Result<crate::snapshot::Snap, Error> {
+        let Some(Some(state)) = self.lanes.get(lane as usize) else {
+            return Err(Error::QwenSnapshotPosition);
+        };
+        if state.len != at as usize || at as usize > state.capacity {
+            return Err(Error::QwenSnapshotPosition);
+        }
+        let mut bytes = vec![0u8; crate::snapshot::bytes(at) as usize];
+        let Self {
+            pool, arena, lanes, ..
+        } = self;
+        let Some(Some(state)) = lanes.get_mut(lane as usize) else {
+            return Err(Error::QwenSnapshotPosition);
+        };
+        transfer_blocks(
+            state.len,
+            state.capacity,
+            &mut state.logits,
+            &mut state.blocks,
+            Some((&pool.pages, lane as usize)),
+            arena,
+            &mut bytes,
+            false,
+        )?;
+        Ok(crate::snapshot::Snap { at, bytes })
+    }
+
+    /// Restore a paged host snapshot into a fresh lane: cover its pages for
+    /// `snap.at` (`snapshot.zig:22`) then copy the saved image.
+    ///
+    /// # Errors
+    /// [`Error::QwenSnapshotPosition`] when the lane is unknown or not fresh,
+    /// the position exceeds capacity, the image length differs, or the page
+    /// table cannot cover the rows.
+    pub fn restore_snap(&mut self, lane: u32, snap: &crate::snapshot::Snap) -> Result<(), Error> {
+        let Some(Some(state)) = self.lanes.get(lane as usize) else {
+            return Err(Error::QwenSnapshotPosition);
+        };
+        if state.len != 0
+            || snap.at as usize > state.capacity
+            || snap.bytes.len() as u64 != crate::snapshot::bytes(snap.at)
+        {
+            return Err(Error::QwenSnapshotPosition);
+        }
+        self.pool
+            .pages
+            .cover(lane as usize, u64::from(snap.at))
+            .map_err(|_| Error::QwenSnapshotPosition)?;
+        let Self {
+            pool, arena, lanes, ..
+        } = self;
+        let Some(Some(state)) = lanes.get_mut(lane as usize) else {
+            return Err(Error::QwenSnapshotPosition);
+        };
+        state.len = snap.at as usize;
+        let mut image = snap.bytes.clone();
+        transfer_blocks(
+            state.len,
+            state.capacity,
+            &mut state.logits,
+            &mut state.blocks,
+            Some((&pool.pages, lane as usize)),
+            arena,
+            &mut image,
+            true,
+        )
+    }
+
+    /// The lane's stream ended: drop its host cache and return its pages
+    /// (`backend.zig:313 leaveLane`).
+    pub fn release_lane(&mut self, lane: u32) {
+        if let Some(slot) = self.lanes.get_mut(lane as usize) {
+            *slot = None;
+        }
+        self.pool.leave_lane(lane);
+    }
+
+    /// No lane holds a cache or is promised a page.
+    #[must_use]
+    pub fn idle(&self) -> bool {
+        self.pool.idle() && self.lanes.iter().all(Option::is_none)
+    }
+
+    /// The `--prompt-cache-gib` later-bytes price beside this paged flow
+    /// (`native/qwen35.zig:186-189`): each served stream's fixed state bytes.
+    #[must_use]
+    pub fn later_bytes(&self, streams: u32) -> u64 {
+        crate::cache_arm::later_bytes(streams, self.window as usize, true)
+    }
 }
 
 #[cfg(test)]
@@ -561,6 +813,170 @@ mod tests {
         // table past a lane's reservation
         let mut pool = attach_pages_with(arena_bytes, 1, pages, window).unwrap();
         assert_eq!(pool.admit_lane(2048).unwrap_err(), PageError::PastTable);
+    }
+
+    /// Mirrors `qwen35_cache_test.zig:71` "Qwen retained: snapshot copies all
+    /// committed bytes across unequal capacities" over the host byte image:
+    /// a 257-row state saved from a 320-row cache restores into a 384-row
+    /// cache (its uncommitted rows stay 0xe7), round-trips to the same
+    /// snapshot bytes, and mutating a conv byte or a committed logit changes
+    /// the saved image (the recurrence and committed-logits mismatches).
+    #[test]
+    fn snapshot_copies_all_committed_bytes_across_unequal_capacities() {
+        let mut source = HostCache::new_contiguous(320);
+        for (k, block) in source.blocks.iter_mut().enumerate() {
+            match block {
+                HostBlock::Delta { recurrence, conv } => {
+                    for (i, b) in recurrence.iter_mut().enumerate() {
+                        *b = (i * 7 + k * 19) as u8;
+                    }
+                    for (i, b) in conv.iter_mut().enumerate() {
+                        *b = (i * 5 + k * 13) as u8;
+                    }
+                }
+                HostBlock::Attention { keys, values } => {
+                    for (i, b) in keys.iter_mut().enumerate() {
+                        *b = (i * 7 + k * 19) as u8;
+                    }
+                    for (i, b) in values.iter_mut().enumerate() {
+                        *b = (i * 11 + k * 23) as u8;
+                    }
+                }
+            }
+        }
+        for (i, b) in source.logits.iter_mut().enumerate() {
+            *b = (i * 3 + 1) as u8;
+        }
+        source.len = 257;
+        let saved = crate::snapshot::save_host(&mut source, 257).unwrap();
+        assert_eq!(saved.at, 257);
+        assert_eq!(saved.bytes.len() as u64, cache_bytes(257));
+
+        let mut restored = HostCache::new_contiguous(384);
+        for block in restored.blocks.iter_mut() {
+            match block {
+                HostBlock::Delta { recurrence, conv } => {
+                    recurrence.fill(0xe7);
+                    conv.fill(0xe7);
+                }
+                HostBlock::Attention { keys, values } => {
+                    keys.fill(0xe7);
+                    values.fill(0xe7);
+                }
+            }
+        }
+        restored.logits.fill(0xe7);
+        crate::snapshot::restore_host(&mut restored, &saved).unwrap();
+        assert_eq!(restored.len, 257);
+        // All committed bytes equal the source's, in the restored capacity's
+        // attention head stride; uncommitted attention tail rows stay 0xe7.
+        let restored_saved = crate::snapshot::save_host(&mut restored, 257).unwrap();
+        assert_eq!(restored_saved.bytes, saved.bytes);
+        let mut saw_tail = false;
+        for block in &restored.blocks {
+            if let HostBlock::Attention { keys, .. } = block {
+                let start = (config::KV_HEADS - 1) * restored.capacity * config::HEAD_DIM * 2
+                    + restored.len * config::HEAD_DIM * 2;
+                let end = (config::KV_HEADS - 1) * restored.capacity * config::HEAD_DIM * 2
+                    + restored.capacity * config::HEAD_DIM * 2;
+                assert!(keys[start..end].iter().all(|&b| b == 0xe7));
+                saw_tail = true;
+            }
+        }
+        assert!(saw_tail);
+        // A changed conv byte (recurrence mismatch) or committed logit
+        // (committed-logits mismatch) changes the saved image.
+        if let Some(HostBlock::Delta { conv, .. }) = restored
+            .blocks
+            .iter_mut()
+            .find(|b| matches!(b, HostBlock::Delta { .. }))
+        {
+            let last = conv.len() - 1;
+            conv[last] ^= 1;
+        }
+        let changed = crate::snapshot::save_host(&mut restored, 257).unwrap();
+        assert_ne!(changed.bytes, saved.bytes);
+        if let Some(HostBlock::Delta { conv, .. }) = restored
+            .blocks
+            .iter_mut()
+            .find(|b| matches!(b, HostBlock::Delta { .. }))
+        {
+            let last = conv.len() - 1;
+            conv[last] ^= 1;
+        }
+        let last = restored.logits.len() - 1;
+        restored.logits[last] ^= 1;
+        let changed = crate::snapshot::save_host(&mut restored, 257).unwrap();
+        assert_ne!(changed.bytes, saved.bytes);
+    }
+
+    /// Port-added: the host page-serving flow plans and attaches pages,
+    /// admits/advances lane caches through `coverRows`, saves and restores
+    /// paged snapshots through the shared arena, refuses malformed snapshots
+    /// and frees the lane's pages on release (`native/qwen35.zig:118`,
+    /// `backend.zig:98`, `:297`, `:308`, `:313`, `snapshot.zig:35-55`).
+    #[test]
+    fn host_serve_plans_attaches_covers_snapshots_and_releases_lanes() {
+        let window = 512u64;
+        let room = 8 * GIB;
+        let plan = plan_pages_with(room, 2, false, window).unwrap();
+        assert_eq!(
+            HostServe::open(room, 2, false, window, plan.arena_bytes - 1, 128).err(),
+            Some(HostServeError::Attach(PageError::ArenaTooLarge))
+        );
+        let mut serve = HostServe::open(room, 2, false, window, plan.arena_bytes, 128).unwrap();
+        assert_eq!(serve.pool.streams, plan.lanes);
+        assert_eq!(serve.arena.len() as u64, plan.arena_bytes);
+        assert_eq!(serve.window, window);
+        assert_eq!(serve.chunk, 128);
+        assert_eq!(
+            serve.later_bytes(2),
+            crate::cache_arm::later_bytes(2, window as usize, true)
+        );
+        assert!(serve.idle());
+        let lane = serve.admit_lane(512).unwrap();
+        assert_eq!(lane, 0);
+        assert_eq!(serve.step_rows(lane, 257).unwrap(), ());
+        assert_eq!(serve.lanes[0].as_ref().unwrap().len, 257);
+        assert_eq!(serve.pool.ids(lane).len(), 2);
+        assert!(!serve.idle());
+        let snap = serve.save_snap(lane, 257).unwrap();
+        assert_eq!(snap.at, 257);
+        assert_eq!(snap.bytes.len() as u64, cache_bytes(257));
+        assert_eq!(
+            serve.save_snap(lane, 256).err(),
+            Some(Error::QwenSnapshotPosition)
+        );
+        let lane1 = serve.admit_lane(512).unwrap();
+        assert_eq!(lane1, 1);
+        serve.restore_snap(lane1, &snap).unwrap();
+        assert_eq!(serve.lanes[1].as_ref().unwrap().len, 257);
+        let snap1 = serve.save_snap(lane1, 257).unwrap();
+        assert_eq!(snap1.bytes, snap.bytes);
+        // A malformed restore leaves a fresh lane untouched.
+        serve.release_lane(lane);
+        let lane0 = serve.admit_lane(512).unwrap();
+        let mut bad = crate::snapshot::Snap {
+            at: 257,
+            bytes: snap.bytes[..snap.bytes.len() - 1].to_vec(),
+        };
+        assert_eq!(
+            serve.restore_snap(lane0, &bad).err(),
+            Some(Error::QwenSnapshotPosition)
+        );
+        bad.at = 513;
+        bad.bytes = snap.bytes.clone();
+        assert_eq!(
+            serve.restore_snap(lane0, &bad).err(),
+            Some(Error::QwenSnapshotPosition)
+        );
+        assert_eq!(serve.lanes[0].as_ref().unwrap().len, 0);
+        // The pool holds only the planned lanes.
+        assert_eq!(serve.admit_lane(512).unwrap_err(), PageError::LaneMemory);
+        serve.release_lane(lane0);
+        serve.release_lane(lane1);
+        assert!(serve.idle());
+        assert!(serve.pool.taken.iter().all(|t| !t));
     }
 
     /// Mirrors `qwen35_cache_test.zig:98` "Qwen retained: paged attention

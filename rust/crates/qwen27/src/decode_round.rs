@@ -653,6 +653,26 @@ impl Runner {
         self.caches.len() / slots
     }
 
+    /// One slot's K/V rows across the attention layers at this runner's
+    /// capacity (`kv_slots.zig:107 slotBytes`).
+    #[must_use]
+    pub fn slot_bytes(&self) -> u64 {
+        let m = unsafe { &*self.model };
+        self.cache_layers(self.slots as usize) as u64
+            * 2
+            * u64::from(self.capacity)
+            * m.config.kv_dim() as u64
+            * 2
+    }
+
+    /// The rollback bank bytes the GDN pool has not leased yet
+    /// (`gdn_pool_gpu.zig:174 missingBeforeBytes`): this host runner keeps no
+    /// leased bank, so the full per-slot state slab is still later memory.
+    #[must_use]
+    pub fn missing_before_bytes(&self) -> u64 {
+        self.gdn.budget.state as u64
+    }
+
     pub fn cache_ref(
         &self,
         index: usize,
