@@ -115,6 +115,56 @@ pub fn named_backgrounds(
     Ok(out)
 }
 
+/// The backend name the startup refusal and request refusals print: the
+/// engine's own name, except a shared `lanes` host reports the server
+/// identity's backend when one was set.
+///
+/// Upstream: `server.zig:298  pub fn backendName`.
+#[must_use]
+pub fn backend_name<'a>(info_name: &'a str, identity_backend: &'a str) -> &'a str {
+    if info_name == "lanes" && !identity_backend.is_empty() {
+        identity_backend
+    } else {
+        info_name
+    }
+}
+
+/// The `--cache-salt-per-key` startup capability refusal: a backend whose
+/// prompt cache does not key requests by salt refuses the flag with exit
+/// status 2 before the listener opens.
+///
+/// Upstream: `serve.zig:301-303`.
+#[must_use]
+pub fn cache_salt_refusal(
+    cache_salt_per_key: bool,
+    cache_salt_supported: bool,
+    backend_name: &str,
+) -> Option<String> {
+    if cache_salt_per_key && !cache_salt_supported {
+        Some(format!(
+            "tensorfold: --cache-salt-per-key is not supported by backend '{backend_name}': its prompt cache does not key requests by salt"
+        ))
+    } else {
+        None
+    }
+}
+
+/// The `--cache-salt-per-key` startup notice when no API key source is
+/// enabled, so no request can be salted by a matched key.
+///
+/// Upstream: `serve.zig:306`.
+#[must_use]
+pub fn cache_salt_keyless_notice(
+    cache_salt_per_key: bool,
+    keys_enabled: bool,
+) -> Option<&'static str> {
+    if cache_salt_per_key && !keys_enabled {
+        Some("--cache-salt-per-key: no API keys are set, so no request is salted by one")
+    } else {
+        None
+    }
+}
+
 /// A seconds setting (`TF_DRAIN_S`, `TF_SSE_KEEPALIVE_S`): unset or blank
 /// keeps the default; None: not a finite number >= 0 below the clock's range.
 ///
@@ -180,11 +230,7 @@ pub fn resolve_backgrounds(
 
 /// Close the served engine only once every handler and connection has left.
 /// Upstream: `serve.zig:537  fn closeIdle`.
-pub fn close_idle(
-    open_connections: usize,
-    generating: u64,
-    close: impl FnOnce(),
-) -> bool {
+pub fn close_idle(open_connections: usize, generating: u64, close: impl FnOnce()) -> bool {
     if open_connections != 0 || generating != 0 {
         return false;
     }
@@ -245,9 +291,11 @@ pub fn shown_sampling(sampling: Option<&Value>) -> String {
                         n.as_f64().map_or_else(|| "?".to_string(), float_repr)
                     }
                 }
-                Value::Bool(_) | Value::Null | Value::String(_) | Value::Array(_) | Value::Object(_) => {
-                    "?".to_string()
-                }
+                Value::Bool(_)
+                | Value::Null
+                | Value::String(_)
+                | Value::Array(_)
+                | Value::Object(_) => "?".to_string(),
             };
             format!("{k} {text}")
         })
@@ -337,7 +385,8 @@ mod tests {
 
     /// Upstream: `serve.zig:527  test "Failure boundaries: drain and SSE duration settings refuse non-finite or unrepresentable values"`.
     #[test]
-    fn failure_boundaries_drain_and_sse_duration_settings_refuse_non_finite_or_unrepresentable_values() {
+    fn failure_boundaries_drain_and_sse_duration_settings_refuse_non_finite_or_unrepresentable_values()
+     {
         assert_eq!(seconds(Some("inf"), 20.0), None);
         assert_eq!(seconds(Some("1e300"), 20.0), None);
         assert_eq!(seconds(Some("nan"), 20.0), None);
@@ -390,6 +439,35 @@ mod tests {
         assert_eq!(signal_name(2), "SIGINT");
         assert_eq!(signal_name(1), "a stop signal");
         assert_eq!(signal_name(0), "a stop signal");
+    }
+
+    /// Port-added: the startup `--cache-salt-per-key` checks
+    /// (`serve.zig:301` capability refusal, `serve.zig:306` keyless notice)
+    /// and the shared `backendName` rule (`server.zig:298`).
+    #[test]
+    fn cache_salt_startup_refuses_unsupported_backends_and_notices_keyless_servers() {
+        assert_eq!(cache_salt_refusal(false, false, "qwen27"), None);
+        assert_eq!(cache_salt_keyless_notice(false, false), None);
+        assert_eq!(cache_salt_refusal(true, true, "lanes"), None);
+        assert_eq!(cache_salt_keyless_notice(true, true), None);
+        assert_eq!(
+            cache_salt_refusal(true, false, "qwen27"),
+            Some(
+                "tensorfold: --cache-salt-per-key is not supported by backend 'qwen27': its prompt cache does not key requests by salt".to_string()
+            )
+        );
+        assert_eq!(
+            cache_salt_keyless_notice(true, false),
+            Some("--cache-salt-per-key: no API keys are set, so no request is salted by one")
+        );
+        assert_eq!(
+            cache_salt_refusal(true, false, backend_name("lanes", "metal")),
+            Some(
+                "tensorfold: --cache-salt-per-key is not supported by backend 'metal': its prompt cache does not key requests by salt".to_string()
+            )
+        );
+        assert_eq!(backend_name("lanes", ""), "lanes");
+        assert_eq!(backend_name("qwen27", "metal"), "qwen27");
     }
 
     /// Port-added: `serve.zig:460  shownSampling` — greedy when absent, not

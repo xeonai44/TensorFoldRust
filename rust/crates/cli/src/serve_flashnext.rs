@@ -810,6 +810,9 @@ pub fn serve_metal_flashnext(
         std::sync::Arc::new(tensorfold_server::Text::read(tokenizer, template, eos)),
     );
     state = state.with_auth(auth);
+    if let Err(code) = crate::serve::cache_salt_startup(&state) {
+        return code;
+    }
     if let Some(graph) = &flags.slide_graph {
         state.config.slide_graph = Some(graph.clone());
         state.slide = tensorfold_server::slide_graph::Graph::init(Some(graph.clone()));

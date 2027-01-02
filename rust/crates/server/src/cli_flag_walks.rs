@@ -161,3 +161,21 @@ fn spill_max_age_bounds_positive_subsecond_retention_stays_enabled() {
     let disabled = parse_ok(&["m", "--spill-max-age=0"]);
     assert_eq!(request("d", "t", &disabled).unwrap().learn_max_age_s, 0);
 }
+
+/// Port-added: `--cache-salt-per-key` is off by default, parses as a switch
+/// (`cli.zig:71/425`), and is advertised by `capabilities --json`.
+#[test]
+fn cache_salt_per_key_cli_flag_defaults_off_parses_and_is_advertised() {
+    assert!(!parse_ok(&["m"]).cache_salt_per_key);
+    assert!(parse_ok(&["m", "--cache-salt-per-key"]).cache_salt_per_key);
+    let mut output = String::new();
+    capabilities(
+        &mut output,
+        &Engines {
+            version: "test",
+            ..Engines::default()
+        },
+    )
+    .unwrap();
+    assert!(output.contains("\"--cache-salt-per-key\": {}"), "{output}");
+}
