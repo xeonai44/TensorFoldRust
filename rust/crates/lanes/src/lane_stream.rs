@@ -539,6 +539,7 @@ pub(crate) fn open(h: &Arc<LaneHost>, job: &Arc<Mutex<Job>>) -> bool {
         key: if memory_active { &[] } else { facts.cache_key },
         cache_salt: facts.cache_salt,
         memory_active,
+        untaught: facts.untaught,
         ..Spec::new(ID, facts.prompt, effective_max_new)
     }));
     if let Some(constraint) = reply_grammar {

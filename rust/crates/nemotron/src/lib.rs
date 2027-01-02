@@ -213,6 +213,10 @@ pub mod prefill_steps;
 /// Pipelined prompt flights: cuts, one-chunk lookahead, landing and forget
 /// (upstream prompt_flight.zig).
 pub mod prompt_flight;
+/// TF_KV_SHARE prompt passes over the store's kept pages (upstream
+/// families/nemotron/prompt_pages.zig): the host Pass, with Metal cache
+/// resume/mark/keep staying device gaps.
+pub mod prompt_pages;
 /// Host predicates for decode attention and Bolt's dense head
 /// (upstream decode_attention.zig / weights_bolt.zig).
 pub mod decode_attention_host;
