@@ -30,6 +30,7 @@ pub mod batch_meta;
 #[cfg(test)]
 mod batch_meta_walks;
 pub mod batch_budget;
+pub mod cache_budget_auto;
 pub mod call_log;
 pub mod generated_sources;
 pub mod tfq3_check;

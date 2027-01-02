@@ -30,6 +30,7 @@ pub mod fp64_ref;
 pub mod launch;
 pub mod limits;
 pub mod loader;
+pub mod logrow;
 pub mod memory;
 pub mod pool;
 pub mod prompt_tail;
