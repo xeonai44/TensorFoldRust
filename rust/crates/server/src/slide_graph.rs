@@ -779,18 +779,19 @@ impl Graph {
         if fault == Fault::Write {
             return Err(Error::GraphWrite);
         }
-        let tmp = PathBuf::from(format!("{}.tmp", path.display()));
-        if fs::write(&tmp, &body).is_err() {
-            return Err(Error::GraphWrite);
-        }
-        if fault == Fault::Rename {
-            let _ = fs::remove_file(&tmp);
-            return Err(Error::GraphRename);
-        }
-        if fs::rename(&tmp, path).is_err() {
-            let _ = fs::remove_file(&tmp);
-            return Err(Error::GraphRename);
-        }
+        // taught facts are private: owner-only, through a unique temporary
+        // that follows no link
+        let staged = tensorfold_core::atomic_file::stage_private(path, &[body.as_bytes()])
+            .map_err(|_| Error::GraphWrite)?;
+        // a test's rename fault fails the real rename (to no name), so commit
+        // removes the temporary as for any failure
+        let destination = if fault == Fault::Rename {
+            std::path::Path::new("")
+        } else {
+            path.as_path()
+        };
+        tensorfold_core::atomic_file::commit(staged, destination)
+            .map_err(|_| Error::GraphRename)?;
         inner.usage_dirty = false;
         Ok(())
     }

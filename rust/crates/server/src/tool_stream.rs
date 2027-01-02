@@ -7,6 +7,7 @@
 //! call markup from streamed prose, and the `parallel_tool_calls: false`
 //! policy built on it.
 
+use crate::reply_code::{Scanner, Status};
 use crate::reply_text::{after_chars, char_count, find_tag, is_space_byte, py_lstrip, py_rstrip, py_strip};
 use crate::tool_params::{self, Schemas};
 use crate::tool_dsml;
@@ -114,6 +115,8 @@ pub struct Streamer {
     dsml_searched: usize,
     dsml_seen: bool,
     pub(crate) dsml: Dsml,
+    code: Scanner,
+    finished: bool,
 }
 
 impl Streamer {
@@ -162,6 +165,8 @@ impl Streamer {
             dsml_searched: 0,
             dsml_seen: false,
             dsml: Dsml::default(),
+            code: Scanner::default(),
+            finished: false,
         }
     }
 
@@ -195,7 +200,8 @@ impl Streamer {
                         }
                     }
                     // The answer is only ever extended, so prose already
-                    // searched holds no opener (tool_stream.zig:65)
+                    // searched holds no opener (tool_stream.zig:162)
+                    self.code.jump_to(self.pos);
                     if text.len() < self.searched {
                         self.searched = self.pos;
                     }
@@ -204,38 +210,57 @@ impl Streamer {
                         .saturating_sub(tool_dsml::open_max().max(OPENER.len()) - 1)
                         .max(self.pos)
                         .min(text.len());
-                    let legacy = find_tag(text, from, OPENER);
-                    let dsml = tool_dsml::find_open(text, from);
-                    let use_dsml = match (dsml, legacy) {
-                        (Some(o), Some(l)) => o.at < l,
-                        (Some(_), None) => true,
-                        _ => false,
-                    };
-                    if use_dsml {
-                        let o = dsml.expect("checked");
-                        self.dsml_seen = true;
-                        self.pos = o.at + o.spelling.open.len();
-                        self.dsml = Dsml {
-                            sp: o.spelling,
-                            start: o.at,
-                            at: self.pos,
-                            output_start: out.len(),
-                            index_start: self.index,
-                            streamed_start: self.streamed,
-                            ..Dsml::default()
+                    let bytes = text.as_bytes();
+                    let mut at = from;
+                    loop {
+                        let Some(start) = bytes
+                            .get(at..)
+                            .and_then(|rest| rest.iter().position(|&b| b == b'<'))
+                            .map(|off| at + off)
+                        else {
+                            self.searched = text.len();
+                            return;
                         };
-                        self.state = State::Dsml;
-                        continue;
+                        match self.code.check(bytes, start, self.finished) {
+                            Status::Skip(to) => {
+                                if to <= start {
+                                    at = start + 1;
+                                } else {
+                                    at = to;
+                                }
+                                continue;
+                            }
+                            Status::Pending => {
+                                self.searched = start;
+                                return;
+                            }
+                            Status::Outside => {}
+                        }
+                        if let Some(sp) = tool_dsml::opened_by(&text[start..]) {
+                            self.dsml_seen = true;
+                            self.pos = start + sp.open.len();
+                            self.dsml = Dsml {
+                                sp,
+                                start,
+                                at: self.pos,
+                                output_start: out.len(),
+                                index_start: self.index,
+                                streamed_start: self.streamed,
+                                ..Dsml::default()
+                            };
+                            self.state = State::Dsml;
+                            break;
+                        }
+                        if text[start..].starts_with(OPENER) {
+                            self.buffered_start = start;
+                            self.buffered_close = CLOSER.to_string();
+                            self.pos = start + OPENER.len();
+                            self.glm = Glm::at(self.pos);
+                            self.state = State::Call;
+                            break;
+                        }
+                        at = start + 1;
                     }
-                    let Some(j) = legacy else {
-                        self.searched = text.len();
-                        return;
-                    };
-                    self.buffered_start = j;
-                    self.buffered_close = CLOSER.to_string();
-                    self.pos = j + OPENER.len();
-                    self.glm = Glm::at(self.pos);
-                    self.state = State::Call;
                 }
                 State::Call => {
                     if let Some((raw, m_len, _)) = opening(rest, "<function=") {
@@ -481,6 +506,7 @@ impl Streamer {
 
     /// `feed` at the reply's end. Upstream: `finish` (tool_stream.zig:497).
     pub fn finish(&mut self, text: &str, out: &mut Vec<Value>) {
+        self.finished = true;
         if self.deferred {
             self.deferred_calls(text, out);
             return;

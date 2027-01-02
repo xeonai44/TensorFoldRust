@@ -653,7 +653,7 @@ fn rebuild(
         .config
         .compact_memory
         .as_deref()
-        .and_then(|dir| crate::compact_mem::load_mem(dir, msgs));
+        .and_then(|dir| crate::compact_mem::load_mem(dir, msgs, 0));
     let hash_ok = slot.as_ref().is_some_and(|m| crate::compact_mem::hashes(msgs, m));
     let prev: &str = if hash_ok {
         slot.as_ref().map(|m| m.note.as_str()).unwrap_or_default()
@@ -713,7 +713,7 @@ fn rebuild(
         match chat::prepare_messages(state, &next, &built) {
             Ok(prepared) => {
                 if let Some(dir) = state.config.compact_memory.as_deref() {
-                    crate::compact_mem::store_mem(dir, msgs, tail, &note);
+                    crate::compact_mem::store_mem(dir, msgs, tail, &note, 0);
                 }
                 let used = prepared.prompt_len;
                 return Ok((
