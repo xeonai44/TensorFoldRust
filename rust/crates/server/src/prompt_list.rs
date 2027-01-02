@@ -1,12 +1,14 @@
 //! One reply or stream fanned over several engine requests: a prompt list, or n choices of one prompt (choices.zig).
 //!
-//! Port of `zig/src/server/prompt_list.zig` (301 lines). The pure merge,
-//! stamping, usage and prompt-list parsing live here; the fan scheduler (`Fan`,
-//! `Choice`, `run`) waits for the port's `openai.Run`/`openai.Out` seam and is
-//! reported as a gap.
+//! Port of `zig/src/server/prompt_list.zig` (301 lines): the pure merge,
+//! stamping, usage and prompt-list parsing, plus the host-safe fan/choice
+//! aggregator (`Out`, `Fan`, `Choice`, `whole`, `streamed`). The route
+//! scheduler (`run`) lives at the completion/chat routes over their existing
+//! submit and stream bridge seams.
 
 use crate::errors::Refused;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
+use std::sync::{Arc, Mutex};
 
 /// Prompts one request may list.
 ///
@@ -38,6 +40,325 @@ pub struct Slot {
     pub after: Option<Value>,
 }
 
+/// Prompts in flight at once: the rest wait for a free worker.
+///
+/// Upstream: `workers` (prompt_list.zig:27).
+pub const WORKERS: usize = 8;
+
+/// The client's output is gone.
+///
+/// Upstream: `error.Closed` (openai.zig).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Closed;
+
+/// What a fan writes the client: the route's SSE/whole sink.
+///
+/// Upstream: `openai.Out` (openai.zig:31) as `Fan`/`Choice` use it.
+pub trait Out: Send {
+    /// 200 with text/event-stream: the stream's head.
+    fn open(&mut self, prompt_len: usize) -> Result<(), Closed>;
+    /// One ``data:`` payload; None is ``[DONE]``.
+    fn event(&mut self, payload: Option<Value>) -> Result<(), Closed>;
+    /// A whole JSON reply.
+    fn reply(&mut self, status: u16, payload: Value);
+    /// Keepalive bytes; a route without one ignores it.
+    fn keepalive(&mut self) -> Result<(), Closed> {
+        Ok(())
+    }
+}
+
+struct FanInner {
+    out: Box<dyn Out>,
+    opened: bool,
+    failed: bool,
+    error_sent: bool,
+    slots: Vec<Slot>,
+}
+
+/// The client's one reply or stream, shared by the fanned requests under `mutex`.
+///
+/// Upstream: `Fan` (prompt_list.zig:41).
+pub struct Fan {
+    inner: Mutex<FanInner>,
+}
+
+impl Fan {
+    /// A fan over `slots` requests, writing through `out`.
+    #[must_use]
+    pub fn new(out: Box<dyn Out>, slots: usize) -> Arc<Fan> {
+        Arc::new(Fan {
+            inner: Mutex::new(FanInner {
+                out,
+                opened: false,
+                failed: false,
+                error_sent: false,
+                slots: vec![Slot::default(); slots],
+            }),
+        })
+    }
+
+    /// Whether a choice failed or was refused: no prompt starts after it.
+    ///
+    /// Upstream: `stopped` (prompt_list.zig:50).
+    #[must_use]
+    pub fn stopped(&self) -> bool {
+        self.inner.lock().unwrap().failed
+    }
+
+    /// A slot's status and body for a route reading a single refusal.
+    #[must_use]
+    pub fn slot_reply(&self, i: usize) -> Option<(u16, Value)> {
+        let inner = self.inner.lock().unwrap();
+        let slot = inner.slots.get(i)?;
+        if slot.status != 0 && slot.status != 200 {
+            Some((slot.status, slot.body.clone().unwrap_or(Value::Null)))
+        } else {
+            None
+        }
+    }
+
+    /// The first refusal (by index) as the reply, else every choice's reply in one body; nothing if a client left.
+    ///
+    /// Upstream: `whole` (prompt_list.zig:153).
+    pub fn whole(&self, prompt_logprobs: bool, sum: PromptSum) {
+        let mut inner = self.inner.lock().unwrap();
+        if let Some((status, body)) = inner
+            .slots
+            .iter()
+            .find(|s| s.status != 0 && s.status != 200)
+            .map(|s| (s.status, s.body.clone().unwrap_or(Value::Null)))
+        {
+            inner.out.reply(status, body);
+            return;
+        }
+        if inner.slots.iter().any(|s| s.status == 0) {
+            return;
+        }
+        let Some(merged) = merge_whole(&inner.slots, prompt_logprobs, sum) else {
+            return;
+        };
+        inner.out.reply(200, merged);
+    }
+
+    /// The stream's end: held finishes in index order, the usage of all once, then one [DONE].
+    ///
+    /// Upstream: `streamed` (prompt_list.zig:184).
+    pub fn streamed(&self, separate_usage: bool, sum: PromptSum) {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.opened {
+            // no head went out: the first refusal is the reply (a client gone: nothing)
+            if let Some((status, body)) = inner
+                .slots
+                .iter()
+                .find(|s| s.status != 0)
+                .map(|s| (s.status, s.body.clone().unwrap_or(Value::Null)))
+            {
+                inner.out.reply(status, body);
+            }
+            return;
+        }
+        if !inner.error_sent {
+            if let Some(body) = inner
+                .slots
+                .iter()
+                .find(|s| s.status != 0)
+                .map(|s| s.body.clone().unwrap_or(Value::Null))
+            {
+                let _ = inner.out.event(Some(body));
+                let _ = inner.out.event(None);
+                return;
+            }
+        }
+        if inner.failed {
+            let _ = inner.out.event(None);
+            return;
+        }
+        if inner.slots.iter().any(|s| s.final_.is_none()) {
+            let _ = inner.out.event(None);
+            return;
+        }
+        let usages: Vec<Value> = inner
+            .slots
+            .iter()
+            .map(|s| s.usage.clone().unwrap_or(Value::Null))
+            .collect();
+        let use_value = usage(&usages, sum);
+        let count = inner.slots.len();
+        for i in 0..count {
+            let Some(mut last) = inner.slots[i].final_.clone() else {
+                return;
+            };
+            let s_usage = inner.slots[i].usage.clone();
+            if let Some(rt) = last.get("tensorfold").cloned() {
+                if let Some(o) = last.as_object_mut() {
+                    o.insert("tensorfold".into(), stamp(Some(&rt), s_usage.as_ref()));
+                }
+            }
+            if i + 1 == count && !separate_usage {
+                if let Some(o) = last.as_object_mut() {
+                    o.insert("usage".into(), use_value.clone());
+                }
+            }
+            if inner.out.event(Some(last)).is_err() {
+                let _ = inner.out.event(None);
+                return;
+            }
+        }
+        if separate_usage {
+            let head = inner.slots[0].final_.clone().unwrap_or(Value::Null);
+            let mut u = Map::new();
+            for k in ["id", "object", "created", "model"] {
+                if let Some(v) = head.get(k) {
+                    u.insert(k.into(), v.clone());
+                }
+            }
+            u.insert("choices".into(), json!([]));
+            u.insert("usage".into(), use_value);
+            let _ = inner.out.event(Some(Value::Object(u)));
+        }
+        let after: Vec<Value> = inner.slots.iter().filter_map(|s| s.after.clone()).collect();
+        for p in after {
+            if inner.out.event(Some(p)).is_err() {
+                break;
+            }
+        }
+        let _ = inner.out.event(None);
+    }
+}
+
+/// One choice's view of the client: its chunks get its index; the head opens once; finishes wait for the rest.
+///
+/// Upstream: `Choice` (prompt_list.zig:62).
+#[derive(Clone)]
+pub struct Choice {
+    fan: Arc<Fan>,
+    i: u32,
+}
+
+impl Choice {
+    /// Choice `i` of `fan`.
+    #[must_use]
+    pub fn new(fan: Arc<Fan>, i: u32) -> Choice {
+        Choice { fan, i }
+    }
+
+    /// The stream's head: opens once, none after a failure.
+    ///
+    /// Upstream: `Choice.open` (prompt_list.zig:78).
+    pub fn open(&self, prompt_len: usize) -> Result<(), Closed> {
+        let mut inner = self.fan.inner.lock().unwrap();
+        if inner.failed {
+            return Err(Closed);
+        }
+        if inner.opened {
+            return Ok(());
+        }
+        inner.out.open(prompt_len)?;
+        inner.opened = true;
+        Ok(())
+    }
+
+    /// One of the choice's chunks or its error event.
+    ///
+    /// Upstream: `Choice.event` (prompt_list.zig:89).
+    pub fn event(&self, payload: Option<Value>) -> Result<(), Closed> {
+        let mut inner = self.fan.inner.lock().unwrap();
+        let Some(mut p) = payload else {
+            return Ok(());
+        };
+        let i = self.i as usize;
+        if p.is_object() {
+            if let Some(o) = p.as_object_mut() {
+                if let Some(u) = o.remove("usage") {
+                    if let Some(slot) = inner.slots.get_mut(i) {
+                        slot.usage = Some(u);
+                    }
+                }
+            }
+        }
+        let list_len = p.get("choices").and_then(Value::as_array).map(Vec::len);
+        let progress = p
+            .get("tensorfold")
+            .and_then(|r| r.get("progress"))
+            .is_some();
+        if list_len == Some(0) && !progress {
+            return Ok(());
+        }
+        if inner.slots.get(i).is_some_and(|s| s.final_.is_some()) {
+            if let Some(slot) = inner.slots.get_mut(i) {
+                slot.after = Some(p);
+            }
+            return Ok(());
+        }
+        if p.get("error").is_some() {
+            if inner.failed {
+                return Ok(());
+            }
+            inner.failed = true;
+            inner.error_sent = true;
+            return inner.out.event(Some(p));
+        }
+        if inner.failed {
+            return Err(Closed);
+        }
+        let Some(list) = p.get("choices").and_then(Value::as_array) else {
+            return inner.out.event(Some(p));
+        };
+        if list.is_empty() || !list[0].is_object() {
+            return inner.out.event(Some(p));
+        }
+        if let Some(o) = p
+            .get_mut("choices")
+            .and_then(Value::as_array_mut)
+            .and_then(|l| l.first_mut())
+            .and_then(Value::as_object_mut)
+        {
+            o.insert("index".into(), json!(self.i));
+        }
+        let finished = p
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|l| l.first())
+            .and_then(|c| c.get("finish_reason"))
+            .is_some_and(|r| !r.is_null());
+        if finished {
+            if let Some(slot) = inner.slots.get_mut(i) {
+                slot.final_ = Some(p);
+            }
+            return Ok(());
+        }
+        inner.out.event(Some(p))
+    }
+
+    /// A whole refusal or body for this choice.
+    ///
+    /// Upstream: `Choice.reply` (prompt_list.zig:121).
+    pub fn reply(&self, status: u16, payload: Value) {
+        let mut inner = self.fan.inner.lock().unwrap();
+        if let Some(slot) = inner.slots.get_mut(self.i as usize) {
+            slot.status = status;
+            slot.body = Some(payload);
+        }
+        if status != 200 {
+            inner.failed = true;
+        }
+    }
+
+    /// Keepalive bytes when the head is open.
+    ///
+    /// Upstream: `Choice.keepalive` (prompt_list.zig:130).
+    pub fn keepalive(&self) -> Result<(), Closed> {
+        let mut inner = self.fan.inner.lock().unwrap();
+        if inner.failed {
+            return Err(Closed);
+        }
+        if !inner.opened {
+            return Ok(());
+        }
+        inner.out.keepalive()
+    }
+}
+
 /// A raw completion's prompts: a list of two or more strings; empty for any other ``prompt``, which keeps its meaning.
 ///
 /// Upstream: `texts` (prompt_list.zig:19).
@@ -65,11 +386,7 @@ pub fn texts(prompt: Option<&Value>) -> Result<Vec<String>, Refused> {
 /// Choice 0's body with every choice indexed, each with its own tensorfold block, and the usage of all.
 ///
 /// Upstream: `mergeWhole` (prompt_list.zig:163).
-pub fn merge_whole(
-    slots: &[Slot],
-    prompt_logprobs: bool,
-    sum: PromptSum,
-) -> Option<Value> {
+pub fn merge_whole(slots: &[Slot], prompt_logprobs: bool, sum: PromptSum) -> Option<Value> {
     let first = slots.first()?.body.as_ref()?;
     let prompt_rows = if prompt_logprobs {
         only_choice(first).and_then(|c| c.get("prompt_logprobs").cloned())
@@ -148,28 +465,19 @@ pub fn usage(each: &[Value], sum: PromptSum) -> Value {
     let mut cached_sum: i64 = 0;
     for u in each {
         completion += count(Some(u), "completion_tokens");
-        reasoning += count(
-            u.get("completion_tokens_details"),
-            "reasoning_tokens",
-        );
+        reasoning += count(u.get("completion_tokens_details"), "reasoning_tokens");
     }
     match sum {
         PromptSum::Each => {
             for u in each {
                 prompt += count(Some(u), "prompt_tokens");
-                cached_sum += count(
-                    u.get("prompt_tokens_details"),
-                    "cached_tokens",
-                );
+                cached_sum += count(u.get("prompt_tokens_details"), "cached_tokens");
             }
         }
         PromptSum::Once => {
             if let Some(first) = each.first() {
                 prompt = count(Some(first), "prompt_tokens");
-                cached_sum = count(
-                    first.get("prompt_tokens_details"),
-                    "cached_tokens",
-                );
+                cached_sum = count(first.get("prompt_tokens_details"), "cached_tokens");
             }
         }
     }

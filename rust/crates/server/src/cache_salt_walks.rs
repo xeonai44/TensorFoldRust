@@ -14,11 +14,10 @@
 //! `AppState` and a byte-tokenizer `"prompt"` template (the route harness's
 //! byte tokens), capturing the engine's `Request` fields. The lane-host
 //! resume/isolation walks (`:76`, `:161`, `:212`, `:476`, `:500`) need the
-//! lanes prompt-cache store; the server route halves now mirror `:476`/`:500`
-//! (with `:476` sending the two list prompts as two single-prompt requests
-//! because the `prompt_list.Fan` route fan is an unported production gap), and
-//! key behavior is also exercised at the host request seam (the captured
-//! salted `cache_key`, `salted` and `cache_salt`).
+//! lanes prompt-cache store; the server route halves mirror `:476` (one
+//! fanned prompt-list request per keyed round) and `:500`, and key behavior is
+//! also exercised at the host request seam (the captured salted `cache_key`,
+//! `salted` and `cache_salt`).
 
 use crate::errors::Kind;
 use crate::ids::Key;
@@ -776,15 +775,16 @@ impl Engine for RouteCache {
 /// Mirrors `cache_salt_test.zig:476  test "cache salt isolation: two keys list
 /// completions never resume each other, with whole and streamed replies"`.
 ///
-/// Labelled adaptation: Rust's prompt-list fan (`prompt_list.zig`'s `Fan` /
-/// `choices.zig`'s `run`) is the documented unported route gap, so the two
-/// prompts of the upstream prompt list are issued as two single-prompt
-/// `/v1/completions` requests per keyed round instead of one fanned request.
-/// The cache-capable engine sees the same two salted requests per round under
-/// the matched API key and the same per-key resume pattern
-/// `false,true,false,true,true`; the whole reply is parsed (`text_completion`
-/// choice text `x`) and the streamed reply is read to its `[DONE]` event with
-/// the same `x` text chunk.
+/// Labelled adaptation: upstream drives `openai.run` over an in-process fake
+/// `Conn`/`Out`; this walk drives the authenticated axum `/v1/completions`
+/// route with one fanned prompt-list request per keyed round (the prompt fan
+/// is production in `completions.rs` over `prompt_list::Fan`). The
+/// cache-capable engine sees the same two salted requests per round under the
+/// matched API key and the same per-key resume pattern
+/// `false,true,false,true,true`; the whole merged body carries both indexed
+/// choices (each `text` `"x"`, `finish_reason` `"stop"`), and the streamed
+/// reply is read to its `[DONE]` event with both indexed `x` text chunks and
+/// held finish chunks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn route_envelope_two_keys_list_completions_never_resume_each_other_whole_and_streamed() {
     for streaming in [false, true] {
@@ -803,52 +803,74 @@ async fn route_envelope_two_keys_list_completions_never_resume_each_other_whole_
             ("sk-one", true),
         ] {
             let from = cache.len();
-            for prompt in ["first prompt", "second prompt"] {
-                let body = json!({
-                    "model": "m",
-                    "prompt": prompt,
-                    "max_tokens": 1,
-                    "stream": streaming,
-                });
-                let (status, bytes) = post_body(
-                    state.clone(),
-                    "/v1/completions",
-                    Some(key),
-                    serde_json::to_vec(&body).unwrap(),
-                )
-                .await;
-                assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
-                if streaming {
-                    let text = String::from_utf8_lossy(&bytes);
-                    let mut saw_x = false;
-                    let mut done = false;
-                    for line in text.lines() {
-                        let Some(data) = line.strip_prefix("data: ") else {
-                            continue;
-                        };
-                        if data == "[DONE]" {
-                            done = true;
-                            continue;
-                        }
-                        let event: Value = serde_json::from_str(data).unwrap();
-                        assert!(
-                            event["object"] == json!("text_completion")
-                                || event["object"] == json!("chat.completion.chunk"),
-                            "{event}"
-                        );
-                        if event["choices"][0]["text"] == json!("x")
-                            || event["choices"][0]["delta"]["content"] == json!("x")
-                        {
-                            saw_x = true;
-                        }
+            let body = json!({
+                "model": "m",
+                "prompt": ["first prompt", "second prompt"],
+                "max_tokens": 1,
+                "stream": streaming,
+            });
+            let (status, bytes) = post_body(
+                state.clone(),
+                "/v1/completions",
+                Some(key),
+                serde_json::to_vec(&body).unwrap(),
+            )
+            .await;
+            assert_eq!(status, 200, "{}", String::from_utf8_lossy(&bytes));
+            if streaming {
+                let text = String::from_utf8_lossy(&bytes);
+                let mut saw = [false, false];
+                let mut finished = [false, false];
+                let mut done = false;
+                for line in text.lines() {
+                    let Some(data) = line.strip_prefix("data: ") else {
+                        continue;
+                    };
+                    if data == "[DONE]" {
+                        done = true;
+                        continue;
                     }
-                    assert!(saw_x, "the streamed completion carries x: {text}");
-                    assert!(done, "the streamed completion ends at [DONE]: {text}");
-                } else {
-                    let reply: Value = serde_json::from_slice(&bytes).unwrap();
-                    assert_eq!(reply["object"], json!("text_completion"));
-                    assert_eq!(reply["choices"][0]["text"], json!("x"));
-                    assert_eq!(reply["choices"][0]["finish_reason"], json!("stop"));
+                    let event: Value = serde_json::from_str(data).unwrap();
+                    assert!(
+                        event["object"] == json!("text_completion")
+                            || event["object"] == json!("chat.completion.chunk"),
+                        "{event}"
+                    );
+                    let choices = event["choices"].as_array().cloned().unwrap_or_default();
+                    if choices.is_empty() {
+                        continue;
+                    }
+                    let index = choices[0]["index"].as_u64().unwrap_or(99) as usize;
+                    assert!(index < 2, "{event}");
+                    if choices[0]["text"] == json!("x")
+                        || choices[0]["delta"]["content"] == json!("x")
+                    {
+                        saw[index] = true;
+                    }
+                    if !choices[0]["finish_reason"].is_null() {
+                        finished[index] = true;
+                    }
+                }
+                assert_eq!(
+                    saw,
+                    [true, true],
+                    "the streamed completions carry x: {text}"
+                );
+                assert_eq!(
+                    finished,
+                    [true, true],
+                    "both fanned finishes are emitted: {text}"
+                );
+                assert!(done, "the streamed completion ends at [DONE]: {text}");
+            } else {
+                let reply: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(reply["object"], json!("text_completion"));
+                let choices = reply["choices"].as_array().unwrap();
+                assert_eq!(choices.len(), 2);
+                for (i, choice) in choices.iter().enumerate() {
+                    assert_eq!(choice["index"], json!(i));
+                    assert_eq!(choice["text"], json!("x"));
+                    assert_eq!(choice["finish_reason"], json!("stop"));
                 }
             }
             cache.isolated(from, 2, resumed);

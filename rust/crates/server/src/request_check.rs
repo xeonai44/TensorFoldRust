@@ -68,145 +68,6 @@ fn plan_refusal(refused: &Refused, field: &str) -> Verdict {
     }
 }
 
-/// The `openai.plan` head checks the port keeps outside `chat.prepare`:
-/// object and numeric coercion, modalities, choice count, a completion prompt
-/// list (only when no non-empty messages came) and `n > 1` with a prompt
-/// list. Ordered as upstream `openai.zig:121-148`.
-struct PlanHead {
-    body: Value,
-    streamed: bool,
-    n: u32,
-    prompts: Vec<String>,
-}
-
-fn plan_preflight(is_chat: bool, raw: &Value) -> Result<PlanHead, Verdict> {
-    let field = if is_chat { "messages" } else { "prompt" };
-    crate::fields::require_object(raw).map_err(|r| plan_refusal(&r, field))?;
-    let body = match crate::fields::parse_numbers(raw) {
-        Ok(body) => body,
-        Err(message) => return Err(plan_refusal(&Refused::request(message), field)),
-    };
-    if let Err(message) = crate::fields::validate_modalities(&body) {
-        return Err(plan_refusal(&Refused::request(message), field));
-    }
-    let n = match crate::fields::choice_count(&body) {
-        Ok(n) => n,
-        Err(message) => return Err(plan_refusal(&Refused::request(message), field)),
-    };
-    let has_messages = body
-        .get("messages")
-        .and_then(Value::as_array)
-        .is_some_and(|list| !list.is_empty());
-    let prompts = if is_chat || has_messages {
-        Vec::new()
-    } else {
-        match crate::prompt_list::texts(body.get("prompt")) {
-            Ok(prompts) => prompts,
-            Err(refused) => return Err(plan_refusal(&refused, field)),
-        }
-    };
-    if n > 1 && !prompts.is_empty() {
-        return Err(plan_refusal(
-            &Refused::request("n above 1 cannot be served with a list of prompts"),
-            field,
-        ));
-    }
-    let streamed = body.get("stream").is_some_and(crate::pyrepr::truthy);
-    Ok(PlanHead {
-        body,
-        streamed,
-        n,
-        prompts,
-    })
-}
-
-/// The late `openai.plan` checks that are pure host and mirror
-/// `openai.zig:170-183`: streamed `return_progress` over `n > 1` or a prompt
-/// list, a non-boolean `parallel_tool_calls` and token streams. Upstream runs
-/// these after the prepare-plan fields; the port keeps them here so both the
-/// admitted path and the unchecked prompt-list/Cortheon paths see them.
-fn plan_tail(state: &AppState, is_chat: bool, head: &PlanHead) -> Result<(), Verdict> {
-    let field = if is_chat { "messages" } else { "prompt" };
-    if head.streamed
-        && head
-            .body
-            .get("return_progress")
-            .is_some_and(crate::pyrepr::truthy)
-        && (head.n > 1 || !head.prompts.is_empty())
-    {
-        return Err(plan_refusal(
-            &Refused::request(
-                "return_progress cannot be served with n above 1 or a list of prompts",
-            ),
-            field,
-        ));
-    }
-    if let Some(p) = head.body.get("parallel_tool_calls") {
-        if p.as_bool().is_none() {
-            return Err(plan_refusal(
-                &Refused::request("parallel_tool_calls must be a boolean"),
-                field,
-            ));
-        }
-    }
-    if let Err(refused) =
-        crate::token_stream::requested(&head.body, head.streamed, state.config.cortheon && is_chat)
-    {
-        return Err(plan_refusal(&refused, field));
-    }
-    Ok(())
-}
-
-/// The rest of `openai.plan`'s pure-host checks for the verdicts that do not
-/// run `chat.prepare` (`request_check.zig:30-33` still runs the whole plan
-/// before it reports a prompt list or Cortheon unchecked): grammar refusal,
-/// thinking fields, legacy/completion logprobs for `kept_probs`,
-/// `kept_probs`, `completion_echo.plan` and `cache_salt.field`.
-fn plan_unchecked_tail(state: &AppState, is_chat: bool, head: &PlanHead) -> Result<(), Verdict> {
-    let field = if is_chat { "messages" } else { "prompt" };
-    let body = &head.body;
-    if let Err(message) = crate::grammar::refusal(body) {
-        return Err(plan_refusal(&Refused::request(message), field));
-    }
-    let levels: Vec<&str> = state
-        .text
-        .as_ref()
-        .map(|t| t.effort_levels.iter().map(String::as_str).collect())
-        .unwrap_or_default();
-    if let Err(message) = crate::fields::thinking_fields(body, &levels) {
-        return Err(plan_refusal(&Refused::request(message), field));
-    }
-    let exact_bytes = body.get("logprobs").is_some_and(crate::pyrepr::truthy)
-        && state.engine_info.as_ref().is_some_and(|i| i.logprobs)
-        && state
-            .text
-            .as_ref()
-            .is_some_and(|t| t.tokenizer.token_bytes(0).is_some());
-    let logprobs = if is_chat {
-        crate::fields::probability_options(body, exact_bytes)
-    } else {
-        crate::fields::completion_logprobs(body, exact_bytes)
-    };
-    let logprobs = match logprobs {
-        Ok(count) => count,
-        Err(message) => return Err(plan_refusal(&Refused::request(message), field)),
-    };
-    if let Err(refused) = crate::cache_salt::field(&state.tool_ids, body) {
-        return Err(plan_refusal(&refused, field));
-    }
-    if let Err(refused) = crate::kept_probs::asked(body, logprobs) {
-        return Err(plan_refusal(&refused, field));
-    }
-    let prompt_rows = state
-        .engine_info
-        .as_ref()
-        .is_some_and(|i| i.prompt_logprobs);
-    if let Err(message) = crate::completion_echo::plan(body, !is_chat, head.streamed, prompt_rows) {
-        return Err(plan_refusal(&Refused::request(message), field));
-    }
-    plan_tail(state, is_chat, head)
-}
-
 /// The verdict on `raw` as POST /v1/chat/completions (`is_chat`) or
 /// /v1/completions gives it, the engine never asked.
 ///
@@ -214,22 +75,15 @@ fn plan_unchecked_tail(state: &AppState, is_chat: bool, head: &PlanHead) -> Resu
 #[must_use]
 pub fn check(state: &AppState, is_chat: bool, raw: &Value) -> Verdict {
     let field = if is_chat { "messages" } else { "prompt" };
-    let head = match plan_preflight(is_chat, raw) {
-        Ok(head) => head,
-        Err(verdict) => return verdict,
+    // openai.runNamed's plan step: the unified host plan in upstream order
+    let plan = match crate::openai_plan::plan(state, is_chat, raw, None, true) {
+        Ok(plan) => plan,
+        Err(refused) => return plan_refusal(&refused, field),
     };
-    let unchecked_list = !head.prompts.is_empty();
-    let unchecked_cortheon = state.cortheon.is_some() && is_chat;
-    if unchecked_list || unchecked_cortheon {
-        // Upstream `request_check.zig:30` calls the whole `openai.plan` before
-        // the prompt-list or Cortheon unchecked verdicts; validate the rest of
-        // the plan's pure-host checks before reporting them unchecked.
-        if let Err(verdict) = plan_unchecked_tail(state, is_chat, &head) {
-            return verdict;
-        }
-        if unchecked_list {
-            return Verdict::Unchecked(UNCHECKED_PROMPT_LIST.to_string());
-        }
+    if !plan.prompts.is_empty() {
+        return Verdict::Unchecked(UNCHECKED_PROMPT_LIST.to_string());
+    }
+    if state.cortheon.is_some() && is_chat {
         return Verdict::Unchecked(UNCHECKED_CORTHEON.to_string());
     }
     let prepared = if is_chat {
@@ -238,16 +92,11 @@ pub fn check(state: &AppState, is_chat: bool, raw: &Value) -> Verdict {
         crate::chat::prepare_completion_for_check(state, raw)
     };
     match prepared {
-        Ok(prepared) => {
-            if let Err(verdict) = plan_tail(state, is_chat, &head) {
-                return verdict;
-            }
-            Verdict::Admitted {
-                prompt_tokens: prepared.prompt_len,
-                max_tokens: prepared.request.max_tokens,
-                may_compact: state.config.compact_at.is_some(),
-            }
-        }
+        Ok(prepared) => Verdict::Admitted {
+            prompt_tokens: prepared.prompt_len,
+            max_tokens: prepared.request.max_tokens,
+            may_compact: state.config.compact_at.is_some(),
+        },
         Err(mut refused) => {
             let context = refused.kind == Kind::ContextLength;
             if context
@@ -262,7 +111,7 @@ pub fn check(state: &AppState, is_chat: bool, raw: &Value) -> Verdict {
             if refused.kind == Kind::Other {
                 refused.kind = Kind::Server;
             }
-            let streamed_error = context && head.streamed;
+            let streamed_error = context && plan.stream;
             let status = if streamed_error {
                 200
             } else {

@@ -503,6 +503,8 @@ fn translate_inner(
     if !body.is_object() {
         return Err(Refused::request("the request body must be a JSON object"));
     }
+    // one reply per request: n is 1, absent or null (fields.zig:315)
+    crate::fields::single_choice(body).map_err(Refused::request)?;
     // logprobs come on /v1/chat/completions only (responses_translate.zig:261)
     crate::fields::probability_options(body, false).map_err(Refused::request)?;
     for (name, message) in REFUSED {

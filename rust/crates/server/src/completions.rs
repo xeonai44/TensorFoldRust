@@ -71,33 +71,6 @@ pub async fn completions(
     if let Some(why) = crate::auth_scope::witness_denial(scopes, &body) {
         return crate::request_gate::deny_response(why);
     }
-    // `parallel_tool_calls` must be a boolean (openai.zig:164-166)
-    if let Some(p) = body.get("parallel_tool_calls") {
-        if p.as_bool().is_none() {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "error": {"message": "parallel_tool_calls must be a boolean", "type": "invalid_request_error"}
-                })),
-            )
-                .into_response();
-        }
-    }
-    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
-    if let Err(refused) = crate::token_stream::requested(&body, stream, false) {
-        let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
-        return (
-            code,
-            Json(crate::errors::wrap_error(crate::errors::error_body(
-                &refused, "prompt",
-            ))),
-        )
-            .into_response();
-    }
-    let separate_usage = body
-        .get("stream_options")
-        .and_then(Value::as_object)
-        .is_some_and(|o| o.get("include_usage").is_some_and(crate::pyrepr::truthy));
     let id = crate::ids::make("cmpl-", 32);
     // The request's trace: reply-log line, journal start and quarantine.
     let key_label = state.auth.match_headers(&headers).unwrap_or_default();
@@ -112,6 +85,106 @@ pub async fn completions(
         )
             .into_response();
     }
+    // The unified host plan (openai.zig:119): all plan-stage checks in
+    // upstream order before the prepare/render stage.
+    let plan = match crate::openai_plan::plan(&state, false, &body, None, false) {
+        Ok(plan) => plan,
+        Err(refused) => {
+            let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
+            let body = crate::errors::wrap_error(crate::errors::error_body(
+                &refused, "prompt",
+            ));
+            trace.reply(code.as_u16(), &body);
+            trace.finish();
+            return (code, Json(body)).into_response();
+        }
+    };
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let model = plan.named.clone();
+    let stream = plan.stream;
+    let separate_usage = plan.separate_usage;
+    let owner = key_digest;
+    // A raw completion's prompt list fans one engine request per prompt and
+    // merges the replies (prompt_list.zig; openai.zig:235). `n` above 1 fans
+    // the one prompt into n engine requests with derived seeds (choices.zig).
+    let fanned: Option<(Vec<Value>, bool, crate::prompt_list::PromptSum)> =
+        if !plan.prompts.is_empty() {
+            Some((
+                plan.prompts
+                    .iter()
+                    .map(|prompt| {
+                        let mut child = body.clone();
+                        if let Some(o) = child.as_object_mut() {
+                            o.insert("prompt".into(), Value::String(prompt.clone()));
+                        }
+                        child
+                    })
+                    .collect(),
+                false,
+                crate::prompt_list::PromptSum::Each,
+            ))
+        } else if plan.choices > 1 {
+            Some((
+                choice_children(&state, &body, &plan),
+                true,
+                crate::prompt_list::PromptSum::Once,
+            ))
+        } else {
+            None
+        };
+    if let Some((children, prompt_logprobs, sum)) = fanned {
+        if !state.config.request_log_replies {
+            if let Some(path) = &state.config.request_log {
+                crate::request_log::append(path, &plan.body, crate::request_log::FILE_LIMIT);
+            }
+        }
+        let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
+        let cancel_entry = cancellation.entry();
+        if stream {
+            return serve_fan_stream(
+                state.clone(),
+                children,
+                plan.separate_usage,
+                prompt_logprobs,
+                sum,
+                key_digest,
+                id,
+                model,
+                created,
+                gate_held,
+                cancellation,
+                cancel_entry,
+                trace,
+                false,
+                Vec::new(),
+                crate::tool_stream::Policy::new(false),
+            );
+        }
+        let (status, payload) = tokio::task::block_in_place(|| {
+            run_fan_whole(
+                &state,
+                &children,
+                &id,
+                &model,
+                created,
+                key_digest,
+                cancel_entry,
+                prompt_logprobs,
+                sum,
+                false,
+                &[],
+                &crate::tool_stream::Policy::new(false),
+            )
+        });
+        drop(cancellation);
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+        trace.reply(code.as_u16(), &payload);
+        trace.finish();
+        return (code, Json(payload)).into_response();
+    }
     // The completion's plan: the prompt as the model reads it, the same
     // shared tail the chat plan runs
     let prepared = match tokio::task::block_in_place(|| {
@@ -119,7 +192,12 @@ pub async fn completions(
     }) {
         Ok(p) => p,
         Err(refused) => {
-            let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
+            let mut refused = refused;
+            if refused.kind == crate::errors::Kind::Other {
+                refused.kind = crate::errors::Kind::Server;
+            }
+            let code = StatusCode::from_u16(crate::openai_prepare::fail_status(&refused))
+                .unwrap_or(StatusCode::BAD_REQUEST);
             let body = crate::errors::wrap_error(crate::errors::error_body(
                 &refused, "prompt",
             ));
@@ -129,14 +207,8 @@ pub async fn completions(
                 .into_response();
         }
     };
-    let owner = key_digest;
     let cancellation = crate::cancel_ids::Registration::new(&[id.as_str()], owner);
     let cancel_entry = cancellation.entry();
-    let created = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let model = crate::chat::reply_model(&state, &body);
     if stream {
         // The stream (openai.zig:456's Run.stream): the bridge's
         // completion shape, the usage a chunk of its own when asked, the
@@ -240,6 +312,23 @@ pub async fn completions(
     }
     // wholeBody's else branch (openai.zig:389-406): the choice carries the
     // reply's text, its legacy logprobs when asked, and vLLM's prompt_logprobs
+    let whole = completion_body(&id, &model, created, &reply, kept_probs);
+    trace.reply(StatusCode::OK.as_u16(), &whole);
+    trace.finish();
+    (StatusCode::OK, Json(whole)).into_response()
+}
+
+
+/// One completion reply body (`openai.wholeBody`'s completion branch,
+/// openai.zig:389-406): the choice's text, legacy logprobs, prompt rows, the
+/// usage and the response extras.
+pub(crate) fn completion_body(
+    id: &str,
+    model: &str,
+    created: u64,
+    reply: &crate::chat::Reply,
+    kept_probs: bool,
+) -> Value {
     let mut from: usize = 0;
     let legacy_logprobs = reply
         .logprobs
@@ -275,9 +364,397 @@ pub async fn completions(
         &reply.runtime,
         &reply.speculative,
     );
-    trace.reply(StatusCode::OK.as_u16(), &whole);
-    trace.finish();
-    (StatusCode::OK, Json(whole)).into_response()
+    whole
+}
+
+/// A fanned child's refusal in `Run.unsent`'s shape: `other` promotes to a
+/// server failure, `failStatus` picks the status, the body names "prompt".
+fn child_refusal(mut refused: crate::errors::Refused, field: &str) -> (u16, Value) {
+    if refused.kind == crate::errors::Kind::Other {
+        refused.kind = crate::errors::Kind::Server;
+    }
+    let status = crate::openai_prepare::fail_status(&refused);
+    let body = crate::errors::wrap_error(crate::errors::error_body(&refused, field));
+    (status, body)
+}
+
+/// The whole-reply fan sink: the merged body or first refusal stored once.
+struct WholeOut(Arc<std::sync::Mutex<Option<(u16, Value)>>>);
+
+impl crate::prompt_list::Out for WholeOut {
+    fn open(&mut self, _prompt_len: usize) -> Result<(), crate::prompt_list::Closed> {
+        Ok(())
+    }
+    fn event(&mut self, _payload: Option<Value>) -> Result<(), crate::prompt_list::Closed> {
+        Ok(())
+    }
+    fn reply(&mut self, status: u16, payload: Value) {
+        if let Ok(mut slot) = self.0.lock() {
+            *slot = Some((status, payload));
+        }
+    }
+}
+
+/// The choices' child bodies: choice `i`'s seed is `seedOf(base, i)`, with
+/// one fresh random 63-bit seed drawn for the request when none was named and
+/// `--prompt-seed` is off (choices.zig:25-32).
+pub(crate) fn choice_children(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+) -> Vec<Value> {
+    let named = plan
+        .fields
+        .get("seed")
+        .filter(|v| !v.is_null())
+        .map(|v| crate::chat::seed_bits(Some(v)));
+    let base = match named {
+        Some(seed) => Some(seed),
+        None if !state.config.prompt_seed => {
+            let mut bytes = [0u8; 8];
+            if getrandom::fill(&mut bytes).is_ok() {
+                Some(u64::from_le_bytes(bytes) & 0x7fff_ffff_ffff_ffff)
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
+    (0..plan.choices)
+        .map(|i| {
+            let mut child = raw.clone();
+            if let Some(base) = base {
+                let seed = crate::choices::seed_of(base, i);
+                let keep_named = i == 0 && named.is_some();
+                if !keep_named {
+                    if let Some(o) = child.as_object_mut() {
+                        o.insert("seed".into(), json!(seed));
+                    }
+                }
+            }
+            child
+        })
+        .collect()
+}
+
+/// `prompt_list.run`/`choices.run`'s whole branch (prompt_list.zig:137,
+/// choices.zig:38): each child body is the route's own request on its own
+/// thread (sequential under admission caps), merged whole.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_fan_whole(
+    state: &Arc<AppState>,
+    children: &[Value],
+    id: &str,
+    model: &str,
+    created: u64,
+    key_digest: Option<[u8; 32]>,
+    cancel: Arc<crate::cancel_ids::Entry>,
+    prompt_logprobs: bool,
+    sum: crate::prompt_list::PromptSum,
+    is_chat: bool,
+    tools: &[Value],
+    policy: &crate::tool_stream::Policy,
+) -> (u16, Value) {
+    let store = Arc::new(std::sync::Mutex::new(None));
+    let fan = crate::prompt_list::Fan::new(
+        Box::new(WholeOut(store.clone())),
+        children.len(),
+    );
+    let capped = state.config.admission.max_inflight > 0
+        || state.config.admission.max_inflight_per_key > 0;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let work = |i: usize| {
+        if fan.stopped() {
+            return;
+        }
+        let choice =
+            crate::prompt_list::Choice::new(Arc::clone(&fan), u32::try_from(i).unwrap_or(0));
+        let field = if is_chat { "messages" } else { "prompt" };
+        let prepared = if is_chat {
+            crate::chat::prepare_with_digest(state, &children[i], key_digest)
+        } else {
+            crate::chat::prepare_completion_unlogged(state, &children[i], key_digest)
+        };
+        let prepared = match prepared {
+            Ok(p) => p,
+            Err(refused) => {
+                let (status, body) = child_refusal(refused, field);
+                choice.reply(status, body);
+                return;
+            }
+        };
+        let mut reply =
+            crate::chat::generate_prepared_cancel(state, prepared, Some(cancel.clone()));
+        if let Some(refused) = reply.failed.clone() {
+            let (status, body) = child_refusal(refused, field);
+            choice.reply(status, body);
+            return;
+        }
+        let body = if is_chat {
+            let calls = crate::chat::attach_calls_with_metrics(
+                &mut reply,
+                tools,
+                policy,
+                Some(&state.metrics),
+            );
+            crate::chat::whole_body(id, model, created, &reply, calls.as_deref())
+        } else {
+            completion_body(id, model, created, &reply, false)
+        };
+        choice.reply(200, body);
+    };
+    if capped || children.len() <= 1 {
+        for i in 0..children.len() {
+            work(i);
+        }
+    } else {
+        let workers = crate::prompt_list::WORKERS.min(children.len());
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let next = &next;
+                let work = &work;
+                let fan = Arc::clone(&fan);
+                scope.spawn(move || loop {
+                    if fan.stopped() {
+                        return;
+                    }
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= children.len() {
+                        return;
+                    }
+                    work(i);
+                });
+            }
+        });
+    }
+    fan.whole(prompt_logprobs, sum);
+    let out = store.lock().ok().and_then(|s| s.clone());
+    out.unwrap_or_else(|| {
+        (
+            500,
+            crate::errors::wrap_error(json!({"message": "the reply failed"})),
+        )
+    })
+}
+
+/// The streamed fan's route sink: transforms each event to the route's SSE
+/// payload, records it on the trace and sends it on the channel.
+struct SseOut {
+    tx: tokio::sync::mpsc::Sender<Result<SseEvent, std::convert::Infallible>>,
+    trace: Arc<std::sync::Mutex<crate::request_trace::Trace>>,
+    request_id: String,
+}
+
+impl crate::prompt_list::Out for SseOut {
+    fn open(&mut self, _prompt_len: usize) -> Result<(), crate::prompt_list::Closed> {
+        if let Ok(mut trace) = self.trace.lock() {
+            trace.open();
+        }
+        Ok(())
+    }
+    fn event(&mut self, payload: Option<Value>) -> Result<(), crate::prompt_list::Closed> {
+        let event = match payload {
+            Some(body) => {
+                let shown = crate::confidential_output::event(body, &self.request_id);
+                if let Ok(mut trace) = self.trace.lock() {
+                    trace.event(Some(&shown));
+                }
+                SseEvent::default().data(crate::json_write::dumps(&shown))
+            }
+            None => {
+                if let Ok(mut trace) = self.trace.lock() {
+                    trace.event(None);
+                }
+                SseEvent::default().data("[DONE]")
+            }
+        };
+        self.tx
+            .blocking_send(Ok(event))
+            .map_err(|_| crate::prompt_list::Closed)
+    }
+    fn reply(&mut self, status: u16, payload: Value) {
+        if let Ok(mut trace) = self.trace.lock() {
+            trace.reply(status, &payload);
+        }
+    }
+}
+
+/// `prompt_list.run`/`choices.run`'s stream branch (prompt_list.zig:137,
+/// choices.zig:38): one head, each child's chunks indexed, held finishes in
+/// index order, one usage chunk and one `[DONE]`.
+#[allow(clippy::too_many_arguments)]
+fn serve_fan_stream(
+    state: Arc<AppState>,
+    children: Vec<Value>,
+    separate_usage: bool,
+    prompt_logprobs: bool,
+    sum: crate::prompt_list::PromptSum,
+    key_digest: Option<[u8; 32]>,
+    id: String,
+    model: String,
+    created: u64,
+    gate_held: crate::request_gate::Held,
+    cancellation: crate::cancel_ids::Registration,
+    cancel_entry: Arc<crate::cancel_ids::Entry>,
+    mut trace: crate::request_trace::Trace,
+    is_chat: bool,
+    tools: Vec<Value>,
+    policy: crate::tool_stream::Policy,
+) -> axum::response::Response {
+    let field = if is_chat { "messages" } else { "prompt" };
+    let mut starts = Vec::new();
+    for child in &children {
+        let prepared = match tokio::task::block_in_place(|| {
+            if is_chat {
+                crate::chat::prepare_with_digest(&state, child, key_digest)
+            } else {
+                crate::chat::prepare_completion_unlogged(&state, child, key_digest)
+            }
+        }) {
+            Ok(p) => p,
+            Err(refused) => {
+                if refused.kind == crate::errors::Kind::ContextLength {
+                    let body = crate::errors::wrap_error(crate::errors::error_body(
+                        &refused, field,
+                    ));
+                    trace.open();
+                    trace.event(Some(&body));
+                    trace.event(None);
+                    trace.finish();
+                    return context_refused_stream(refused);
+                }
+                let (status, body) = child_refusal(refused, field);
+                let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+                trace.reply(code.as_u16(), &body);
+                trace.finish();
+                return (code, Json(body)).into_response();
+            }
+        };
+        let start = match tokio::task::block_in_place(|| {
+            crate::chat::submit_prepared_streaming_cancel(
+                &state,
+                prepared,
+                Value::Null,
+                Some(cancel_entry.clone()),
+            )
+        }) {
+            Ok(start) => start,
+            Err(refused) => {
+                if refused.kind == crate::errors::Kind::ContextLength {
+                    let body = crate::errors::wrap_error(crate::errors::error_body(
+                        &refused, field,
+                    ));
+                    trace.open();
+                    trace.event(Some(&body));
+                    trace.event(None);
+                    trace.finish();
+                    return context_refused_stream(refused);
+                }
+                let (status, body) = child_refusal(refused, field);
+                let code = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+                trace.reply(code.as_u16(), &body);
+                trace.finish();
+                return (code, Json(body)).into_response();
+            }
+        };
+        starts.push(start);
+    }
+    let _ = prompt_logprobs;
+    let (sse_tx, sse_rx) =
+        tokio::sync::mpsc::channel::<Result<SseEvent, std::convert::Infallible>>(16);
+    let text = state.text.clone().expect("checked before the plan");
+    let trace_shared = Arc::new(std::sync::Mutex::new(trace));
+    let trace_out = Arc::clone(&trace_shared);
+    std::thread::spawn(move || {
+        let _cancellation = cancellation;
+        let _gate = gate_held;
+        let out = SseOut {
+            tx: sse_tx,
+            trace: trace_out,
+            request_id: format!("req-{}", crate::confidential_output::next_serial()),
+        };
+        let fan = crate::prompt_list::Fan::new(Box::new(out), starts.len());
+        for (i, start) in starts.iter().enumerate() {
+            let choice =
+                crate::prompt_list::Choice::new(Arc::clone(&fan), u32::try_from(i).unwrap_or(0));
+            if choice.open(start.prompt_len).is_err() {
+                break;
+            }
+        }
+        let mut receivers = Vec::new();
+        let mut bridges = Vec::new();
+        for (i, start) in starts.into_iter().enumerate() {
+            let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel::<crate::chat::ChunkOut>(16);
+            receivers.push((i, chunk_rx));
+            bridges.push((start, chunk_tx));
+        }
+        let state_for_bridge = Arc::clone(&state);
+        let id_for_bridge = id.clone();
+        let model_for_bridge = model.clone();
+        let fan_for_workers = Arc::clone(&fan);
+        let chunks_vec = Arc::new(std::sync::Mutex::new(receivers));
+        std::thread::scope(|scope| {
+            for (i, (start, tx)) in bridges.into_iter().enumerate() {
+                let state_b = Arc::clone(&state_for_bridge);
+                let id_b = id_for_bridge.clone();
+                let model_b = model_for_bridge.clone();
+                let text_b = Arc::clone(&text);
+                let tools_b = tools.clone();
+                let policy_b = policy.clone();
+                scope.spawn(move || {
+                    let _ = crate::chat::bridge(
+                        start,
+                        tx,
+                        id_b,
+                        model_b,
+                        created,
+                        text_b,
+                        tools_b,
+                        policy_b,
+                        is_chat,
+                        separate_usage,
+                        state_b,
+                    );
+                });
+                let fan_i = Arc::clone(&fan_for_workers);
+                let rx = chunks_vec
+                    .lock()
+                    .ok()
+                    .and_then(|list| list.iter().position(|(idx, _)| *idx == i))
+                    .and_then(|pos| {
+                        chunks_vec
+                            .lock()
+                            .ok()
+                            .map(|mut list| list.remove(pos).1)
+                    });
+                if let Some(mut rx) = rx {
+                    scope.spawn(move || {
+                        let choice = crate::prompt_list::Choice::new(
+                            fan_i,
+                            u32::try_from(i).unwrap_or(0),
+                        );
+                        while let Some(out) = rx.blocking_recv() {
+                            match out {
+                                crate::chat::ChunkOut::Chunk(v) => {
+                                    if choice.event(Some(v)).is_err() {
+                                        break;
+                                    }
+                                }
+                                crate::chat::ChunkOut::Done => break,
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        fan.streamed(separate_usage, sum);
+        if let Ok(mut t) = trace_shared.lock() {
+            t.finish();
+        }
+    });
+    Sse::new(tokio_stream::wrappers::ReceiverStream::new(sse_rx))
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }
 
 /// The context refusal inside the stream (openai.zig:345's
@@ -298,6 +775,46 @@ fn context_refused_stream(refused: crate::errors::Refused) -> axum::response::Re
     Sse::new(tokio_stream::wrappers::ReceiverStream::new(sse_rx))
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+/// The chat route's entry to the same streamed fan (its tools/policy gate
+/// the parsed calls; the route already holds the gate/cancel/trace).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn serve_fan_stream_pub(
+    state: Arc<AppState>,
+    children: Vec<Value>,
+    separate_usage: bool,
+    is_chat: bool,
+    sum: crate::prompt_list::PromptSum,
+    key_digest: Option<[u8; 32]>,
+    id: String,
+    model: String,
+    created: u64,
+    gate_held: crate::request_gate::Held,
+    cancellation: crate::cancel_ids::Registration,
+    cancel_entry: Arc<crate::cancel_ids::Entry>,
+    trace: crate::request_trace::Trace,
+    tools: Vec<Value>,
+    policy: crate::tool_stream::Policy,
+) -> axum::response::Response {
+    serve_fan_stream(
+        state,
+        children,
+        separate_usage,
+        true,
+        sum,
+        key_digest,
+        id,
+        model,
+        created,
+        gate_held,
+        cancellation,
+        cancel_entry,
+        trace,
+        is_chat,
+        tools,
+        policy,
+    )
 }
 
 #[cfg(test)]
