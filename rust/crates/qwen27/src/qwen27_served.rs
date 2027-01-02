@@ -5,6 +5,7 @@
 //! Metal host, lane backend, startup and device wiring remain a device gap.
 
 use crate::qwen27_resume::{checkpoint_fits, pin_reply_history};
+use tensorfold_engine::{Info, PromptCachePlan};
 use tensorfold_lanes::cache_modes;
 use tensorfold_lanes::prompt_cache::{Rules, Snapshots, Store};
 use tensorfold_lanes::stream::Stream;
@@ -23,13 +24,92 @@ pub fn cache_rules(chunk: u32, message_starts: u8) -> Rules {
     }
 }
 
+/// A planned prompt cache arm: the store's rules and its startup plan.
+///
+/// Upstream: `qwen27_served.zig:517  fn enableCache`'s plan and Store rules.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CacheArm {
+    pub rules: Rules,
+    pub plan: PromptCachePlan,
+}
+
+/// The host plan for `enableCache` (`qwen27_served.zig:517-524`) with the
+/// process readings injected: no arm when the plan's budget is zero, else the
+/// store's rules (`cacheRules`, `:512`) and plan.
+///
+/// # Errors
+/// The budget refusal text when an explicit budget would pass the cap or load
+/// limit.
+#[allow(clippy::too_many_arguments)] // upstream enableCache's readings/room/later/rules parameters
+pub fn enable_cache_plan_with(
+    total_ram: u64,
+    loaded: u64,
+    limit: Option<u64>,
+    gib: Option<f64>,
+    over_cap: bool,
+    room: u64,
+    later: u64,
+    chunk: u32,
+    message_starts: u8,
+) -> Result<Option<CacheArm>, String> {
+    let spare = room.saturating_sub(later);
+    let plan = crate::cache_fit::budget_beside_with(
+        total_ram, loaded, limit, gib, over_cap, spare, later, "",
+    )?;
+    if plan.budget_bytes == 0 {
+        return Ok(None);
+    }
+    Ok(Some(CacheArm {
+        rules: cache_rules(chunk, message_starts),
+        plan,
+    }))
+}
+
+/// `enable_cache_plan_with` over this process's OS readings, the production
+/// arm for the Qwen27 direct host.
+///
+/// # Errors
+/// The budget refusal text when an explicit budget would pass the cap.
+pub fn enable_cache_plan(
+    gib: Option<f64>,
+    over_cap: bool,
+    room: u64,
+    later: u64,
+    chunk: u32,
+    message_starts: u8,
+) -> Result<Option<CacheArm>, String> {
+    enable_cache_plan_with(
+        crate::cache_fit::ram().unwrap_or(0),
+        crate::cache_fit::footprint().unwrap_or(0),
+        None,
+        gib,
+        over_cap,
+        room,
+        later,
+        chunk,
+        message_starts,
+    )
+}
+
+/// Advertise the direct host's cache capabilities: `enableCache`'s three
+/// `Info` fields (`qwen27_served.zig:526-528`) and the cache-salt capability
+/// that upstream's `LaneHost` derives from its attached store
+/// (`lane_host.zig:204-205`), mirrored here because the Qwen27 direct host is
+/// the serial host rather than a lane host.
+pub fn advertise_cache(info: &mut Info, armed: bool, plan: Option<PromptCachePlan>) {
+    if armed {
+        info.cache_salt = true;
+        info.warm_turns = true;
+        info.prompt_cache = true;
+        info.prompt_cache_plan = plan;
+    }
+}
+
 /// A new slot's bytes against the room it found, plus the kept states' bytes freed since (their buffers' own sizes).
 ///
 /// Upstream: `qwen27_served.zig:198  const Left`.
 fn fits(free: usize, held: u64, store_held: u64, bytes: usize) -> bool {
-    (free as u64)
-        .saturating_add(held.saturating_sub(store_held))
-        >= bytes as u64
+    (free as u64).saturating_add(held.saturating_sub(store_held)) >= bytes as u64
 }
 
 /// Whether a new slot's `bytes` fit in `free`, once kept prompt states (never the one `restoring`) give theirs back.
@@ -125,15 +205,10 @@ pub fn keep_end<F: Snapshots>(store: &mut Store<F>, s: &Stream<'_>, stands: u32)
 /// a fallback never displaces a kept state or spends room promised to later marks.
 ///
 /// Upstream: `qwen27_served.zig:108  fn checkpoint`.
-pub fn checkpoint_room<F: Snapshots>(
-    store: &mut Store<F>,
-    s: &Stream<'_>,
-    at: u32,
-) -> bool {
+pub fn checkpoint_room<F: Snapshots>(store: &mut Store<F>, s: &Stream<'_>, at: u32) -> bool {
     let key = if !s.key.is_empty() { s.key } else { s.prompt() };
     checkpoint_fits(store, key, at, s.reuse.marks, s.decode_spans)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -173,7 +248,9 @@ mod tests {
         fn saved_ptr(saved: &Saved) -> *mut core::ffi::c_void {
             saved
                 .downcast_ref::<u32>()
-                .map_or(std::ptr::null_mut(), |v| v as *const u32 as *mut core::ffi::c_void)
+                .map_or(std::ptr::null_mut(), |v| {
+                    v as *const u32 as *mut core::ffi::c_void
+                })
         }
     }
 
@@ -183,7 +260,8 @@ mod tests {
 
     /// Upstream: `qwen27_served_test.zig` "--prompt-cache-gib 40: a later 192k-token slot takes its room back from kept states, never the one it restores".
     #[test]
-    fn prompt_cache_gib_40_a_later_192k_token_slot_takes_its_room_back_from_kept_states_never_the_one_it_restores() {
+    fn prompt_cache_gib_40_a_later_192k_token_slot_takes_its_room_back_from_kept_states_never_the_one_it_restores()
+     {
         let g: u64 = 1 << 30;
         let live = Arc::new(AtomicUsize::new(0));
         let mut store = store_of(live.clone(), Rules::default(), 40 * g);
@@ -192,21 +270,49 @@ mod tests {
             for (i, t) in tokens.iter_mut().enumerate() {
                 *t = (k * 1_000_000 + i) as u32;
             }
-            assert!(store.keep(&tokens[..at as usize + 1], at, std::ptr::null_mut(), &[], &[]));
+            assert!(store.keep(
+                &tokens[..at as usize + 1],
+                at,
+                std::ptr::null_mut(),
+                &[],
+                &[]
+            ));
         }
         let restoring = FakeStates::saved_ptr(&store.entries()[2].saved) as usize;
         let slot: usize = 12_900_000_000;
-        assert!(!take_room::<FakeStates>(None, 4 * g as usize, slot, None, &tokens));
-        assert!(take_room(Some(&mut store), 4 * g as usize, slot, Some(restoring), &tokens));
+        assert!(!take_room::<FakeStates>(
+            None,
+            4 * g as usize,
+            slot,
+            None,
+            &tokens
+        ));
+        assert!(take_room(
+            Some(&mut store),
+            4 * g as usize,
+            slot,
+            Some(restoring),
+            &tokens
+        ));
         assert_eq!(store.entries().len(), 1);
-        assert_eq!(FakeStates::saved_ptr(&store.entries()[0].saved) as usize, restoring);
-        assert!(!take_room(Some(&mut store), 0, 2 * slot, Some(restoring), &tokens));
+        assert_eq!(
+            FakeStates::saved_ptr(&store.entries()[0].saved) as usize,
+            restoring
+        );
+        assert!(!take_room(
+            Some(&mut store),
+            0,
+            2 * slot,
+            Some(restoring),
+            &tokens
+        ));
         assert_eq!(live.load(Ordering::SeqCst), 1);
     }
 
     /// Upstream: `qwen27_served_test.zig` "a reply's end keeps its prompt's born: newest conversations precede redundant history under pressure".
     #[test]
-    fn a_replys_end_keeps_its_prompts_born_newest_conversations_precede_redundant_history_under_pressure() {
+    fn a_replys_end_keeps_its_prompts_born_newest_conversations_precede_redundant_history_under_pressure()
+     {
         let at: u32 = 5000;
         for keep_others in [false, true] {
             for roomy in [false, true] {
@@ -214,7 +320,10 @@ mod tests {
                 let live = Arc::new(AtomicUsize::new(0));
                 let mut store = store_of(
                     live.clone(),
-                    Rules { warm: tensorfold_core::prompt_rules::Warm::On, ..Default::default() },
+                    Rules {
+                        warm: tensorfold_core::prompt_rules::Warm::On,
+                        ..Default::default()
+                    },
                     rows << 16,
                 );
                 store.set_keep_others(keep_others);
@@ -266,14 +375,32 @@ mod tests {
             at += 2048;
         }
         let len = tokens.len() as u32;
-        let p = store.begin_user(&tokens, len - 8, 16, len - 8, &[], &starts, std::ptr::null_mut(), &[]);
+        let p = store.begin_user(
+            &tokens,
+            len - 8,
+            16,
+            len - 8,
+            &[],
+            &starts,
+            std::ptr::null_mut(),
+            &[],
+        );
         assert_eq!(p.marks, vec![16, 129024, len - 8]);
         for &m in &p.marks {
             assert!(store.keep(&tokens, m, std::ptr::null_mut(), &starts, &[]));
         }
         let last = tokens.len() - 512;
         tokens[last] += 1;
-        let followup = store.begin_user(&tokens, len - 8, 16, len - 8, &[], &starts, std::ptr::null_mut(), &[]);
+        let followup = store.begin_user(
+            &tokens,
+            len - 8,
+            16,
+            len - 8,
+            &[],
+            &starts,
+            std::ptr::null_mut(),
+            &[],
+        );
         assert_eq!(followup.from, 129024);
         assert!(store.held() <= store.budget());
     }
@@ -286,7 +413,10 @@ mod tests {
         store.set_request_gen(99);
         let tokens = vec![5u32; 120];
         let mut s = Stream::init(Spec::new("gen", &tokens[..100], 20));
-        s.reuse = Reuse { generation: 7, ..Reuse::default() };
+        s.reuse = Reuse {
+            generation: 7,
+            ..Reuse::default()
+        };
         s.context.extend_from_slice(&tokens[100..]);
         keep_end(&mut store, &s, 119);
         assert_eq!(store.request_gen(), 99);
@@ -297,7 +427,14 @@ mod tests {
     #[test]
     fn keep_end_keeps_the_reply_end_and_checkpoint_room_follows_the_streams_key_and_marks() {
         let live = Arc::new(AtomicUsize::new(0));
-        let mut store = store_of(live, Rules { min_prompt: 0, ..Default::default() }, 1 << 30);
+        let mut store = store_of(
+            live,
+            Rules {
+                min_prompt: 0,
+                ..Default::default()
+            },
+            1 << 30,
+        );
         let prompt = vec![1u32; 48];
         let mut s = Stream::init(Spec::new("reply", &prompt, 8));
         s.context.extend_from_slice(&[2, 3, 4, 5, 6, 7, 8, 9]);
@@ -306,10 +443,98 @@ mod tests {
         assert_eq!(store.entries()[0].at, 55);
         let marks = [32u32];
         let s2 = Stream::init(Spec {
-            reuse: Reuse { marks: &marks, ..Reuse::default() },
+            reuse: Reuse {
+                marks: &marks,
+                ..Reuse::default()
+            },
             ..Spec::new("chk", &prompt, 1)
         });
         assert!(checkpoint_room(&mut store, &s2, 32));
         let _ = Standing::default();
+    }
+
+    /// Port-added: `enableCache`'s host plan (`qwen27_served.zig:517`) builds
+    /// the store rules (`cacheRules` `:512`) and returns no arm for a zero
+    /// budget; readings are injected instead of read from the process.
+    #[test]
+    fn enable_cache_plan_builds_cache_rules_and_arms_only_with_a_positive_budget() {
+        let gib = 1u64 << 30;
+        let total = 256 * gib;
+        let loaded = 172 * gib;
+        let room = 100 * gib;
+        let later = 4 * gib;
+        let arm = enable_cache_plan_with(total, loaded, None, None, false, room, later, 2048, 4)
+            .unwrap()
+            .expect("automatic cache arms");
+        assert_eq!(arm.rules, cache_rules(2048, 4));
+        assert_eq!(arm.rules.warm, tensorfold_core::prompt_rules::Warm::On);
+        assert_eq!(arm.rules.chunk, 2048);
+        assert!(!arm.rules.chunk_marks);
+        assert_eq!(arm.rules.message_starts, 4);
+        assert!(arm.plan.budget_bytes > 0);
+        assert_eq!(
+            arm.plan.budget_bytes,
+            crate::cache_fit::default_budget(total / 100 * 70 - (loaded + later) - 2 * gib)
+        );
+        assert_eq!(arm.plan.ready_footprint_bytes, Some(loaded));
+        assert_eq!(
+            arm.plan.source,
+            tensorfold_engine::PromptCacheSource::PhysicalFootprint
+        );
+
+        assert!(
+            enable_cache_plan_with(total, loaded, None, Some(0.0), false, room, later, 2048, 0)
+                .unwrap()
+                .is_none()
+        );
+        let refused =
+            enable_cache_plan_with(total, loaded, None, Some(8.0), false, room, later, 2048, 0)
+                .expect_err("past cap");
+        assert!(refused.contains("--prompt-cache-gib 8"));
+        let over =
+            enable_cache_plan_with(total, loaded, None, Some(8.0), true, room, later, 2048, 0)
+                .unwrap()
+                .expect("override arms");
+        assert_eq!(over.plan.budget_bytes, 8 * gib);
+        assert_eq!(over.plan.over_cap, Some(true));
+        assert!(over.plan.explicit_budget);
+
+        // No memory readings: automatic falls back to the 16 GiB floor beside spare room.
+        let free = enable_cache_plan_with(0, 0, None, None, false, 20 * gib, 0, 128, 0)
+            .unwrap()
+            .expect("automatic floor");
+        assert_eq!(free.plan.budget_bytes, 16 * gib);
+        assert_eq!(
+            free.plan.source,
+            tensorfold_engine::PromptCacheSource::MetalWorkingSet
+        );
+    }
+
+    /// Port-added: `enableCache`'s Info fields (`qwen27_served.zig:526-528`)
+    /// plus the dynamic `cache_salt` capability (`lane_host.zig:204-205`) for
+    /// the serial-host Qwen27 direct host.
+    #[test]
+    fn advertise_cache_sets_capabilities_only_when_a_store_is_armed() {
+        use tensorfold_engine::{Info, PromptCachePlan};
+        let plan = PromptCachePlan {
+            budget_bytes: 6 << 30,
+            ..PromptCachePlan::default()
+        };
+        let mut info = Info::default();
+        advertise_cache(&mut info, false, Some(plan));
+        assert!(!info.prompt_cache);
+        assert!(!info.cache_salt);
+        assert!(!info.warm_turns);
+        assert_eq!(info.prompt_cache_plan, None);
+
+        let mut info = Info::default();
+        advertise_cache(&mut info, true, Some(plan));
+        assert!(info.prompt_cache);
+        assert!(info.cache_salt);
+        assert!(info.warm_turns);
+        assert_eq!(info.prompt_cache_plan, Some(plan));
+        assert!(info.capability(tensorfold_engine::Capability::CacheSalt));
+        assert!(info.capability(tensorfold_engine::Capability::PromptCache));
+        assert!(info.capability(tensorfold_engine::Capability::WarmTurns));
     }
 }

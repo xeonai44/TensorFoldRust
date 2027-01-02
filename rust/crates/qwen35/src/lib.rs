@@ -14,6 +14,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 pub mod backend;
+pub mod cache_arm;
 pub mod config;
 pub mod config_checks;
 pub mod cpu_kernels;
@@ -183,6 +184,7 @@ pub enum Error {
     UnsupportedSenseNovaMhc,
     UnexpectedQwenTensor,
     QwenHeadTiednessMismatch,
+    QwenSnapshotPosition,
     InvalidQwenPrompt,
     InvalidQwenPosition,
     InvalidQwenToken,
@@ -233,6 +235,7 @@ impl std::fmt::Display for Error {
             Error::QwenHeadTiednessMismatch => {
                 f.write_str("the checkpoint's head tiedness disagrees with config.json")
             }
+            Error::QwenSnapshotPosition => f.write_str("the snapshot's position or length does not match the cache"),
             Error::InvalidQwenPrompt => f.write_str("invalid Qwen prompt"),
             Error::InvalidQwenPosition => f.write_str("invalid Qwen position"),
             Error::InvalidQwenToken => f.write_str("invalid Qwen token"),
