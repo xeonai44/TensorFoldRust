@@ -568,6 +568,8 @@ mod stream_guard_walks;
 #[cfg(test)]
 mod cache_salt_disk_walks;
 #[cfg(test)]
+mod cache_salt_host_walks;
+#[cfg(test)]
 mod learned_index_orphan_walks;
 
 #[cfg(test)]

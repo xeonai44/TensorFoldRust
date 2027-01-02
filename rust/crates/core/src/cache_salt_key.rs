@@ -1,8 +1,9 @@
 //! A salted prompt-cache key: its first words masked by the salt, so only the
 //! same salt's requests share states.
 //!
-//! Port of `zig/src/core/cache_salt_key.zig` (68 lines). The disk half
-//! (`cache_salt_disk_test.zig`) is not ported.
+//! Port of `zig/src/core/cache_salt_key.zig` (68 lines). The disk walk
+//! (`cache_salt_disk_test.zig`) lives beside the rows store in
+//! `tensorfold_lanes::cache_salt_disk_walks`.
 
 use crate::wyhash::Wyhash;
 

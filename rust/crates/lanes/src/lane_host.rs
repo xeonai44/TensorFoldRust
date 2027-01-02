@@ -1540,7 +1540,11 @@ fn fill_totals_locked(h: &LaneHost, shared: &Shared, out: &mut Status) {
 
 impl Engine for LaneHost {
     fn info(&self) -> Info {
-        self.info.clone()
+        let mut info = self.info.clone();
+        // Upstream `lane_host.zig:204-205 infoFn`: its store uses the cache
+        // key; Recall skips salted requests.
+        info.cache_salt = self.cache.is_some() || self.page_disk.is_some();
+        info
     }
 
     /// The server downcasts to this host for the Myelin control surface
