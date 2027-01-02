@@ -11,6 +11,7 @@
 //! an empty list; emitter Triton launches carry no list arguments).
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use serde_json::{Map, Value};
 
@@ -18,7 +19,8 @@ use crate::aot_host::Variants;
 use crate::block_calls::{Arg, Begin, Call, Dt, Named, Role, Roles, Tensor};
 use crate::block_window::{OArg, OCall, ORole};
 use crate::calls_check::{Error as CaptureError, Window};
-use crate::calls_check_host::CheckError;
+use crate::calls_check_host::{CheckError, aot_variants_from_dir, capture_plan, options_notices};
+use crate::config::Config;
 use crate::triton_call;
 
 fn rank(b: Begin) -> u8 {
@@ -491,7 +493,7 @@ fn arg_for_variants(a: &OArg) -> Arg<'_> {
     }
 }
 
-fn variant_check(
+pub(crate) fn variant_check(
     v: &mut Variants<'_>,
     c: &OCall,
     op: &Map<String, Value>,
@@ -639,6 +641,57 @@ pub fn check_windows_owned<'v>(
     }
     log.push('\n');
     Ok(bad + flow.miswired as usize)
+}
+
+/// The capture-dir driver over the owned seam: `checkAll`'s front half
+/// ([`capture_plan`]), option notices, `aot.json` variant gate, and owned
+/// emission of every capture window (`block_prefill.emitPrefill` for prefill
+/// windows, `block.emit` for decode windows), compared through
+/// [`check_windows_owned`] (`calls_check.zig:312  checkAll`).
+///
+/// # Errors
+/// [`CheckError::Capture`] for capture read/parse errors,
+/// [`CheckError::Window`] when a window's emitter refuses, [`CheckError::Spec`]
+/// for an `aot.json` descriptor error, or the call-check errors of
+/// [`check_windows_owned`].
+pub fn check_all_owned(
+    dir: &Path,
+    experts: &str,
+    log: &mut String,
+    show: usize,
+) -> Result<usize, CheckError> {
+    let plan = capture_plan(dir, experts).map_err(CheckError::Capture)?;
+    log.push_str(&options_notices(&plan.options));
+    let specs = aot_variants_from_dir(dir).map_err(CheckError::Spec)?;
+    let mut variants = specs.as_ref().map(|s| Variants::new(s));
+    let cfg = Config::default();
+    let mut emitted = Vec::with_capacity(plan.windows.len());
+    for win in &plan.windows {
+        let all = if win.prefill {
+            crate::block_prefill_window::emit_prefill(
+                &cfg,
+                &plan.widths,
+                plan.options,
+                &win.layers,
+                win.n,
+                win.start,
+                true,
+            )
+        } else {
+            crate::block_window::emit(
+                &cfg,
+                &plan.widths,
+                plan.options,
+                &win.layers,
+                win.n,
+                win.start,
+                true,
+            )
+        }
+        .map_err(CheckError::Window)?;
+        emitted.push(all);
+    }
+    check_windows_owned(&plan.windows, &emitted, variants.as_mut(), log, show)
 }
 
 #[cfg(test)]
@@ -848,5 +901,135 @@ mod tests {
             check_windows_owned(&ws, &[], None, &mut String::new(), 1),
             Err(CheckError::InvalidInput)
         );
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tensorfold-dsv41-calls-check-owned-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_weights(dir: &std::path::Path) {
+        let mut dense = crate::block::Widths::default();
+        parse_dense(&mut dense, include_str!("../fixtures/dense-k2.txt")).unwrap();
+        let k2 = dense.k2("L40.attn.wkv").unwrap();
+        dense.dense.insert("dspark.main_proj".to_owned(), k2);
+        let mut root = serde_json::Map::new();
+        for (name, k2) in &dense.dense {
+            root.insert(format!("{name}.trellis"), json!({"shape": [1, 1, k2 * 8]}));
+        }
+        std::fs::write(dir.join("weights.json"), Value::Object(root).to_string()).unwrap();
+    }
+
+    fn write_ops(
+        dir: &std::path::Path,
+        set: &str,
+        phase: &str,
+        all: &[OCall],
+        roles: &mut HashMap<String, i64>,
+    ) -> usize {
+        let launched = owned_launches(all);
+        let mut lines = Vec::new();
+        for c in &launched {
+            let mut op = op_for_call(c, roles).as_object().unwrap().clone();
+            op.insert("set".to_owned(), json!(set));
+            op.insert("phase".to_owned(), json!(phase));
+            lines.push(Value::Object(op).to_string());
+        }
+        std::fs::write(dir.join("ops.jsonl"), lines.join("\n")).unwrap();
+        launched.len()
+    }
+
+    /// Port-added: `checkDraft` (`dspark_emit.zig:490`-`:542`) over the owned
+    /// seam: reads the dSpark capture's weights and phases, emits each phase
+    /// through `phaseCalls` (i1 here) and logs the phase/dataflow/variant
+    /// summary with zero mismatches.
+    #[test]
+    fn check_draft_owned_drives_a_dspark_capture_phase() {
+        let experts = include_str!("../fixtures/expert-k2.txt");
+        let cfg = Config::default();
+        let mut w = widths();
+        let k2 = w.k2("L40.attn.wkv").unwrap();
+        w.dense.insert("dspark.main_proj".to_owned(), k2);
+        let dir = temp_dir("draft");
+        write_weights(&dir);
+        std::fs::write(dir.join("meta.json"), r#"{"prompt": 17}"#).unwrap();
+        let o = Options {
+            taps: true,
+            ..Options::default()
+        };
+        let all = crate::dspark_emit_window::emit_ingest(&cfg, &w, o, 1, 0).unwrap();
+        let mut roles = HashMap::new();
+        let n = write_ops(&dir, "P", "i1", &all, &mut roles);
+        assert!(n > 0);
+        let mut log = String::new();
+        let bad = crate::dspark_phases::check_draft(&dir, experts, &mut log, 4).unwrap();
+        assert_eq!(bad, 0, "{log}");
+        assert!(log.contains("P i1 (n 1): "), "{log}");
+        assert!(
+            log.contains(&format!("/{n} calls equal, {n} emitted\n")),
+            "{log}"
+        );
+        assert!(
+            log.contains("dataflow: 0 miswired; glue-written roles:"),
+            "{log}"
+        );
+        assert!(log.contains("\ninputs:"), "{log}");
+        // malformed/missing capture refuses through DriverError
+        assert_eq!(
+            crate::dspark_phases::check_draft(&dir.join("missing"), experts, &mut String::new(), 4),
+            Err(CheckError::Capture(CaptureError::Io))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Port-added: `checkAll` over the owned seam
+    /// (`calls_check.zig:312`-`:382`) as a capture-dir driver: capture_plan
+    /// derives widths/options from weights/meta/ops, the window is re-emitted
+    /// by `emitPrefill` and compared through `check_windows_owned`.
+    #[test]
+    fn check_all_owned_drives_a_capture_dir_through_the_owned_seam() {
+        let experts = include_str!("../fixtures/expert-k2.txt");
+        let cfg = Config::default();
+        let w = widths();
+        let dir = temp_dir("checkall");
+        write_weights(&dir);
+        std::fs::write(
+            dir.join("meta.json"),
+            r#"{"prompt": 100, "windows": [], "sets": {"a": {"layers": [0]}}}"#,
+        )
+        .unwrap();
+        let o = Options {
+            gm_v2: crate::knob_types::GmMode::One,
+            ..Options::default()
+        };
+        let all =
+            crate::block_prefill_window::emit_prefill(&cfg, &w, o, &[0], 8, 100, true).unwrap();
+        let mut roles = HashMap::new();
+        let n = write_ops(&dir, "a", "p8", &all, &mut roles);
+        assert!(n > 0);
+        let mut log = String::new();
+        let bad = check_all_owned(&dir, experts, &mut log, 4).unwrap();
+        assert_eq!(bad, 0, "{log}");
+        assert!(
+            log.contains("a p8 (layers { 0 }, n 8, from 100): "),
+            "{log}"
+        );
+        assert!(
+            log.contains(&format!("/{n} calls equal, {n} emitted\n")),
+            "{log}"
+        );
+        assert!(
+            log.contains("dataflow: 0 first reads hold another role's bytes"),
+            "{log}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

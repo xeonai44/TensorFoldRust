@@ -2970,7 +2970,7 @@ impl<'a> Seg<'a> {
     }
 }
 
-fn prepare_routed(
+pub(crate) fn prepare_routed(
     e: &mut Emitter<'_>,
     y: &OArg,
     w6: &OArg,
@@ -2997,7 +2997,7 @@ fn prepare_routed(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish_moe_output(
+pub(crate) fn finish_moe_output(
     e: &mut Emitter<'_>,
     routed: Option<&OArg>,
     y: &OArg,

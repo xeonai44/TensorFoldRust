@@ -56,6 +56,7 @@ pub mod block_window;
 pub mod block_prefill_emit_host;
 pub mod block_prefill_window;
 pub mod dspark_emit_window;
+pub mod dspark_phases;
 pub mod calls_check_owned;
 pub mod prefill_heads_emit;
 pub mod branches;
@@ -195,6 +196,10 @@ pub mod prompt_cone;
 mod block_window_walks;
 #[cfg(test)]
 mod block_prefill_dspark_walks;
+#[cfg(test)]
+mod dspark_chain_capture_walks;
+#[cfg(test)]
+mod prefill_overlap_walks;
 #[cfg(test)]
 mod published_admission_walks;
 #[cfg(test)]

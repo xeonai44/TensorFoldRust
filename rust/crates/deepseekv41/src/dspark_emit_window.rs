@@ -862,3 +862,107 @@ pub fn emit_pass_slots(
     }
     Ok(e.out)
 }
+
+pub use crate::metal_dspark_host::{CHAIN_CH, CHAIN_KP, CHAIN_RB, chain_roles};
+
+fn gcd(mut a: i64, mut b: i64) -> i64 {
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    a.abs()
+}
+
+/// TF_DSV41_DRAFT_CHAIN: the `_chain` kernel over `slots` slots of `n` rows,
+/// `c` candidates a row, optional conf head (`dspark_emit.zig:399  emitChain`).
+///
+/// # Errors
+/// [`WindowError::CandidateWidth`] when `c > chain_kp`; tensor admission
+/// errors from the emitter helpers otherwise.
+pub fn emit_chain(
+    cfg: &Config,
+    w: &Widths,
+    o: Options,
+    n: i64,
+    slots: i64,
+    c: i64,
+    conf: bool,
+) -> Result<Vec<OCall>, WindowError> {
+    if c > CHAIN_KP {
+        return Err(WindowError::CandidateWidth);
+    }
+    let mut e = Emitter::new(cfg, w, o, slots * n, 0);
+    let s = slots;
+    let r = i64::from(cfg.dspark_markov_rank);
+    let d = i64::from(cfg.hidden);
+    let v = i64::from(cfg.vocab);
+    let dim: i64 = if conf { d } else { 1024 };
+    let cand = e.buf(chain_roles::CAND.to_owned(), Dt::I32, &[s, n, c])?;
+    let cval = e.buf(chain_roles::CVAL.to_owned(), Dt::F32, &[s, n, c])?;
+    let hid = if conf {
+        e.buf(chain_roles::HID.to_owned(), Dt::Bf16, &[s, n, d])?
+    } else {
+        cval.clone()
+    };
+    let cw = if conf {
+        e.weight("dspark.conf".to_owned(), Dt::F32, &[d + r])?
+    } else {
+        cval.clone()
+    };
+    let cf = if conf {
+        e.buf(chain_roles::CONF.to_owned(), Dt::F32, &[s, n])?
+    } else {
+        cval.clone()
+    };
+    e.triton(
+        "_chain",
+        [s, 1, 1],
+        vec![
+            ("CAND", cand),
+            ("CVAL", cval),
+            ("c_stride", ei(c)),
+            ("n_cand", ei(c)),
+            (
+                "W1",
+                e.weight("dspark.markov.w1".to_owned(), Dt::Bf16, &[v, r])?,
+            ),
+            (
+                "W2",
+                e.weight("dspark.markov.w2".to_owned(), Dt::Bf16, &[v, r])?,
+            ),
+            ("HID", hid),
+            ("CW", cw),
+            (
+                "ANCHOR",
+                e.buf(chain_roles::ANCHOR.to_owned(), Dt::I32, &[s])?,
+            ),
+            (
+                "IPAR",
+                e.buf(chain_roles::IPAR.to_owned(), Dt::I64, &[s, 4])?,
+            ),
+            (
+                "FPAR",
+                e.buf(chain_roles::FPAR.to_owned(), Dt::F32, &[s, 3])?,
+            ),
+            (
+                "DRAFT",
+                e.buf(chain_roles::DRAFT.to_owned(), Dt::I32, &[s, n])?,
+            ),
+            ("CONF", cf),
+            (
+                "SCR",
+                e.buf(chain_roles::SCR.to_owned(), Dt::F64, &[s, 2, CHAIN_KP])?,
+            ),
+            ("D", ei(dim)),
+            ("N", ei(n)),
+            ("KP", ei(CHAIN_KP)),
+            ("CH", ei(CHAIN_CH)),
+            ("R", ei(r)),
+            ("RB", ei(CHAIN_RB.min(r).max(16))),
+            ("HB", ei(gcd(dim, 1024))),
+            ("HAS_CONF", eb(conf)),
+        ],
+    )?;
+    Ok(e.out)
+}
