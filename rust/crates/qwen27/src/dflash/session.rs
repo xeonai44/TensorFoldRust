@@ -36,7 +36,11 @@ impl Session {
         }
         Ok(Session {
             config: c,
-            context: Context { cache, begin: first, end: first },
+            context: Context {
+                cache,
+                begin: first,
+                end: first,
+            },
             ready: false,
         })
     }
@@ -47,9 +51,11 @@ impl Session {
         if batch.layers[..count] != self.config.taps[..count] || batch.positions.is_empty() {
             return Err(Error::BadCommittedTaps);
         }
-        batch
-            .values
-            .check(batch.positions.len() as u32, self.config.ring_width(), DType::BF16)?;
+        batch.values.check(
+            batch.positions.len() as u32,
+            self.config.ring_width(),
+            DType::BF16,
+        )?;
         let end = self
             .context
             .end
@@ -111,7 +117,7 @@ impl Session {
         batch: &Batch<'_>,
         pending: u32,
         block: u32,
-        options: &Options,
+        options: &Options<'_>,
     ) -> Result<Tree, Error> {
         if self.config != graph.config || !self.ready {
             return Err(Error::BadDraftContext);
@@ -130,7 +136,7 @@ impl Session {
         )?;
         self.context = next;
         let first = next.end.checked_add(1).ok_or(Error::BadDraftPosition)?;
-        selector::propose(graph, &lattice, pending, first, options, None)
+        selector::propose(graph, &lattice, pending, first, options)
     }
 
     /// The next draw's position (upstream session.zig:45  firstDraw).
@@ -138,7 +144,10 @@ impl Session {
         if !self.ready {
             return Err(Error::DraftContextNotReady);
         }
-        self.context.end.checked_add(1).ok_or(Error::BadDraftPosition)
+        self.context
+            .end
+            .checked_add(1)
+            .ok_or(Error::BadDraftPosition)
     }
 
     /// The single draw (upstream session.zig:49  propose).
@@ -166,20 +175,14 @@ impl Session {
         pending: u32,
         first_draw: u64,
         block: u32,
-        options: &Options,
+        options: &Options<'_>,
     ) -> Result<Tree, Error> {
         if self.config != graph.config || first_draw != self.first_draw()? {
             return Err(Error::BadDraftPosition);
         }
-        let lattice = execution::forward_block(
-            ops,
-            graph,
-            preparation,
-            self.context,
-            pending,
-            block,
-        )?;
-        selector::propose(graph, &lattice, pending, first_draw, options, None)
+        let lattice =
+            execution::forward_block(ops, graph, preparation, self.context, pending, block)?;
+        selector::propose(graph, &lattice, pending, first_draw, options)
     }
 
     /// The full tree (upstream session.zig:61  tree).
@@ -191,10 +194,10 @@ impl Session {
         preparation: &Preparation,
         pending: u32,
         first_draw: u64,
-        options: &Options,
+        options: &Options<'_>,
     ) -> Result<Tree, Error> {
         let lattice = self.propose(ops, graph, preparation, pending, first_draw)?;
-        selector::propose(graph, &lattice, pending, first_draw, options, None)
+        selector::propose(graph, &lattice, pending, first_draw, options)
     }
 }
 

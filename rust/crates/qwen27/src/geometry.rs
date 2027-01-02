@@ -170,10 +170,25 @@ pub fn a3b(c: &Config) -> bool {
 }
 
 pub fn qualified_supported(c: &Config) -> Result<(), Error> {
-    let layers = c.layers;
-    let dense = (c.hidden == 5120 && c.intermediate == 17408 && layers == 64 && c.heads == 24 && c.v_heads == 48 && c.kv_heads == 4)
-        || (c.hidden == 4096 && c.intermediate == 12288 && layers == 32 && c.heads == 16 && c.v_heads == 32 && c.kv_heads == 4)
-        || (c.hidden == 2560 && c.intermediate == 9216 && layers == 32 && c.heads == 16 && c.v_heads == 32 && c.kv_heads == 4);
+    let layers = c.physical_layers();
+    let dense = (c.hidden == 5120
+        && c.intermediate == 17408
+        && layers == 64
+        && c.heads == 24
+        && c.v_heads == 48
+        && c.kv_heads == 4)
+        || (c.hidden == 4096
+            && c.intermediate == 12288
+            && layers == 32
+            && c.heads == 16
+            && c.v_heads == 32
+            && c.kv_heads == 4)
+        || (c.hidden == 2560
+            && c.intermediate == 9216
+            && layers == 32
+            && c.heads == 16
+            && c.v_heads == 32
+            && c.kv_heads == 4);
     let dense = dense && c.k_heads == 16 && c.experts == 0;
     let routed = c.hidden == 3072
         && c.intermediate == 1024
@@ -253,7 +268,11 @@ mod tests {
     impl Headers {
         fn tensor(&mut self, name: &str, dtype: &str, dims: &[usize]) {
             let first = self.end;
-            let mut len: usize = if dtype == "U32" || dtype == "F32" { 4 } else { 2 };
+            let mut len: usize = if dtype == "U32" || dtype == "F32" {
+                4
+            } else {
+                2
+            };
             for &d in dims {
                 len *= d;
             }
@@ -277,7 +296,10 @@ mod tests {
         }
 
         fn build(c: &Case) -> tensorfold_safetensors::Header {
-            let mut h = Headers { text: String::new(), end: 0 };
+            let mut h = Headers {
+                text: String::new(),
+                end: 0,
+            };
             h.linear("model.embed_tokens", 248320, c.h);
             h.linear("lm_head", 248320, c.h);
             h.tensor("model.norm.weight", "BF16", &[c.h]);
@@ -310,7 +332,11 @@ mod tests {
                             if j == 4 { c.vh * 128 } else { c.h },
                         );
                     }
-                    h.tensor(&format!("{p}linear_attn.conv1d.weight"), "BF16", &[c.qkv, 4, 1]);
+                    h.tensor(
+                        &format!("{p}linear_attn.conv1d.weight"),
+                        "BF16",
+                        &[c.qkv, 4, 1],
+                    );
                     for s in ["A_log", "dt_bias"] {
                         h.tensor(&format!("{p}linear_attn.{s}"), "F32", &[c.vh]);
                     }
@@ -399,8 +425,16 @@ mod tests {
                     check_packed(
                         &header,
                         &format!("{p}mlp.{s}"),
-                        if j == 2 { parsed.hidden } else { parsed.intermediate },
-                        if j == 2 { parsed.intermediate } else { parsed.hidden },
+                        if j == 2 {
+                            parsed.hidden
+                        } else {
+                            parsed.intermediate
+                        },
+                        if j == 2 {
+                            parsed.intermediate
+                        } else {
+                            parsed.hidden
+                        },
                     );
                 }
                 if parsed.kind(i) == Kind::Linear {
@@ -418,7 +452,11 @@ mod tests {
                             &header,
                             &format!("{p}linear_attn.{s}"),
                             *n,
-                            if j == 4 { parsed.gdn_value_dim() } else { parsed.hidden },
+                            if j == 4 {
+                                parsed.gdn_value_dim()
+                            } else {
+                                parsed.hidden
+                            },
                         );
                     }
                 } else {
@@ -474,10 +512,7 @@ mod tests {
         for mutate in bads {
             let mut bad = c.clone();
             mutate(&mut bad);
-            assert_eq!(
-                Err(Error::UnqualifiedQwenShape),
-                supported(&bad)
-            );
+            assert_eq!(Err(Error::UnqualifiedQwenShape), supported(&bad));
         }
         let mut bad = c;
         bad.kinds[0] = Kind::Attention;
@@ -497,7 +532,11 @@ mod tests {
             vh: usize,
             tied: bool,
         ) -> Result<(), Error> {
-            let tie = if tied { ",\"tie_word_embeddings\":true" } else { "" };
+            let tie = if tied {
+                ",\"tie_word_embeddings\":true"
+            } else {
+                ""
+            };
             let json = format!(
                 r#"{{"model_type":"qwen3_5","text_config":{{"model_type":"qwen3_5_text","hidden_size":{h},"intermediate_size":{m},"num_hidden_layers":{layers},"num_attention_heads":{heads},"num_key_value_heads":{kv},"head_dim":256,"vocab_size":248320{tie},"linear_num_key_heads":16,"linear_num_value_heads":{vh},"linear_key_head_dim":128,"linear_value_head_dim":128,"linear_conv_kernel_dim":4,"partial_rotary_factor":0.25,"eos_token_id":248044}}}}"#
             );
@@ -544,5 +583,4 @@ mod tests {
         c.top_k = 10;
         assert_eq!(Err(Error::UnqualifiedQwenShape), qualified_supported(&c));
     }
-
 }

@@ -7,8 +7,8 @@
 //! following with the runtime tranches.
 
 use crate::dflash::config::Config;
-use tensorfold_safetensors::Tensor;
 use crate::dflash::weights::Graph;
+use tensorfold_safetensors::Tensor;
 
 /// Why a draft operator or selector refused (upstream operators.zig /
 /// selector.zig's error sets).
@@ -22,6 +22,7 @@ pub enum Error {
     DraftCodebookShape,
     DraftCodebookFinite,
     BadDraftSelector,
+    BadDraftCosts,
     BadDraftParents,
     DraftScoreFinite,
     // the runtime walks' refusals (upstream's runtime_* error sets)
@@ -52,6 +53,7 @@ impl std::fmt::Display for Error {
             Error::DraftCodebookShape => "the codebook's shape is wrong",
             Error::DraftCodebookFinite => "a codebook value is not finite",
             Error::BadDraftSelector => "the selector's options are wrong",
+            Error::BadDraftCosts => "the draft costs are malformed",
             Error::BadDraftParents => "the draft parents are malformed",
             Error::DraftScoreFinite => "a draft score is not finite",
             Error::DraftBackendFailed => "the draft backend failed",
@@ -131,9 +133,7 @@ impl Default for Preparation {
 impl Preparation {
     pub fn check(&self) -> Result<(), Error> {
         let unhashed = self.source_sha256 == [0u8; 32];
-        if self.mode == Mode::PreparedQ4Reference
-            && (!self.quantization_verified || unhashed)
-        {
+        if self.mode == Mode::PreparedQ4Reference && (!self.quantization_verified || unhashed) {
             return Err(Error::DraftPreparationUnqualified);
         }
         if self.mode == Mode::PythonQ4g64
@@ -224,19 +224,108 @@ impl Lattice {
 }
 
 /// The selector's options (upstream selector.zig:5  Options).
-#[derive(Clone, Copy, Debug)]
-pub struct Options {
+#[derive(Clone, Copy)]
+pub struct Options<'a> {
     pub nodes: u32,
     pub children: u32,
     pub tau: f64,
     pub edge: f64,
     pub noise_weight: f64,
     pub temperature: f64,
+    pub noise: Option<&'a dyn Noise>,
+    pub costs: &'a [f64],
+    pub overhead_ms: f64,
 }
 
-impl Default for Options {
+impl std::fmt::Debug for Options<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Options")
+            .field("nodes", &self.nodes)
+            .field("children", &self.children)
+            .field("tau", &self.tau)
+            .field("edge", &self.edge)
+            .field("noise_weight", &self.noise_weight)
+            .field("temperature", &self.temperature)
+            .field("noise", &self.noise.is_some())
+            .field("costs", &self.costs)
+            .field("overhead_ms", &self.overhead_ms)
+            .finish()
+    }
+}
+
+impl<'a> Default for Options<'a> {
     fn default() -> Self {
-        Options { nodes: 15, children: 4, tau: 1.5, edge: 0.6, noise_weight: 0.7, temperature: 1.0 }
+        Options {
+            nodes: 15,
+            children: 4,
+            tau: 1.5,
+            edge: 0.6,
+            noise_weight: 0.7,
+            temperature: 1.0,
+            noise: None,
+            costs: &[],
+            overhead_ms: 0.0,
+        }
+    }
+}
+
+/// One stream's proposal request (upstream runtime_model.zig:186  Proposal).
+/// The host half carries the selection knobs without the parked-context
+/// pointer, which belongs to the device runtime.
+pub struct Proposal<'a> {
+    pub pending: u32,
+    pub nodes: u32,
+    pub costs: &'a [f64],
+    pub overhead_ms: f64,
+    pub defer_price: bool,
+    pub chain: bool,
+    pub noise: Option<&'a dyn Noise>,
+    pub temperature: f64,
+}
+
+impl Default for Proposal<'_> {
+    fn default() -> Self {
+        Proposal {
+            pending: 0,
+            nodes: 0,
+            costs: &[],
+            overhead_ms: 0.0,
+            defer_price: true,
+            chain: false,
+            noise: None,
+            temperature: 1.0,
+        }
+    }
+}
+
+/// The lane core prices complete candidate prefixes with its calibrated
+/// landing rates (upstream runtime_model.zig:198  selection).
+pub fn selection<'a>(p: &Proposal<'a>) -> Options<'a> {
+    let mut options = if !p.costs.is_empty() {
+        lone_selection(p.nodes)
+    } else {
+        Options {
+            nodes: p.nodes,
+            ..Options::default()
+        }
+    };
+    if p.chain {
+        options.children = 1;
+    }
+    options.costs = if p.defer_price { &[] } else { p.costs };
+    options.overhead_ms = if p.defer_price { 0.0 } else { p.overhead_ms };
+    options.noise = p.noise;
+    options.temperature = p.temperature;
+    options
+}
+
+/// A lone lane's full candidate tree, before the core prices its prefixes
+/// (upstream runtime_model.zig:208  loneSelection).
+pub fn lone_selection(nodes: u32) -> Options<'static> {
+    Options {
+        nodes,
+        children: 16,
+        ..Options::default()
     }
 }
 
@@ -318,8 +407,7 @@ fn edges(g: &Graph, lattice: &Lattice, parent: u32, token: u32, depth: u32) -> R
 fn expand(
     g: &Graph,
     lattice: &Lattice,
-    options: &Options,
-    noise: Option<&dyn Noise>,
+    options: &Options<'_>,
     first: u64,
     parent_token: u32,
     parent: i32,
@@ -328,15 +416,18 @@ fn expand(
     frontier: &mut Vec<Node>,
 ) -> Result<(), Error> {
     let mut scores = [0f64; 16];
-    let mut order = [0u32; 16];
-    let temperature = if noise.is_some() { options.temperature.max(1e-6) } else { 1.0 };
+    let temperature = if options.noise.is_some() {
+        options.temperature.max(1e-6)
+    } else {
+        1.0
+    };
     let row = depth as usize * lattice.topk as usize;
     let mut maximum = f64::NEG_INFINITY;
     for i in 0..lattice.topk as usize {
         let token = lattice.candidates[row + i];
         let mut score = lattice.unary[row + i] as f64 / temperature
             + options.edge * edges(g, lattice, parent_token, token, depth)? / temperature;
-        if let Some(n) = noise {
+        if let Some(n) = options.noise {
             score += options.noise_weight * n.draw(first + depth as u64, token)?;
         }
         score /= options.tau;
@@ -344,7 +435,6 @@ fn expand(
             return Err(Error::DraftScoreFinite);
         }
         scores[i] = score;
-        order[i] = i as u32;
         maximum = maximum.max(score);
     }
     let mut denominator = 0f64;
@@ -365,7 +455,10 @@ fn expand(
             a.cmp(&b)
         }
     });
-    for &i in idx.iter().take((options.children as usize).min(lattice.topk as usize)) {
+    for &i in idx
+        .iter()
+        .take((options.children as usize).min(lattice.topk as usize))
+    {
         frontier.push(Node {
             score: cumulative + scores[i as usize],
             parent,
@@ -382,24 +475,27 @@ pub fn propose(
     lattice: &Lattice,
     anchor: u32,
     first_position: u64,
-    options: &Options,
-    noise: Option<&dyn Noise>,
+    options: &Options<'_>,
 ) -> Result<Tree, Error> {
     g.config.check().map_err(|_| Error::BadDraftSelector)?;
-    for t in [&g.predecessor, &g.successor] {
-        if t.dtype != tensorfold_safetensors::DType::BF16
-            || t.shape.len() != 2
-            || t.shape[0] != g.config.vocab as usize
-            || t.shape[1] != g.config.rank as usize
-        {
-            return Err(Error::DraftCodebookShape);
+    // a v1 draft has no codebooks (rank 0): its edges score nothing and its
+    // tree follows each depth's marginals (upstream selector.zig:88)
+    if g.config.rank > 0 {
+        for t in [&g.predecessor, &g.successor] {
+            if t.dtype != tensorfold_safetensors::DType::BF16
+                || t.shape.len() != 2
+                || t.shape[0] != g.config.vocab as usize
+                || t.shape[1] != g.config.rank as usize
+            {
+                return Err(Error::DraftCodebookShape);
+            }
         }
     }
     lattice.check(&g.config)?;
     if anchor >= g.config.vocab
-        || options.nodes > 32
+        || options.nodes > 63
         || options.children == 0
-        || options.children > 4
+        || options.children > 16
         || lattice.topk > 16
         || !options.tau.is_finite()
         || options.tau <= 0.0
@@ -410,6 +506,19 @@ pub fn propose(
     {
         return Err(Error::BadDraftSelector);
     }
+    if !options.overhead_ms.is_finite() || options.overhead_ms < 0.0 {
+        return Err(Error::BadDraftCosts);
+    }
+    if !options.costs.is_empty() {
+        if options.costs.len() <= options.nodes as usize {
+            return Err(Error::BadDraftCosts);
+        }
+        for &ms in options.costs {
+            if !ms.is_finite() || ms <= 0.0 {
+                return Err(Error::BadDraftCosts);
+            }
+        }
+    }
     let mut frontier: Vec<Node> = Vec::new();
     let mut tokens = vec![0u32; options.nodes as usize];
     let mut parents = vec![0i32; options.nodes as usize];
@@ -419,7 +528,6 @@ pub fn propose(
             g,
             lattice,
             options,
-            noise,
             first_position,
             anchor,
             -1,
@@ -447,7 +555,6 @@ pub fn propose(
                 g,
                 lattice,
                 options,
-                noise,
                 first_position,
                 node.token,
                 me as i32,
@@ -456,6 +563,22 @@ pub fn propose(
                 &mut frontier,
             )?;
         }
+    }
+    // Each included path contributes its probability to expected accepted
+    // depth; every prefix is parent-closed (upstream selector.zig:118).
+    if !options.costs.is_empty() {
+        let mut best = 0usize;
+        let mut expected = 1.0f64;
+        let mut rate = expected / (options.costs[0] + options.overhead_ms);
+        for (i, &score) in scores[..count].iter().enumerate() {
+            expected += score.exp();
+            let next = expected / (options.costs[i + 1] + options.overhead_ms);
+            if next > rate {
+                rate = next;
+                best = i + 1;
+            }
+        }
+        count = best;
     }
     Ok(Tree {
         tokens: tokens[..count].to_vec(),
@@ -480,7 +603,11 @@ mod tests {
         let parents = t.verify_parents().unwrap();
         assert_eq!(&[-1i32, 0, 0, 1, 3], &parents[..]);
         // a parent past its own row refuses
-        let bad = Tree { tokens: vec![], parents: vec![-1, 2], scores: vec![] };
+        let bad = Tree {
+            tokens: vec![],
+            parents: vec![-1, 2],
+            scores: vec![],
+        };
         assert_eq!(Err(Error::BadDraftParents), bad.verify_parents());
     }
 
@@ -491,9 +618,12 @@ mod tests {
             Err(Error::DraftPreparationUnqualified),
             Preparation::default().check()
         );
-        Preparation { mode: Mode::Bf16Reference, ..Default::default() }
-            .check()
-            .unwrap();
+        Preparation {
+            mode: Mode::Bf16Reference,
+            ..Default::default()
+        }
+        .check()
+        .unwrap();
         Preparation {
             quantization_verified: true,
             default_proposal_parity: true,
@@ -515,12 +645,16 @@ mod tests {
             stride: 5120,
             dtype: tensorfold_safetensors::DType::BF16,
         };
-        v.check(8, 5120, tensorfold_safetensors::DType::BF16).unwrap();
+        v.check(8, 5120, tensorfold_safetensors::DType::BF16)
+            .unwrap();
         assert_eq!(
             Err(Error::DraftOperatorShape),
             v.check(8, 5120, tensorfold_safetensors::DType::F32)
         );
-        assert_eq!(Err(Error::DraftOperatorShape), v.check(8, 25600, tensorfold_safetensors::DType::BF16));
+        assert_eq!(
+            Err(Error::DraftOperatorShape),
+            v.check(8, 25600, tensorfold_safetensors::DType::BF16)
+        );
     }
 
     /// The lattice's shape, ids and finiteness (upstream's Lattice.check
@@ -532,7 +666,10 @@ mod tests {
             depth: 2,
             topk: c.topk,
             rank: c.rank,
-            candidates: vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32],
+            candidates: vec![
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+                24, 25, 26, 27, 28, 29, 30, 31, 32,
+            ],
             unary: vec![0.0; 32],
             projected: vec![0.0; 2 * c.rank as usize],
         };
