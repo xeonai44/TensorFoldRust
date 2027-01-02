@@ -255,7 +255,9 @@ impl<F: Snapshots> Store<F> {
                     family.peer_finish(key, false)
                 };
                 if matches!(finished, Some(Err(_))) {
-                    note("finishing peer disk admission failed (WriteFailed)".into());
+                    note(format_args!(
+                        "finishing peer disk admission failed (WriteFailed)"
+                    ));
                 }
                 this.imprint
                     .as_mut()
@@ -271,7 +273,9 @@ impl<F: Snapshots> Store<F> {
                 family.peer_finish(key, success)
             };
             if matches!(finished, Some(Err(_))) {
-                note("finishing peer disk admission failed (WriteFailed)".into());
+                note(format_args!(
+                    "finishing peer disk admission failed (WriteFailed)"
+                ));
             }
             this.imprint
                 .as_mut()
@@ -320,9 +324,9 @@ impl<F: Snapshots> Store<F> {
         };
         if let Err(problem) = written {
             if self.finish_pending().is_err() {
-                note("learned cleanup remains pending".into());
+                note(format_args!("learned cleanup remains pending"));
             }
-            note(format!(
+            note(format_args!(
                 "learning {} tokens failed ({}); retry delayed",
                 at, problem
             ));
@@ -335,9 +339,9 @@ impl<F: Snapshots> Store<F> {
             .add(key, at, tokens, starts, bytes)
         {
             if self.finish_pending().is_err() {
-                note("learned cleanup remains pending".into());
+                note(format_args!("learned cleanup remains pending"));
             }
-            note(format!(
+            note(format_args!(
                 "indexing {} learned tokens failed ({}); retry delayed",
                 at, problem
             ));
@@ -346,7 +350,11 @@ impl<F: Snapshots> Store<F> {
         if self.imprint.as_ref().unwrap().clear_pending().is_err() {
             return false;
         }
-        note(format!("learned {} tokens to disk", at));
+        // Upstream guards this information line with `!is_test` (and its
+        // standalone log level is warn), so the test sink keeps only warnings.
+        if !cfg!(test) {
+            tensorfold_core::prompt_cache_note::note(format_args!("learned {} tokens to disk", at));
+        }
         true
     }
 
@@ -362,7 +370,7 @@ impl<F: Snapshots> Store<F> {
             HoldState::Held => false,
         };
         if self.finish_pending().is_err() {
-            note("learned cleanup remains pending".into());
+            note(format_args!("learned cleanup remains pending"));
         }
         if took {
             self.imprint.as_mut().unwrap().unlock();
@@ -381,7 +389,9 @@ impl<F: Snapshots> Store<F> {
             HoldState::Held => false,
         };
         if let Err(problem) = self.unlearn_checked(key) {
-            note(format!("forgetting a learned state failed ({problem})"));
+            note(format_args!(
+                "forgetting a learned state failed ({problem})"
+            ));
         }
         if took {
             self.imprint.as_mut().unwrap().unlock();
@@ -489,19 +499,25 @@ struct Other {
 
 /// Upstream: `learningPaused` (prompt_learn.zig:124).
 fn learning_paused(floor: u64) {
-    note(format!(
+    note(format_args!(
         "learning paused: free disk cannot preserve the {} MiB floor",
         floor >> 20
     ));
 }
 
-/// A line on the engine's log; tests stay quiet. Upstream: `note`
-/// (prompt_cache.zig:509).
-pub(crate) fn note(message: String) {
-    if cfg!(test) {
-        return;
+/// A line on the engine's log: unit tests hear it through the prompt-cache
+/// note sink (as `prompt_cache.rs`), release builds log it with the
+/// "prompt cache: " prefix. Upstream: `pc.note` (prompt_cache.zig:509 /
+/// prompt_cache_note.zig:20).
+pub(crate) fn note(args: std::fmt::Arguments<'_>) {
+    #[cfg(test)]
+    {
+        tensorfold_core::prompt_cache_note::hear(args);
     }
-    eprintln!("prompt cache: {message}");
+    #[cfg(not(test))]
+    {
+        tensorfold_core::prompt_cache_note::note(args);
+    }
 }
 
 #[cfg(test)]
@@ -758,5 +774,159 @@ mod tests {
             );
             rm_tree(&root);
         }
+    }
+
+    /// Mirrors `zig/src/learned_warning_test.zig:57` (95-line standalone
+    /// `main`): a floor-short learn warns once and arms the admission
+    /// backoff; the next keep stays quiet under the same space; a grown
+    /// disk recovers with one learned state and no failures; and a
+    /// reserve refusal on the fourth free-space read warns too (the
+    /// cumulative second warning) without writing, forgetting or
+    /// reserving anything.
+    ///
+    /// Labelled adaptations: upstream captures `std.log.warn` from its
+    /// standalone `logFn` (which sees the "prompt cache: " prefix); the
+    /// port's unit test hears the unprefixed line through
+    /// `prompt_cache_note`'s thread-local sink, and core's release
+    /// `note` adds that prefix. The root is a unique pre-cleaned temp
+    /// directory; module atomics stand in for upstream's `Disk` statics.
+    #[test]
+    fn learning_paused_warnings_back_off_and_recover_after_a_reserve_refusal() {
+        use crate::learned_disk::Admission;
+        use crate::prompt_imprint::Imprint;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use std::sync::atomic::AtomicUsize;
+        use tensorfold_core::prompt_cache_note::{Heard, SINK};
+
+        static SPACE: AtomicU64 = AtomicU64::new(1 << 20);
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        static DROP_AT: AtomicUsize = AtomicUsize::new(0);
+
+        fn disk_free(_: &str) -> Option<u64> {
+            let calls = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+            let drop_at = DROP_AT.load(Ordering::Relaxed);
+            if drop_at != 0 && calls == drop_at {
+                Some(0)
+            } else {
+                Some(SPACE.load(Ordering::Relaxed))
+            }
+        }
+        fn disk_clock() -> Option<u64> {
+            Some(100)
+        }
+        fn attempt(s: &mut Store<Fake>, f: &Fake, first: u32) {
+            let prompt = [first, 7, 7, 7, 7, 7, 9, 10];
+            f.0.borrow_mut().at = 5;
+            let _ = s.lookup(&prompt, 7, &[5], &[], &[]);
+            assert!(
+                s.keep(&prompt, 5, std::ptr::null_mut(), &[], &[]),
+                "KeepFailed"
+            );
+        }
+        fn expected_warnings(heard: &Rc<RefCell<Heard>>, n: usize) {
+            let text = heard.borrow().text().to_string();
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(
+                lines.len(),
+                n,
+                "learning-paused warning count: expected {n}, found {}: {text:?}",
+                lines.len()
+            );
+            let expected = "learning paused: free disk cannot preserve the 100 MiB floor";
+            for line in lines {
+                assert_eq!(line, expected, "WarningText");
+            }
+        }
+
+        struct SinkGuard;
+        impl Drop for SinkGuard {
+            fn drop(&mut self) {
+                SINK.with(|s| *s.borrow_mut() = None);
+            }
+        }
+
+        let root = scratch("warning");
+        let _ = std::fs::remove_dir_all(&root);
+        let heard = Rc::new(RefCell::new(Heard::default()));
+        SINK.with(|s| *s.borrow_mut() = Some(heard.clone()));
+        let _sink = SinkGuard;
+        let rules = Rules {
+            lookahead: 1,
+            min_prompt: 0,
+            min_gap: 1,
+            ..Rules::default()
+        };
+        SPACE.store(1 << 20, Ordering::Relaxed);
+        DROP_AT.store(0, Ordering::Relaxed);
+        CALLS.store(0, Ordering::Relaxed);
+        {
+            let mut im = Imprint::open(&root, 1, 1 << 20).expect("the imprint opens");
+            im.admission = Admission::with_readers(disk_free, disk_clock);
+            im.admission.floor = 100 << 20;
+            let fake = Fake::default().learned();
+            let mut s = Store::new(fake.clone(), rules, 1 << 20).with_imprint(im);
+            attempt(&mut s, &fake, 7);
+            expected_warnings(&heard, 1);
+            assert_eq!(fake.0.borrow().writes, 0, "RefusalChangedState");
+            assert_eq!(fake.0.borrow().disk_forgets, 0, "RefusalChangedState");
+            assert_eq!(
+                s.imprint().unwrap().admission.failures_count(),
+                1,
+                "RefusalChangedState"
+            );
+            attempt(&mut s, &fake, 8);
+            expected_warnings(&heard, 1);
+            assert_eq!(fake.0.borrow().writes, 0, "BackoffChangedState");
+            assert_eq!(fake.0.borrow().disk_forgets, 0, "BackoffChangedState");
+            assert_eq!(
+                s.imprint().unwrap().admission.failures_count(),
+                1,
+                "BackoffChangedState"
+            );
+            SPACE.store(1 << 30, Ordering::Relaxed);
+            attempt(&mut s, &fake, 9);
+            expected_warnings(&heard, 1);
+            assert_eq!(fake.0.borrow().writes, 1, "LearningDidNotRecover");
+            assert_eq!(s.imprint().unwrap().metas.len(), 1, "LearningDidNotRecover");
+            assert_eq!(
+                s.imprint().unwrap().admission.failures_count(),
+                0,
+                "LearningDidNotRecover"
+            );
+            assert_eq!(
+                s.imprint().unwrap().admission.reserved,
+                0,
+                "LearningDidNotRecover"
+            );
+        }
+        {
+            CALLS.store(0, Ordering::Relaxed);
+            DROP_AT.store(4, Ordering::Relaxed);
+            let mut im = Imprint::open(&root, 2, 1 << 20).expect("the imprint opens");
+            im.admission = Admission::with_readers(disk_free, disk_clock);
+            im.admission.floor = 100 << 20;
+            let fake = Fake::default().learned();
+            let mut s = Store::new(fake.clone(), rules, 1 << 20).with_imprint(im);
+            attempt(&mut s, &fake, 10);
+            expected_warnings(&heard, 2);
+            assert_eq!(fake.0.borrow().writes, 0, "ReserveRefusalChangedState");
+            assert_eq!(
+                fake.0.borrow().disk_forgets,
+                0,
+                "ReserveRefusalChangedState"
+            );
+            assert_eq!(
+                s.imprint().unwrap().metas.len(),
+                0,
+                "ReserveRefusalChangedState"
+            );
+            assert_eq!(
+                s.imprint().unwrap().admission.reserved,
+                0,
+                "ReserveRefusalChangedState"
+            );
+        }
+        rm_tree(&root);
     }
 }

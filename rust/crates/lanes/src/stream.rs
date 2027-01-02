@@ -222,6 +222,9 @@ pub struct Spec<'a> {
     pub answer_max: u32,
     /// Folded Memory Weights v3 state injected as virtual prefix.
     pub memory_active: bool,
+    /// No learned neuron acts on its rows: the model as shipped (Request.untaught).
+    /// Upstream: `stream.zig:146  untaught`.
+    pub untaught: bool,
     /// None: open when a budget is set (the server's rule).
     pub think_open: Option<bool>,
     pub loop_guard: bool,
@@ -283,6 +286,7 @@ impl Spec<'_> {
             think_end: -1,
             answer_max: 0,
             memory_active: false,
+            untaught: false,
             think_open: None,
             loop_guard: false,
             loop_stop: false,
@@ -411,6 +415,9 @@ pub struct Stream<'a> {
     pub root_copy_miss: bool,
     /// Folded Memory Weights v3 state injected as virtual prefix.
     pub memory_active: bool,
+    /// No learned neuron acts on its rows: the model as shipped (Request.untaught).
+    /// Upstream: `stream.zig:199  untaught`.
+    pub untaught: bool,
     /// The reply's grammar, followed at each committed token.
     pub grammar: Option<*mut grammar::Constraint>,
     /// The stream's own reply grammar, dropped with it (upstream finish
@@ -573,6 +580,7 @@ impl<'a> Stream<'a> {
             granted: None,
             grant_gain: None,
             memory_active: spec.memory_active,
+            untaught: spec.untaught,
             grant_short: false,
             draft_chances: Vec::new(),
             draft_chances_cut: None,
