@@ -261,6 +261,30 @@ pub fn attach_calls_with_metrics(
     policy: &crate::tool_stream::Policy,
     metrics: Option<&crate::metrics::Metrics>,
 ) -> Option<Vec<Value>> {
+    attach_calls_inner(reply, tools, policy, metrics, None)
+}
+
+/// `attach_calls_with_metrics` with the request's keyed `ids::Calls`
+/// numbering: each call the client gets takes the request's id for its place
+/// in the reply and its choice (upstream `openai_calls.zig:66 numbered`).
+pub fn attach_calls_numbered(
+    reply: &mut Reply,
+    tools: &[Value],
+    policy: &crate::tool_stream::Policy,
+    metrics: Option<&crate::metrics::Metrics>,
+    call_ids: &mut crate::ids::Calls,
+    choice: u32,
+) -> Option<Vec<Value>> {
+    attach_calls_inner(reply, tools, policy, metrics, Some((call_ids, choice)))
+}
+
+fn attach_calls_inner(
+    reply: &mut Reply,
+    tools: &[Value],
+    policy: &crate::tool_stream::Policy,
+    metrics: Option<&crate::metrics::Metrics>,
+    numbering: Option<(&mut crate::ids::Calls, u32)>,
+) -> Option<Vec<Value>> {
     if tools.is_empty() {
         return None;
     }
@@ -274,11 +298,14 @@ pub fn attach_calls_with_metrics(
     };
     reply.content = policy.parsed_content(&parsed.content);
     reply.finish_reason = "tool_calls";
-    let calls = if policy.single && calls.len() > 1 {
+    let mut calls: Vec<Value> = if policy.single && calls.len() > 1 {
         calls.into_iter().take(1).collect()
     } else {
         calls
     };
+    if let Some((call_ids, choice)) = numbering {
+        crate::openai_calls::numbered(&mut calls, call_ids, choice);
+    }
     reply.tool_calls = Some(calls.clone());
     Some(calls)
 }
@@ -384,17 +411,8 @@ pub fn submit_streaming_cancel_with_digest(
     cancel: Option<Arc<crate::cancel_ids::Entry>>,
     key_digest: Option<[u8; 32]>,
 ) -> Result<StreamStart, crate::errors::Refused> {
-    // The same prepared request the non-streaming path runs — through
-    // compaction when the server compacts (openai.zig:465's compact.prepare):
-    // the stream only differs in its mailbox
-    let (prepared, compaction) = match state.config.compact_at {
-        Some(at) => match crate::compact::prepare_compact_with_digest(state, raw, at, key_digest) {
-            Ok((p, stamp)) => (p, stamp.object()),
-            Err(r) => return Err(r),
-        },
-        None => (prepare_with_digest(state, raw, key_digest)?, Value::Null),
-    };
-    submit_prepared_streaming_cancel(state, prepared, compaction, cancel)
+    let plan = crate::openai_plan::plan(state, true, raw, None, false, None)?;
+    submit_streaming_planned(state, raw, &plan, cancel, key_digest)
 }
 
 /// The streaming submit over an already-prepared request (the completions
@@ -796,9 +814,10 @@ pub(crate) fn generate_with_cancel_with_digest(
     cancel: Option<Arc<crate::cancel_ids::Entry>>,
     key_digest: Option<[u8; 32]>,
 ) -> Result<Reply, crate::errors::Refused> {
+    let plan = crate::openai_plan::plan(state, true, body, None, false, None)?;
     let mut reply = match state.config.compact_at {
-        Some(at) => crate::compact::run_cancel_with_digest(state, body, at, cancel, key_digest),
-        None => match prepare_with_digest(state, body, key_digest) {
+        Some(at) => crate::compact::run_planned_cancel(state, body, &plan, at, cancel, key_digest),
+        None => match prepare_from_plan(state, body, &plan, key_digest, false) {
             Ok(prepared) => generate_prepared_cancel(state, prepared, cancel),
             Err(r) => failed_reply(r),
         },
@@ -1842,17 +1861,6 @@ fn prepare_inner_with(
     prepare_messages_with(state, raw, &normalized, key_digest, explicit_salt, skip_request_log)
 }
 
-/// The prepared request over an already-normalized message list. Upstream:
-/// chat.zig:145's prepare over its Input.
-pub(crate) fn prepare_messages_with_salt(
-    state: &AppState,
-    raw: &Value,
-    normalized: &[Value],
-    salt: u64,
-) -> Result<Prepared, crate::errors::Refused> {
-    prepare_messages_with(state, raw, normalized, None, Some(salt), false)
-}
-
 fn prepare_messages_with(
     state: &AppState,
     raw: &Value,
@@ -1875,13 +1883,7 @@ fn prepare_messages_with(
         Err(m) => return Err(crate::errors::Refused::request(m)),
     };
     let body = &body;
-    // The request body appended when a log is named (openai.zig:123) —
-    // images redacted, background work skipped; --check-request skips it.
-    if !skip_request_log && !state.config.request_log_replies {
-        if let Some(path) = &state.config.request_log {
-            crate::request_log::append(path, body, crate::request_log::FILE_LIMIT);
-        }
-    }
+    let _ = skip_request_log; // logging belongs to the plan stage (openai.zig:122-134).
     // The request's salt (openai.zig:176's `cache_salt.field`, then
     // `runNamed`'s `ofRequest` with the matched key digest).
     let salt = match explicit_salt {
@@ -2109,6 +2111,32 @@ pub(crate) fn prepare_from_plan(
     key_digest: Option<[u8; 32]>,
     skip_request_log: bool,
 ) -> Result<Prepared, crate::errors::Refused> {
+    let messages = plan.messages.as_array().cloned().unwrap_or_default();
+    prepare_from_plan_with_messages(
+        state,
+        raw,
+        plan,
+        messages,
+        key_digest,
+        None,
+        skip_request_log,
+    )
+}
+
+/// `prepare_from_plan` over a replacement message list: compaction's rebuilt
+/// conversation reuses the plan's resolved fields, tools and thinking switches
+/// without repeating the plan-stage checks (upstream `compact.zig:182`'s
+/// `next = input; next.messages = built; chat.prepare(srv, cx, next, gone)`).
+pub(crate) fn prepare_from_plan_with_messages(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+    normalized_owned: Vec<Value>,
+    key_digest: Option<[u8; 32]>,
+    explicit_salt: Option<u64>,
+    skip_request_log: bool,
+) -> Result<Prepared, crate::errors::Refused> {
+    let _ = (raw, skip_request_log);
     let received = std::time::Instant::now();
     let Some(text) = state.text.as_ref() else {
         return Err(crate::errors::Refused::request(state.engineless_problem.clone()));
@@ -2117,22 +2145,15 @@ pub(crate) fn prepare_from_plan(
         return Err(crate::errors::Refused::request(state.engineless_problem.clone()));
     }
     let body = &plan.body;
-    if !skip_request_log && !state.config.request_log_replies {
-        if let Some(path) = &state.config.request_log {
-            crate::request_log::append(path, body, crate::request_log::FILE_LIMIT);
-        }
-    }
-    let salt = crate::cache_salt::of_request(
-        &state.tool_ids,
-        state.config.cache_salt_per_key,
-        plan.cache_salt,
-        key_digest,
-    );
-    let normalized_owned: Vec<Value> = plan
-        .messages
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    let salt = match explicit_salt {
+        Some(salt) => salt,
+        None => crate::cache_salt::of_request(
+            &state.tool_ids,
+            state.config.cache_salt_per_key,
+            plan.cache_salt,
+            key_digest,
+        ),
+    };
     let messages: &[Value] = &normalized_owned;
     let active_tools = plan.tools.clone();
     let logprobs_count = plan.logprobs;
@@ -2161,7 +2182,6 @@ pub(crate) fn prepare_from_plan(
         .or(state.config.reasoning_effort.as_deref())
         .map(|e| crate::fields::coerce_effort(e, &levels).to_string());
     let fields = plan.fields.clone();
-    let _ = raw;
     let (named_max, max_tokens) = max_tokens_of(state, body);
     let (rendered_ids, mut message_starts) = if prefill {
         (
@@ -2299,10 +2319,12 @@ pub(crate) fn submit_streaming_planned(
     key_digest: Option<[u8; 32]>,
 ) -> Result<StreamStart, crate::errors::Refused> {
     let (prepared, compaction) = match state.config.compact_at {
-        Some(at) => match crate::compact::prepare_compact_with_digest(state, raw, at, key_digest) {
-            Ok((p, stamp)) => (p, stamp.object()),
-            Err(refused) => return Err(refused),
-        },
+        Some(at) => {
+            match crate::compact::prepare_compact_from_plan(state, raw, plan, at, key_digest) {
+                Ok((p, stamp)) => (p, stamp.object()),
+                Err(refused) => return Err(refused),
+            }
+        }
         None => (
             prepare_from_plan(state, raw, plan, key_digest, false)?,
             Value::Null,
@@ -2320,7 +2342,7 @@ pub(crate) fn generate_planned_cancel(
     key_digest: Option<[u8; 32]>,
 ) -> Result<Reply, crate::errors::Refused> {
     let mut reply = match state.config.compact_at {
-        Some(at) => crate::compact::run_cancel_with_digest(state, raw, at, cancel, key_digest),
+        Some(at) => crate::compact::run_planned_cancel(state, raw, plan, at, cancel, key_digest),
         None => match prepare_from_plan(state, raw, plan, key_digest, false) {
             Ok(prepared) => generate_prepared_cancel(state, prepared, cancel),
             Err(refused) => failed_reply(refused),
@@ -2402,6 +2424,7 @@ fn encode_plain(tokenizer: &tensorfold_core::Tokenizer, text: &str) -> Vec<u32> 
 /// A completion's prompt as the model reads it: token ids as given,
 /// anything else as text. Upstream: `Prompt` (chat.zig:20) + `legacyPrompt`
 /// (openai.zig:179).
+#[derive(Clone, Debug)]
 pub enum CompletionPrompt {
     Text(String),
     Ids(Vec<u32>),
@@ -2498,151 +2521,42 @@ fn prompt_text(text: &crate::Text, p: &Value) -> Result<String, crate::errors::R
     }
 }
 
+/// The completion plan's prompt: the legacy prompt parse
+/// (`completion_prompt.legacyPrompt`) and the `suffix` FIM checks and prompt
+/// build (`completion_fim.prompt`), resolved once at plan stage.
+///
+/// Upstream: `openai.zig:135-142`.
+pub(crate) struct CompletionInput {
+    pub prompt: Option<CompletionPrompt>,
+    pub extra_eos: Vec<u32>,
+}
+
 /// The upstream `openai.plan` prompt checks for a completion body: the
 /// legacy prompt parse (`completion_prompt.legacyPrompt`) and the `suffix`
 /// FIM checks (`completion_fim.prompt`), before the rest of the plan's
 /// fields are read. Kept here beside the renderer's private prompt helpers.
 ///
 /// Upstream: `openai.zig:135-142`.
-pub(crate) fn plan_completion_prompt(
+pub(crate) fn completion_input(
     state: &AppState,
     body: &Value,
     has_messages: bool,
     prompts: &[String],
-) -> Result<(), crate::errors::Refused> {
+) -> Result<CompletionInput, crate::errors::Refused> {
     let Some(text) = state.text.as_ref() else {
-        return Ok(());
+        return Ok(CompletionInput {
+            prompt: None,
+            extra_eos: Vec::new(),
+        });
     };
-    let chosen = if has_messages {
+    let mut chosen = if has_messages {
         None
     } else if !prompts.is_empty() {
         Some(CompletionPrompt::Text(prompts[0].clone()))
     } else {
         Some(legacy_prompt(text, body.get("prompt"))?)
     };
-    if let Some(suffix_val) = body.get("suffix").filter(|v| !v.is_null()) {
-        let echo = body.get("echo").is_some_and(crate::pyrepr::truthy);
-        let has_legacy_prompt = chosen.is_some();
-        let prompt_is_text = matches!(chosen, Some(CompletionPrompt::Text(_)));
-        let has_prompt_text = body.get("prompt").is_none_or(|v| v.is_string());
-        let has_marks = crate::completion_fim::MARKS
-            .iter()
-            .all(|m| text.tokenizer.special_token_id(m).is_some());
-        let request = crate::completion_fim::Request {
-            suffix: Some(suffix_val),
-            echo,
-            has_legacy_prompt,
-            prompt_is_text: prompt_is_text && has_prompt_text,
-            has_marks,
-            encode_masked: true,
-        };
-        crate::completion_fim::suffix_text(&request).map_err(crate::errors::Refused::request)?;
-    }
-    Ok(())
-}
-
-/// The completion route's plan: the body as a completion's input —
-/// messages when a non-empty array came, else the legacy prompt — and the
-/// same shared tail the chat plan runs. Upstream: openai.zig:119's `plan`
-/// with `is_chat = false` over chat.zig:145's prepare.
-pub(crate) fn prepare_completion_with_digest(
-    state: &AppState,
-    raw: &Value,
-    key_digest: Option<[u8; 32]>,
-) -> Result<Prepared, crate::errors::Refused> {
-    prepare_completion_inner(state, raw, key_digest, false)
-}
-
-/// The completion plan for one prompt of a fanned prompt list: the top-level
-/// request log line is written once by the route, not per prompt.
-pub(crate) fn prepare_completion_unlogged(
-    state: &AppState,
-    raw: &Value,
-    key_digest: Option<[u8; 32]>,
-) -> Result<Prepared, crate::errors::Refused> {
-    prepare_completion_inner(state, raw, key_digest, true)
-}
-
-/// The completion route's plan for `serve --check-request`, leaving the
-/// request log untouched (upstream `request_check.zig:31`).
-pub(crate) fn prepare_completion_for_check(
-    state: &AppState,
-    raw: &Value,
-) -> Result<Prepared, crate::errors::Refused> {
-    prepare_completion_inner(state, raw, None, true)
-}
-
-fn prepare_completion_inner(
-    state: &AppState,
-    raw: &Value,
-    key_digest: Option<[u8; 32]>,
-    skip_request_log: bool,
-) -> Result<Prepared, crate::errors::Refused> {
-    let received = std::time::Instant::now();
-    let text = state
-        .text
-        .as_ref()
-        .ok_or_else(|| crate::errors::Refused::request(state.engineless_problem.clone()))?
-        .clone();
-    if state.engine.is_none() {
-        return Err(crate::errors::Refused::request(state.engineless_problem.clone()));
-    }
-    crate::fields::require_object(raw)?;
-    let body = match crate::fields::parse_numbers(raw) {
-        Ok(b) => b,
-        Err(m) => return Err(crate::errors::Refused::request(m)),
-    };
-    if !skip_request_log && !state.config.request_log_replies {
-        if let Some(path) = &state.config.request_log {
-            crate::request_log::append(path, &body, crate::request_log::FILE_LIMIT);
-        }
-    }
-    // The request's salt (openai.zig:176's `cache_salt.field`, then
-    // `runNamed`'s `ofRequest` with the matched key digest).
-    let salt = crate::cache_salt::request_salt(
-        &state.tool_ids,
-        state.config.cache_salt_per_key,
-        raw,
-        key_digest,
-    )?;
-    if let Err(m) = crate::grammar::refusal(&body) {
-        return Err(crate::errors::Refused::request(m));
-    }
-    // The input (openai.zig:126-131): messages when a non-empty list, else
-    // the legacy prompt
-    let template_reads = crate::deferred_tools::native(text.template.source());
-    let messages: Vec<Value> = match body.get("messages").and_then(Value::as_array) {
-        Some(list) if !list.is_empty() => {
-            let normalized = crate::messages::tool_arguments(
-                crate::messages::normalize_with(
-                    Some(&Value::Array(list.clone())),
-                    "system",
-                    text.needs_user_after_tool,
-                    state.media(),
-                )
-                .map_err(crate::errors::Refused::request)?,
-            );
-            let mut messages = crate::deferred_tools::resolve(
-                &Value::Array(normalized),
-                body.get("tools"),
-                template_reads,
-            )?
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-            if state.engine_info.as_ref().is_some_and(|i| i.name == "flashnext-zig") {
-                crate::messages::order_parallel_results(&mut messages);
-            }
-            messages
-        }
-        _ => Vec::new(),
-    };
     let mut extra_eos: Vec<u32> = Vec::new();
-    let mut chosen = if messages.is_empty() {
-        Some(legacy_prompt(&text, body.get("prompt"))?)
-    } else {
-        None
-    };
     if let Some(suffix_val) = body.get("suffix").filter(|v| !v.is_null()) {
         let echo = body.get("echo").is_some_and(crate::pyrepr::truthy);
         let has_legacy_prompt = chosen.is_some();
@@ -2663,7 +2577,7 @@ fn prepare_completion_inner(
             crate::completion_fim::suffix_text(&request).map_err(crate::errors::Refused::request)?
         {
             if let Some(CompletionPrompt::Text(before)) = &chosen {
-                let ids = fim_ids(&text, before, after)?;
+                let ids = fim_ids(text, before, after)?;
                 for spelling in crate::completion_fim::ENDS {
                     if let Some(id) = text.tokenizer.special_token_id(spelling) {
                         if !text.eos.contains(&id) && !extra_eos.contains(&id) {
@@ -2675,37 +2589,52 @@ fn prepare_completion_inner(
             }
         }
     }
-    let prompt = chosen;
-    // completions' logprobs: an integer count 0 through 20; the rows need
-    // each token's exact bytes (openai.zig:124-158)
-    let exact_bytes = body.get("logprobs").filter(|v| !v.is_null()).is_some()
-        && state.engine_info.as_ref().is_some_and(|i| i.logprobs)
-        && text.tokenizer.token_bytes(0).is_some();
-    let logprobs_count = match crate::fields::completion_logprobs(&body, exact_bytes) {
-        Ok(count) => count,
-        Err(m) => return Err(crate::errors::Refused::request(m)),
-    };
-    let streamed = body.get("stream").is_some_and(crate::pyrepr::truthy);
-    let prompt_rows = state
-        .engine_info
+    Ok(CompletionInput {
+        prompt: chosen,
+        extra_eos,
+    })
+}
+
+/// The planned completion prepare: no plan-stage checks are repeated; the
+/// plan's resolved prompt, messages, fields, logprobs, echo and salt feed the
+/// render (upstream chat.prepare over openai.plan's completion Input).
+pub(crate) fn prepare_completion_from_plan(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+    key_digest: Option<[u8; 32]>,
+    skip_request_log: bool,
+) -> Result<Prepared, crate::errors::Refused> {
+    let _ = (raw, skip_request_log);
+    let received = std::time::Instant::now();
+    let text = state
+        .text
         .as_ref()
-        .is_some_and(|i| i.prompt_logprobs);
-    let prompt_logprobs = match crate::fields::prompt_logprobs(&body, true, streamed, prompt_rows) {
-        Ok(count) => count,
-        Err(m) => return Err(crate::errors::Refused::request(m)),
-    };
-    let echo_plan = match crate::completion_echo::plan(&body, true, streamed, prompt_rows) {
-        Ok(plan) => plan,
-        Err(m) => return Err(crate::errors::Refused::request(m)),
-    };
-    let (named_max, max_tokens) = max_tokens_of(state, &body);
+        .ok_or_else(|| crate::errors::Refused::request(state.engineless_problem.clone()))?
+        .clone();
+    if state.engine.is_none() {
+        return Err(crate::errors::Refused::request(state.engineless_problem.clone()));
+    }
+    let body = &plan.body;
+    // The request's salt (openai.zig:176's `cache_salt.field`, then
+    // `runNamed`'s `ofRequest` with the matched key digest).
+    let salt = crate::cache_salt::of_request(
+        &state.tool_ids,
+        state.config.cache_salt_per_key,
+        plan.cache_salt,
+        key_digest,
+    );
+    let messages: Vec<Value> = plan.messages.as_array().cloned().unwrap_or_default();
+    let prompt = plan.completion_prompt.clone();
+    let extra_eos = plan.extra_eos.clone();
+    let logprobs_count = plan.logprobs;
+    let prompt_logprobs = plan.prompt_logprobs;
+    let echo_plan = plan.echo;
+    let (named_max, max_tokens) = max_tokens_of(state, body);
     // A prompt turns the thinking off (chat.zig:161); the messages path
     // reads the request's own switch
     let levels: Vec<&str> = text.effort_levels.iter().map(String::as_str).collect();
-    let thinking_opts = match crate::fields::thinking_fields(&body, &levels) {
-        Ok(t) => t,
-        Err(m) => return Err(crate::errors::Refused::request(m)),
-    };
+    let thinking_opts = &plan.thinking;
     let thinking = if prompt.is_some() {
         false
     } else {
@@ -2723,7 +2652,7 @@ fn prepare_completion_inner(
             .or(state.config.reasoning_effort.as_deref())
             .map(|e| crate::fields::coerce_effort(e, &levels).to_string()),
     };
-    let fields = fields_object(&body, &thinking_opts);
+    let fields = plan.fields.clone();
     // The render: a prompt's ids as given or the plain encode with the
     // specials (prompt.zig:79-86); messages through the template
     let mut completion_images: ExpandedImages =
@@ -2814,7 +2743,7 @@ fn prepare_completion_inner(
         .collect();
     finish_prepare(
         state,
-        &body,
+        body,
         &text,
         fields,
         ids,
@@ -2842,8 +2771,17 @@ fn prepare_completion_inner(
         echo_plan.echo,
         echo_plan.prompt_only,
         salt,
-        0,
+        plan.scope,
     )
+}
+
+/// `serve --check-request`'s planned completion prepare: no request-log write.
+pub(crate) fn prepare_completion_from_plan_for_check(
+    state: &AppState,
+    raw: &Value,
+    plan: &crate::openai_plan::Plan,
+) -> Result<Prepared, crate::errors::Refused> {
+    prepare_completion_from_plan(state, raw, plan, None, true)
 }
 
 /// The prepared request's shared tail (chat.zig:161-242's second half): the
@@ -3575,7 +3513,7 @@ pub async fn chat_completions(
     }
     // The unified host plan (openai.zig:119): all plan-stage checks in
     // upstream order before the prepare/render stage.
-    let plan = match crate::openai_plan::plan(&state, true, &body, None, false) {
+    let plan = match crate::openai_plan::plan(&state, true, &body, None, false, Some(&id)) {
         Ok(plan) => plan,
         Err(refused) => {
             let code = StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_REQUEST);
@@ -3601,6 +3539,7 @@ pub async fn chat_completions(
             return crate::completions::serve_fan_stream_pub(
                 state.clone(),
                 children,
+                body.clone(),
                 plan.separate_usage,
                 true,
                 crate::prompt_list::PromptSum::Once,
@@ -3620,6 +3559,7 @@ pub async fn chat_completions(
             crate::completions::run_fan_whole(
                 &state,
                 &children,
+                &body,
                 &id,
                 &model,
                 created,
@@ -3778,6 +3718,10 @@ pub async fn chat_completions(
         let model_for_stream = model.clone();
         let tools = tools.clone();
         let policy = policy.clone();
+        let call_ids = Some(BridgeCallIds {
+            calls: crate::ids::Calls::new(&state.tool_ids, body.clone()),
+            choice: 0,
+        });
         std::thread::spawn(move || {
             let _cancellation = cancellation;
             let _gate = gate_held;
@@ -3785,7 +3729,7 @@ pub async fn chat_completions(
                 .get("stream_options")
                 .and_then(Value::as_object)
                 .is_some_and(|o| o.get("include_usage").is_some_and(crate::pyrepr::truthy));
-            let _ = bridge(start, chunk_tx, id_for_stream, model_for_stream, created, text_arc, tools, policy, true, separate_usage, state);
+            let _ = bridge(start, chunk_tx, id_for_stream, model_for_stream, created, text_arc, tools, policy, true, separate_usage, state, call_ids);
         });
         // The chunks out as SSE data, [DONE] at the end (the chat surface's
         // own reading of the stream's end).
@@ -3851,8 +3795,18 @@ pub async fn chat_completions(
             }
         };
         // The client's calls: every call but Cortheon's own (openai_calls.zig)
-        let calls = attach_calls_with_metrics(&mut reply, &input.tools, &policy, Some(&state.metrics));
-        let calls = crate::cortheon::cortheon::client_calls(calls);
+        let calls = attach_calls_with_metrics(
+            &mut reply,
+            &input.tools,
+            &policy,
+            Some(&state.metrics),
+        );
+        let mut calls = crate::cortheon::cortheon::client_calls(calls);
+        if let Some(list) = calls.as_mut() {
+            let mut call_ids = crate::ids::Calls::new(&state.tool_ids, body.clone());
+            crate::openai_calls::numbered(list, &mut call_ids, 0);
+            reply.tool_calls = Some(list.clone());
+        }
         if calls.is_none() && reply.finish_reason == "tool_calls" {
             reply.finish_reason = "stop";
         }
@@ -3881,7 +3835,15 @@ pub async fn chat_completions(
             }
         };
         // The reply's calls parsed out of its content (openai.zig:309)
-        let calls = attach_calls_with_metrics(&mut reply, &tools, &policy, Some(&state.metrics));
+        let mut call_ids = crate::ids::Calls::new(&state.tool_ids, body.clone());
+        let calls = attach_calls_numbered(
+            &mut reply,
+            &tools,
+            &policy,
+            Some(&state.metrics),
+            &mut call_ids,
+            0,
+        );
         (reply, calls)
     };
         let mut whole = whole_body(&id, &model, created, &reply, calls.as_deref());
@@ -4016,6 +3978,17 @@ struct Bridge {
     seed: Option<u64>,
     /// Choice 0 of a chat fan: prefill the next turn after the reply (openai.zig:374 warmNext).
     warm: Option<BridgeWarm>,
+    /// The request's keyed call-id generator and this choice's index
+    /// (openai.zig:262's `call_ids` + `plan.input.choice`).
+    call_ids: Option<BridgeCallIds>,
+}
+
+/// The request-keyed tool-call ids a streamed chat bridge stamps on its call
+/// deltas (`openai_calls.streamed`, openai_calls.zig:73).
+#[derive(Clone)]
+pub(crate) struct BridgeCallIds {
+    pub calls: crate::ids::Calls,
+    pub choice: u32,
 }
 
 /// The warm-prefill inputs a streamed choice-0 chat bridge needs after its reply.
@@ -4037,7 +4010,10 @@ impl Bridge {
         self.sender.blocking_send(ChunkOut::Done)
     }
 
-    fn chunk(&mut self, delta: Value, kind: Option<&str>) -> Result<(), SendError> {
+    fn chunk(&mut self, mut delta: Value, kind: Option<&str>) -> Result<(), SendError> {
+        if let Some(ids) = self.call_ids.as_mut() {
+            crate::openai_calls::streamed(&mut delta, &mut ids.calls, ids.choice);
+        }
         let mut body = chunk_body(
             &self.id,
             &self.model,
@@ -4322,13 +4298,16 @@ impl Bridge {
                 metrics.kept_tool_calls(parsed.kept_unoffered, parsed.kept_malformed);
                 kept_runtime = Some(kept_block(&parsed));
             }
-            let calls: Option<Vec<Value>> = parsed.calls.clone().map(|c| {
+            let mut calls: Option<Vec<Value>> = parsed.calls.clone().map(|c| {
                 if self.policy.single && c.len() > 1 {
                     c.into_iter().take(1).collect()
                 } else {
                     c
                 }
             });
+            if let (Some(list), Some(ids)) = (calls.as_mut(), self.call_ids.as_mut()) {
+                crate::openai_calls::numbered(list, &mut ids.calls, ids.choice);
+            }
             final_calls = calls.clone();
             // `attach_calls`: the parsed content replaces the reply's only when
             // calls exist or the one-call policy filters it (openai_calls.zig:37).
@@ -4527,6 +4506,7 @@ pub(crate) fn bridge(
     is_chat: bool,
     separate_usage: bool,
     state: Arc<crate::state::AppState>,
+    call_ids: Option<BridgeCallIds>,
 ) -> Result<(), SendError> {
     bridge_with_warm(
         start,
@@ -4541,6 +4521,7 @@ pub(crate) fn bridge(
         separate_usage,
         None,
         state,
+        call_ids,
     )
 }
 
@@ -4559,6 +4540,7 @@ pub(crate) fn bridge_with_warm(
     separate_usage: bool,
     warm: Option<BridgeWarm>,
     state: Arc<crate::state::AppState>,
+    call_ids: Option<BridgeCallIds>,
 ) -> Result<(), SendError> {
     let StreamStart {
         id: request_id,
@@ -4611,6 +4593,7 @@ pub(crate) fn bridge_with_warm(
         report_seed,
         seed,
         warm,
+        call_ids,
         &state,
     );
     if result.is_err() {
@@ -4663,6 +4646,7 @@ fn bridge_inner(
     report_seed: bool,
     seed: Option<u64>,
     warm: Option<BridgeWarm>,
+    call_ids: Option<BridgeCallIds>,
     state: &crate::state::AppState,
 ) -> Result<(), SendError> {
     let has_tools = !tools.is_empty();
@@ -4704,6 +4688,7 @@ fn bridge_inner(
         report_seed,
         seed,
         warm,
+        call_ids,
     };
     // Upstream StreamSink.begin (openai.zig:423): only a chat stream opens
     // with the assistant role chunk; a completion stream starts at its text.

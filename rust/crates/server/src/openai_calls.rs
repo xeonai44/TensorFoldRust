@@ -13,7 +13,7 @@ use serde_json::Value;
 /// reply (`ids.Calls`).
 ///
 /// Upstream: `numbered` (openai_calls.zig:66).
-pub fn numbered(calls: &mut [Value], call_ids: &mut Calls<'_>, choice: u32) {
+pub fn numbered(calls: &mut [Value], call_ids: &mut Calls, choice: u32) {
     for (i, call) in calls.iter_mut().enumerate() {
         if let Some(o) = call.as_object_mut() {
             o.insert("id".into(), Value::String(call_ids.id(choice, i as u64)));
@@ -25,7 +25,7 @@ pub fn numbered(calls: &mut [Value], call_ids: &mut Calls<'_>, choice: u32) {
 /// its index, so both replies agree; a choice of `n` takes its own.
 ///
 /// Upstream: `streamed` (openai_calls.zig:73).
-pub fn streamed(delta: &mut Value, call_ids: &mut Calls<'_>, choice: u32) {
+pub fn streamed(delta: &mut Value, call_ids: &mut Calls, choice: u32) {
     let Some(list) = delta.get_mut("tool_calls") else {
         return;
     };

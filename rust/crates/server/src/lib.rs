@@ -675,6 +675,8 @@ mod cache_salt_walks;
 #[cfg(test)]
 mod fan_walks;
 #[cfg(test)]
+mod call_ids_walks;
+#[cfg(test)]
 mod cache_flush_walks;
 #[cfg(test)]
 mod logprob_parts_walks;

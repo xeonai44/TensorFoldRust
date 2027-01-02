@@ -1104,3 +1104,142 @@ async fn choices_streamed_fan_sends_per_choice_keepalive_comments() {
         }
     }
 }
+
+/// Port-added: a fanned request logs its body once at the parent plan stage;
+/// the child plans and shared prepare paths do not write per-prompt lines
+/// (`openai.zig:122-134`, upstream prompt_list reuses the parent plan).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prompt_list_fan_logs_one_request_line_not_one_per_child() {
+    let script = Script::new(false);
+    let dir = template_dir("fan-log");
+    let log = dir.join("requests.jsonl");
+    let mut config = base_config();
+    config.request_log = Some(log.clone());
+    let state = make_state("fan-log", script, config);
+    let body = json!({
+        "model": "m",
+        "prompt": ["one", "two", "three"],
+        "max_tokens": 4,
+        "temperature": 0,
+    });
+    let (status, reply) = post_json(state, body).await;
+    assert_eq!(status, 200, "{reply}");
+    let text = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<Value> = text
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["prompt"], json!(["one", "two", "three"]));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Port-added: the streamed prepare/submit fan runs on at most `WORKERS`
+/// workers (sequential under admission caps), so a prompt list past 8 does
+/// not open one scoped thread per child; chunks still merge in index order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn prompt_list_stream_fan_prepare_pool_is_bounded_and_ordered() {
+    struct PoolEngine {
+        active: std::sync::atomic::AtomicUsize,
+        max: std::sync::atomic::AtomicUsize,
+    }
+    impl Engine for PoolEngine {
+        fn info(&self) -> Info {
+            Info {
+                context_window: 4096,
+                ..Info::default()
+            }
+        }
+        fn submit(
+            &self,
+            id: Id,
+            _request: Box<EngineRequest<'static>>,
+            mut sink: Box<dyn EventSink + Send>,
+        ) -> Result<(), SubmitError> {
+            use std::sync::atomic::Ordering;
+            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            sink.event(id, Event::Prefilled(0));
+            sink.event(id, Event::Tokens(&[b'K' as u32]));
+            sink.event(
+                id,
+                Event::Finished(Finished {
+                    reason: Reason::Stop,
+                    stats: Stats::default(),
+                    message: String::new(),
+                    failure_code: None,
+                }),
+            );
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn cancel(&self, _id: Id) {}
+        fn status(&self, _tokens: &mut [u32]) -> Status {
+            Status::default()
+        }
+        fn memory(&self, _reset_peak: bool) -> Option<tensorfold_engine::engine::Memory> {
+            None
+        }
+    }
+    let engine = Arc::new(PoolEngine {
+        active: std::sync::atomic::AtomicUsize::new(0),
+        max: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let state = make_state("fan-pool", engine.clone(), base_config());
+    let prompts: Vec<Value> = (0..12).map(|i| json!(format!("p{i}"))).collect();
+    let body = json!({
+        "model": "m",
+        "prompt": prompts,
+        "max_tokens": 4,
+        "temperature": 0,
+        "stream": true,
+    });
+    let app = crate::routes::router(state);
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/completions")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        engine.max.load(std::sync::atomic::Ordering::SeqCst) <= crate::prompt_list::WORKERS,
+        "at most WORKERS children prepare/submit at once: {}",
+        engine.max.load(std::sync::atomic::Ordering::SeqCst)
+    );
+    let mut finished = [false; 12];
+    let mut indexed = [false; 12];
+    for line in text.lines() {
+        let Some(data) = line.strip_prefix("data: ") else {
+            continue;
+        };
+        if data == "[DONE]" {
+            continue;
+        }
+        let event: Value = serde_json::from_str(data).unwrap();
+        let Some(list) = event["choices"].as_array() else {
+            continue;
+        };
+        for choice in list {
+            let idx = choice["index"].as_u64().unwrap() as usize;
+            assert!(idx < 12, "index {idx}");
+            indexed[idx] = true;
+            if choice["finish_reason"].is_string() {
+                finished[idx] = true;
+            }
+        }
+    }
+    assert!(indexed.iter().all(|x| *x), "every choice appeared");
+    assert!(finished.iter().all(|x| *x), "every choice finished");
+}
