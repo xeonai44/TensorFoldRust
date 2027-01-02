@@ -339,7 +339,7 @@ impl OArg {
         }
     }
 
-    fn role(&self) -> Option<&ORole> {
+    pub(crate) fn role(&self) -> Option<&ORole> {
         self.tensor().map(|t| &t.role)
     }
 
@@ -376,6 +376,9 @@ pub struct Emitter<'a> {
     pub df_at: Option<usize>,
     pub row0: i64,
     pub cnt0: i64,
+    /// TF_DSV41_PF_TBO (`block_prefill.emitTbo`): call indexes where each
+    /// layer's attention and MoE parts start.
+    pub marks: Option<Vec<usize>>,
 }
 
 impl<'a> Emitter<'a> {
@@ -408,10 +411,11 @@ impl<'a> Emitter<'a> {
             df_at: None,
             row0: 0,
             cnt0: 0,
+            marks: None,
         }
     }
 
-    fn fail(&self, e: crate::block::Error) -> WindowError {
+    pub(crate) fn fail(&self, e: crate::block::Error) -> WindowError {
         match e {
             crate::block::Error::NoWidth => WindowError::NoWidth,
             crate::block::Error::NoInstance => WindowError::Unsupported,
@@ -423,7 +427,7 @@ impl<'a> Emitter<'a> {
         self.start + self.n
     }
 
-    fn tensor(&self, role: ORole, dt: Dt, shape: &[i64]) -> Result<OArg, WindowError> {
+    pub(crate) fn tensor(&self, role: ORole, dt: Dt, shape: &[i64]) -> Result<OArg, WindowError> {
         let bytes = crate::buffers::dt_size(dt);
         block_admission::tensor(shape, bytes)?;
         let stride = contiguous(shape);
@@ -436,7 +440,7 @@ impl<'a> Emitter<'a> {
         }))
     }
 
-    fn view(
+    pub(crate) fn view(
         &self,
         role: ORole,
         dt: Dt,
@@ -455,23 +459,23 @@ impl<'a> Emitter<'a> {
         }))
     }
 
-    fn buf(&self, name: String, dt: Dt, shape: &[i64]) -> Result<OArg, WindowError> {
+    pub(crate) fn buf(&self, name: String, dt: Dt, shape: &[i64]) -> Result<OArg, WindowError> {
         self.tensor(ORole::Buf(name), dt, shape)
     }
 
-    fn weight(&self, name: String, dt: Dt, shape: &[i64]) -> Result<OArg, WindowError> {
+    pub(crate) fn weight(&self, name: String, dt: Dt, shape: &[i64]) -> Result<OArg, WindowError> {
         self.tensor(ORole::Weight(name), dt, shape)
     }
 
-    fn empty(&self, dt: Dt) -> Result<OArg, WindowError> {
+    pub(crate) fn empty(&self, dt: Dt) -> Result<OArg, WindowError> {
         self.tensor(ORole::Empty, dt, &[0])
     }
 
-    fn ints(&self, xs: &[i64]) -> OArg {
+    pub(crate) fn ints(&self, xs: &[i64]) -> OArg {
         OArg::List(xs.iter().map(|&x| OArg::I(x)).collect())
     }
 
-    fn push(&mut self, mut c: OCall) -> Result<(), WindowError> {
+    pub(crate) fn push(&mut self, mut c: OCall) -> Result<(), WindowError> {
         c.begin = self.begin;
         self.begin = Begin::None;
         c.side = self.br_side;
@@ -487,14 +491,14 @@ impl<'a> Emitter<'a> {
         c.defer_join = self.df_join;
         self.df_side = false;
         self.df_join = false;
-        if self.o.coef_late {
+        if self.o.coef_late && self.marks.is_none() {
             self.late_coef(&c)?;
         }
         self.out.push(c);
         Ok(())
     }
 
-    fn late_coef(&mut self, x: &OCall) -> Result<(), WindowError> {
+    pub(crate) fn late_coef(&mut self, x: &OCall) -> Result<(), WindowError> {
         if x.defer_join {
             self.df_at = None;
         }
@@ -520,7 +524,7 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    fn append_last(&mut self, args: Vec<OArg>) -> Result<(), WindowError> {
+    pub(crate) fn append_last(&mut self, args: Vec<OArg>) -> Result<(), WindowError> {
         let last = self.out.last_mut().ok_or(WindowError::InvalidBlock)?;
         for arg in args {
             last.args.push(ONamed {
@@ -531,7 +535,7 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    fn append_last_named(&mut self, name: &str, arg: OArg) -> Result<(), WindowError> {
+    pub(crate) fn append_last_named(&mut self, name: &str, arg: OArg) -> Result<(), WindowError> {
         let last = self.out.last_mut().ok_or(WindowError::InvalidBlock)?;
         last.args.push(ONamed {
             name: name.to_owned(),
@@ -540,7 +544,7 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    fn ext(&mut self, name: &str, args: Vec<OArg>) -> Result<(), WindowError> {
+    pub(crate) fn ext(&mut self, name: &str, args: Vec<OArg>) -> Result<(), WindowError> {
         let args = args
             .into_iter()
             .map(|arg| ONamed {
@@ -565,7 +569,7 @@ impl<'a> Emitter<'a> {
         })
     }
 
-    fn glue(&mut self, name: &str, args: Vec<OArg>) -> Result<(), WindowError> {
+    pub(crate) fn glue(&mut self, name: &str, args: Vec<OArg>) -> Result<(), WindowError> {
         let args = args
             .into_iter()
             .map(|arg| ONamed {
@@ -590,7 +594,7 @@ impl<'a> Emitter<'a> {
         })
     }
 
-    fn triton(
+    pub(crate) fn triton(
         &mut self,
         name: &str,
         grid: [i64; 3],
@@ -620,7 +624,7 @@ impl<'a> Emitter<'a> {
         })
     }
 
-    fn streams(&self) -> Result<OArg, WindowError> {
+    pub(crate) fn streams(&self) -> Result<OArg, WindowError> {
         self.buf(
             format!("w.x{}", self.cur),
             Dt::Bf16,
@@ -628,7 +632,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn spare(&self) -> Result<OArg, WindowError> {
+    pub(crate) fn spare(&self) -> Result<OArg, WindowError> {
         self.buf(
             format!("w.x{}", 1 - self.cur),
             Dt::Bf16,
@@ -636,7 +640,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn words(&self, w: &str, k: i64, n: i64, form: &str) -> Result<OArg, WindowError> {
+    pub(crate) fn words(&self, w: &str, k: i64, n: i64, form: &str) -> Result<OArg, WindowError> {
         let k2 = i64::from(self.w.k2(w).map_err(|e| self.fail(e))?);
         self.buf(
             format!("s.{w}.{form}"),
@@ -645,16 +649,16 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn strips(&self, w: &str, k: i64, n: i64) -> Result<OArg, WindowError> {
+    pub(crate) fn strips(&self, w: &str, k: i64, n: i64) -> Result<OArg, WindowError> {
         self.words(w, k, n, "T")
     }
 
-    fn trellis_bytes(&self, w: &str, k: i64, n: i64) -> Result<u64, WindowError> {
+    pub(crate) fn trellis_bytes(&self, w: &str, k: i64, n: i64) -> Result<u64, WindowError> {
         let k2 = u64::from(self.w.k2(w).map_err(|e| self.fail(e))?);
         Ok(((k / 16) as u64 * (n / 16) as u64) * 8 * k2 * 2)
     }
 
-    fn fused_norm(
+    pub(crate) fn fused_norm(
         &mut self,
         tag: &str,
         ps: &[Proj],
@@ -752,11 +756,18 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    fn fused(&mut self, tag: &str, ps: &[Proj]) -> Result<(), WindowError> {
+    pub(crate) fn fused(&mut self, tag: &str, ps: &[Proj]) -> Result<(), WindowError> {
         self.fused_norm(tag, ps, None)
     }
 
-    fn upstream(&mut self, w: &str, x: OArg, k: i64, n: i64, y: OArg) -> Result<(), WindowError> {
+    pub(crate) fn upstream(
+        &mut self,
+        w: &str,
+        x: OArg,
+        k: i64,
+        n: i64,
+        y: OArg,
+    ) -> Result<(), WindowError> {
         let k2 = i64::from(self.w.k2(w).map_err(|e| self.fail(e))?);
         let xh = self.buf(format!("L.{w}.xh"), Dt::F16, &[self.n, k])?;
         self.ext(
@@ -803,7 +814,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn plain(&mut self, p: &Proj) -> Result<(), WindowError> {
+    pub(crate) fn plain(&mut self, p: &Proj) -> Result<(), WindowError> {
         let k = p.k as i64;
         let nn = p.n as i64;
         let y = p.y.tensor().ok_or(WindowError::Unsupported)?.clone();
@@ -841,7 +852,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn x_group(&self, layer: u32) -> Result<GroupNames, WindowError> {
+    pub(crate) fn x_group(&self, layer: u32) -> Result<GroupNames, WindowError> {
         let d = i64::from(self.cfg.hidden);
         let ratio = self.cfg.compress_ratio(layer);
         let comp: usize = if self.cfg.is_kv_source(layer) {
@@ -865,7 +876,7 @@ impl<'a> Emitter<'a> {
         Ok((ws, ks, ns))
     }
 
-    fn rank_heads(&self) -> Result<u32, WindowError> {
+    pub(crate) fn rank_heads(&self) -> Result<u32, WindowError> {
         Ok(partition::output_share(
             self.cfg.heads,
             self.cfg.o_groups,
@@ -876,7 +887,7 @@ impl<'a> Emitter<'a> {
         .len)
     }
 
-    fn rank_groups(&self) -> Result<u32, WindowError> {
+    pub(crate) fn rank_groups(&self) -> Result<u32, WindowError> {
         Ok(partition::output_groups(
             self.cfg.o_groups,
             self.o.rank as usize,
@@ -886,7 +897,7 @@ impl<'a> Emitter<'a> {
         .len)
     }
 
-    fn q_group(&self, layer: u32) -> Result<GroupNames, WindowError> {
+    pub(crate) fn q_group(&self, layer: u32) -> Result<GroupNames, WindowError> {
         let ix = matches!(self.cfg.mode(layer), LayerMode::Full | LayerMode::Reindex);
         let mut ws = vec![format!("L{layer}.attn.wq_b")];
         let mut ns = vec![i64::from(self.rank_heads()?) * i64::from(self.cfg.head_dim)];
@@ -898,11 +909,11 @@ impl<'a> Emitter<'a> {
         Ok((ws, ks, ns))
     }
 
-    fn role_of(&self, arg: &OArg) -> Result<ORole, WindowError> {
+    pub(crate) fn role_of(&self, arg: &OArg) -> Result<ORole, WindowError> {
         arg.role().cloned().ok_or(WindowError::Unsupported)
     }
 
-    fn stride0(&self, arg: &OArg) -> Result<i64, WindowError> {
+    pub(crate) fn stride0(&self, arg: &OArg) -> Result<i64, WindowError> {
         arg.tensor()
             .map(|t| t.stride[0])
             .ok_or(WindowError::Unsupported)
@@ -910,7 +921,13 @@ impl<'a> Emitter<'a> {
 
     // -- block_attn.zig ----------------------------------------------------------------------------------------
 
-    fn rope(&mut self, x: &OArg, heads: i64, dim: i64, nope: i64) -> Result<(), WindowError> {
+    pub(crate) fn rope(
+        &mut self,
+        x: &OArg,
+        heads: i64,
+        dim: i64,
+        nope: i64,
+    ) -> Result<(), WindowError> {
         let n = self.n;
         let role = self.role_of(x)?;
         let xv = self.view(role, Dt::Bf16, &[n, heads, dim], &[heads * dim, dim, 1], 0)?;
@@ -941,7 +958,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn rope_table(&self) -> Result<OArg, WindowError> {
+    pub(crate) fn rope_table(&self) -> Result<OArg, WindowError> {
         let name = if self.layer_ratio > 0 {
             "s.rope.comp"
         } else {
@@ -950,11 +967,11 @@ impl<'a> Emitter<'a> {
         self.buf(name.to_owned(), Dt::F32, &[self.o.rope_rows, 64])
     }
 
-    fn pos(&self) -> Result<OArg, WindowError> {
+    pub(crate) fn pos(&self) -> Result<OArg, WindowError> {
         self.buf("w.pos".to_owned(), Dt::I32, &[1])
     }
 
-    fn kv_store(&mut self, lat: &OArg, src: u32, ratio: i64) -> Result<(), WindowError> {
+    pub(crate) fn kv_store(&mut self, lat: &OArg, src: u32, ratio: i64) -> Result<(), WindowError> {
         let rows = self.pool(src, ratio)?;
         let pg = self.paging(ratio, true)?;
         let cs = self.rope_table()?;
@@ -989,7 +1006,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn paging(&self, ratio: i64, store: bool) -> Result<Paging, WindowError> {
+    pub(crate) fn paging(&self, ratio: i64, store: bool) -> Result<Paging, WindowError> {
         let Some(p) = self.o.pool else {
             return Ok(Paging {
                 pt: OArg::None,
@@ -1019,7 +1036,7 @@ impl<'a> Emitter<'a> {
         })
     }
 
-    fn pool(&self, layer: u32, ratio: i64) -> Result<(OArg, OArg), WindowError> {
+    pub(crate) fn pool(&self, layer: u32, ratio: i64) -> Result<(OArg, OArg), WindowError> {
         if ratio > 0 {
             if let Some(p) = self.o.pool {
                 let rows = p.comp_pages * (crate::block::Pool::PAGE / ratio);
@@ -1054,7 +1071,7 @@ impl<'a> Emitter<'a> {
         ))
     }
 
-    fn index_keys(&self, layer: u32) -> Result<OArg, WindowError> {
+    pub(crate) fn index_keys(&self, layer: u32) -> Result<OArg, WindowError> {
         let r = i64::from(self.cfg.compress_ratio(layer));
         if let Some(p) = self.o.pool {
             return self.buf(
@@ -1073,7 +1090,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn received(&self, _src: u32, _ratio: i64) -> Result<Received, WindowError> {
+    pub(crate) fn received(&self, _src: u32, _ratio: i64) -> Result<Received, WindowError> {
         let p = self.o.pool.ok_or(WindowError::InvalidBlock)?;
         let n = self.n;
         let k = i64::from(self.cfg.index_topk);
@@ -1103,7 +1120,12 @@ impl<'a> Emitter<'a> {
         })
     }
 
-    fn exchange(&mut self, src: u32, ratio: i64, sel: &OArg) -> Result<Received, WindowError> {
+    pub(crate) fn exchange(
+        &mut self,
+        src: u32,
+        ratio: i64,
+        sel: &OArg,
+    ) -> Result<Received, WindowError> {
         let p = self.o.pool.ok_or(WindowError::InvalidBlock)?;
         let n = self.n;
         let k = i64::from(self.cfg.index_topk);
@@ -1164,7 +1186,13 @@ impl<'a> Emitter<'a> {
         })
     }
 
-    fn rms(&mut self, x: &OArg, w: &OArg, out: &OArg, k: i64) -> Result<(), WindowError> {
+    pub(crate) fn rms(
+        &mut self,
+        x: &OArg,
+        w: &OArg,
+        out: &OArg,
+        k: i64,
+    ) -> Result<(), WindowError> {
         let inv_k = 1.0 / k as f64;
         let eps = crate::block::dec(self.cfg.eps);
         self.triton(
@@ -1187,12 +1215,12 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn kv_norm_store_on(&self) -> bool {
+    pub(crate) fn kv_norm_store_on(&self) -> bool {
         self.o.kv_norm_store && self.cfg.head_dim == 512 && (1..=64).contains(&self.n)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn norm_store(
+    pub(crate) fn norm_store(
         &mut self,
         x: &OArg,
         w: &OArg,
@@ -1227,7 +1255,12 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn swa_store(&mut self, layer: u32, kv: &OArg, kvn: &OArg) -> Result<(), WindowError> {
+    pub(crate) fn swa_store(
+        &mut self,
+        layer: u32,
+        kv: &OArg,
+        kvn: &OArg,
+    ) -> Result<(), WindowError> {
         if self.o.r1 && self.kv_norm_store_on() {
             let rows = self.pool(layer, 0)?;
             let norm = self.weight(
@@ -1252,11 +1285,11 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn branching(&self) -> bool {
+    pub(crate) fn branching(&self) -> bool {
         self.o.branches && self.n <= self.o.branch_rows
     }
 
-    fn fork(&mut self) {
+    pub(crate) fn fork(&mut self) {
         if !self.branching() {
             return;
         }
@@ -1264,11 +1297,11 @@ impl<'a> Emitter<'a> {
         self.br_side = true;
     }
 
-    fn on_main(&mut self) {
+    pub(crate) fn on_main(&mut self) {
         self.br_side = false;
     }
 
-    fn join(&mut self) {
+    pub(crate) fn join(&mut self) {
         if !self.branching() {
             return;
         }
@@ -1276,7 +1309,7 @@ impl<'a> Emitter<'a> {
         self.br_side = false;
     }
 
-    fn attention(&mut self, layer: u32) -> Result<(), WindowError> {
+    pub(crate) fn attention(&mut self, layer: u32) -> Result<(), WindowError> {
         let n = self.n;
         let d = i64::from(self.cfg.hidden);
         let md = self.cfg.mode(layer);
@@ -1657,7 +1690,7 @@ impl<'a> Emitter<'a> {
 
     // -- block_index.zig ----------------------------------------------------------------------------------------
 
-    fn selection(&self, src: u32) -> Result<[OArg; 2], WindowError> {
+    pub(crate) fn selection(&self, src: u32) -> Result<[OArg; 2], WindowError> {
         let k = i64::from(self.cfg.index_topk);
         Ok([
             self.view(
@@ -1677,7 +1710,7 @@ impl<'a> Emitter<'a> {
         ])
     }
 
-    fn ticket_len(&self) -> i64 {
+    pub(crate) fn ticket_len(&self) -> i64 {
         if self.o.r1 || self.o.r1_sig {
             1024
         } else {
@@ -1685,7 +1718,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn index(
+    pub(crate) fn index(
         &mut self,
         layer: u32,
         qn: &OArg,
@@ -1773,7 +1806,7 @@ impl<'a> Emitter<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn score_rows(
+    pub(crate) fn score_rows(
         &mut self,
         qi: &OArg,
         iw: &OArg,
@@ -1848,7 +1881,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn blocked(
+    pub(crate) fn blocked(
         &mut self,
         layer: u32,
         qi: &OArg,
@@ -1937,7 +1970,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn block_pos(&mut self, j: usize, a: i64, rows: i64) -> Result<OArg, WindowError> {
+    pub(crate) fn block_pos(&mut self, j: usize, a: i64, rows: i64) -> Result<OArg, WindowError> {
         let p = self.buf(format!("L.ix.pos{j}"), Dt::I32, &[1])?;
         self.glue(
             "block_pos",
@@ -1951,7 +1984,7 @@ impl<'a> Emitter<'a> {
         Ok(p)
     }
 
-    fn topk_of(
+    pub(crate) fn topk_of(
         &mut self,
         layer: u32,
         scores: &OArg,
@@ -2171,7 +2204,7 @@ pub enum L2Site {
 }
 
 impl<'a> Emitter<'a> {
-    fn lin_srcs(
+    pub(crate) fn lin_srcs(
         &self,
         out: &mut Vec<L2Src>,
         ws: &[String],
@@ -2271,11 +2304,11 @@ impl<'a> Emitter<'a> {
         Ok(out)
     }
 
-    fn src_sizes(srcs: &[L2Src]) -> Vec<u64> {
+    pub(crate) fn src_sizes(srcs: &[L2Src]) -> Vec<u64> {
         srcs.iter().map(|x| x.bytes).collect()
     }
 
-    fn take(sizes: &[u64], l2pf_budget: u64) -> i64 {
+    pub(crate) fn take(sizes: &[u64], l2pf_budget: u64) -> i64 {
         let mut left = l2pf_budget;
         let mut rows = 0i64;
         for &s in sizes {
@@ -2292,7 +2325,7 @@ impl<'a> Emitter<'a> {
         rows
     }
 
-    fn prefetch_o(&mut self, layer: u32) -> Result<(), WindowError> {
+    pub(crate) fn prefetch_o(&mut self, layer: u32) -> Result<(), WindowError> {
         let sizes = Self::src_sizes(&self.l2pf_sources(layer, L2Site::O)?);
         let mut total: u64 = 0;
         let mut left = self.o.l2pf_budget;
@@ -2327,7 +2360,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn paced(&mut self, role: String, rows: i64) -> Result<(), WindowError> {
+    pub(crate) fn paced(&mut self, role: String, rows: i64) -> Result<(), WindowError> {
         let ns = 1.max((self.o.l2pf_chunk as f64 / self.o.l2pf_pace_gbps).round() as i64);
         let table = self.buf(role, Dt::I64, &[rows, 2])?;
         let opaque = OArg::OpaqueTable(table.tensor().ok_or(WindowError::Unsupported)?.clone());
@@ -2343,13 +2376,13 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn prefetch_f(&mut self, layer: u32) -> Result<(), WindowError> {
+    pub(crate) fn prefetch_f(&mut self, layer: u32) -> Result<(), WindowError> {
         let srcs = self.l2pf_sources(layer, L2Site::F)?;
         let rows = Self::take(&Self::src_sizes(&srcs), self.o.l2pf_budget);
         self.paced(format!("s.L{layer}.pf.f"), rows)
     }
 
-    fn prefetch_x(&mut self, nxt: u32) -> Result<(), WindowError> {
+    pub(crate) fn prefetch_x(&mut self, nxt: u32) -> Result<(), WindowError> {
         let srcs = self.l2pf_sources(nxt, L2Site::X)?;
         let rows = Self::take(&Self::src_sizes(&srcs), self.o.l2pf_budget);
         self.paced(format!("s.L{nxt}.pf.x"), rows)
@@ -2357,7 +2390,7 @@ impl<'a> Emitter<'a> {
 
     // -- block_moe.zig / block_wide.zig ------------------------------------------------------------------------
 
-    fn coefs(&self, set: u8) -> Result<[OArg; 3], WindowError> {
+    pub(crate) fn coefs(&self, set: u8) -> Result<[OArg; 3], WindowError> {
         Ok([
             self.buf(format!("w.c{set}.pre"), Dt::F32, &[self.n, 4])?,
             self.buf(format!("w.c{set}.post"), Dt::F32, &[self.n, 4])?,
@@ -2365,7 +2398,7 @@ impl<'a> Emitter<'a> {
         ])
     }
 
-    fn await_coefs(&mut self) {
+    pub(crate) fn await_coefs(&mut self) {
         if !self.df_pending {
             return;
         }
@@ -2373,11 +2406,16 @@ impl<'a> Emitter<'a> {
         self.df_join = true;
     }
 
-    fn mhc(&mut self, layer: Option<u32>, which: &str, mode: Mode) -> Result<(), WindowError> {
+    pub(crate) fn mhc(
+        &mut self,
+        layer: Option<u32>,
+        which: &str,
+        mode: Mode,
+    ) -> Result<(), WindowError> {
         self.mhc_into(layer, which, mode, false)
     }
 
-    fn mhc_into(
+    pub(crate) fn mhc_into(
         &mut self,
         layer: Option<u32>,
         which: &str,
@@ -2556,7 +2594,7 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    fn norm_of(
+    pub(crate) fn norm_of(
         &self,
         layer: Option<u32>,
         which: &str,
@@ -2575,7 +2613,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn finish_k(
+    pub(crate) fn finish_k(
         &mut self,
         coef: Option<(u32, &str, [OArg; 3])>,
         part: &OArg,
@@ -2633,13 +2671,26 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn wide_mhc(
+    pub(crate) fn wide_mhc(
         &mut self,
         layer: Option<u32>,
         which: &str,
         mode: Mode,
         in_place: bool,
         tap: Option<OArg>,
+    ) -> Result<(), WindowError> {
+        self.wide_mhc_norm(layer, which, mode, in_place, tap, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn wide_mhc_norm(
+        &mut self,
+        layer: Option<u32>,
+        which: &str,
+        mode: Mode,
+        in_place: bool,
+        tap: Option<OArg>,
+        norm: Option<&str>,
     ) -> Result<(), WindowError> {
         let n = self.n;
         let pf = pf_on(n, mode, self.o.mhc_pf_rows);
@@ -2720,7 +2771,7 @@ impl<'a> Emitter<'a> {
                     OArg::I(mode.backing()),
                 ],
             )?;
-            let nw = self.norm_of(layer, which, None)?;
+            let nw = self.norm_of(layer, which, norm)?;
             self.finish_k(None, &part, &c, &nw)?;
             if self.o.mhc_defer {
                 self.df_side = true;
@@ -2794,7 +2845,7 @@ impl<'a> Emitter<'a> {
                 ("SPLIT", OArg::B(split)),
             ],
         )?;
-        let nw = self.norm_of(layer, which, None)?;
+        let nw = self.norm_of(layer, which, norm)?;
         let coef = if mix {
             Some((layer.ok_or(WindowError::InvalidBlock)?, which, next.clone()))
         } else {
@@ -2822,7 +2873,7 @@ fn gcd(a: i64, b: i64) -> i64 {
 }
 
 impl<'a> Emitter<'a> {
-    fn post_only(&mut self, out: Option<&OArg>) -> Result<(), WindowError> {
+    pub(crate) fn post_only(&mut self, out: Option<&OArg>) -> Result<(), WindowError> {
         let n = self.n;
         let d = i64::from(self.cfg.hidden);
         let x = self.streams()?;
@@ -2863,7 +2914,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn moe(&mut self, layer: u32) -> Result<(), WindowError> {
+    pub(crate) fn moe(&mut self, layer: u32) -> Result<(), WindowError> {
         let n = self.n;
         let d = i64::from(self.cfg.hidden);
         let backbone = self.cfg.is_backbone(layer);
@@ -3245,7 +3296,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn engram(&mut self, layer: u32) -> Result<(), WindowError> {
+    pub(crate) fn engram(&mut self, layer: u32) -> Result<(), WindowError> {
         let n = self.n;
         let d = i64::from(self.cfg.hidden);
         let k = i64::from(self.cfg.hash_cols()) * i64::from(self.cfg.engram_head_dim);
@@ -3292,7 +3343,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    fn finish(&mut self) -> Result<(), WindowError> {
+    pub(crate) fn finish(&mut self) -> Result<(), WindowError> {
         self.mhc(None, "", Mode::Final)?;
         let d = i64::from(self.cfg.hidden);
         let v = partition::share(self.cfg.vocab, self.o.rank as usize, self.o.world as usize)
@@ -3452,7 +3503,7 @@ pub fn hold_deferred_owned(cs: &mut [OCall]) {
 /// # Errors
 /// The first structural mark/fork violation, in call order.
 pub fn shared_owned(cs: &[OCall]) -> Result<Vec<String>, crate::branches::Error> {
-    fn roles(
+    pub(crate) fn roles(
         arg: &OArg,
         mine: &mut std::collections::HashMap<String, u32>,
         val: u32,
