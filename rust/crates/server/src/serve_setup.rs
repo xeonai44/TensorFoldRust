@@ -129,6 +129,28 @@ pub fn backend_name<'a>(info_name: &'a str, identity_backend: &'a str) -> &'a st
     }
 }
 
+/// The `--loop-guard`/`--loop-guard-stop` startup capability refusal: an
+/// engine whose lane stream does not observe loop_guard refuses the flag with
+/// exit status 2 before the listener opens.
+///
+/// Upstream: `serve.zig:297-300`.
+#[must_use]
+pub fn loop_guard_refusal(
+    loop_guard: bool,
+    loop_guard_supported: bool,
+    loop_guard_stop: bool,
+) -> Option<&'static str> {
+    if loop_guard && !loop_guard_supported {
+        Some(if loop_guard_stop {
+            "tensorfold: --loop-guard-stop is not supported by this native engine"
+        } else {
+            "tensorfold: --loop-guard is not supported by this native engine"
+        })
+    } else {
+        None
+    }
+}
+
 /// The `--cache-salt-per-key` startup capability refusal: a backend whose
 /// prompt cache does not key requests by salt refuses the flag with exit
 /// status 2 before the listener opens.
@@ -439,6 +461,24 @@ mod tests {
         assert_eq!(signal_name(2), "SIGINT");
         assert_eq!(signal_name(1), "a stop signal");
         assert_eq!(signal_name(0), "a stop signal");
+    }
+
+    /// Port-added: the startup `--loop-guard`/`--loop-guard-stop` capability
+    /// check (`serve.zig:297`).
+    #[test]
+    fn loop_guard_startup_refuses_an_unsupported_engine_and_names_the_flag() {
+        assert_eq!(loop_guard_refusal(false, false, false), None);
+        assert_eq!(loop_guard_refusal(false, false, true), None);
+        assert_eq!(loop_guard_refusal(true, true, false), None);
+        assert_eq!(loop_guard_refusal(true, true, true), None);
+        assert_eq!(
+            loop_guard_refusal(true, false, false),
+            Some("tensorfold: --loop-guard is not supported by this native engine")
+        );
+        assert_eq!(
+            loop_guard_refusal(true, false, true),
+            Some("tensorfold: --loop-guard-stop is not supported by this native engine")
+        );
     }
 
     /// Port-added: the startup `--cache-salt-per-key` checks

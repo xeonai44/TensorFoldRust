@@ -84,9 +84,15 @@ pub struct ServeFlags {
     /// Close a short repeated reasoning cycle where the engine supports it.
     #[arg(long)]
     pub loop_guard: bool,
+    /// End a guarded reply where the loop guard fires, with a loop error and no answer.
+    #[arg(long = "loop-guard-stop")]
+    pub loop_guard_stop: bool,
     /// Mix the matched API key's digest into each request's prompt cache salt.
     #[arg(long = "cache-salt-per-key")]
     pub cache_salt_per_key: bool,
+    /// Report whether FILE's request body would be refused, unsent, and exit.
+    #[arg(long = "check-request", value_name = "FILE")]
+    pub check_request: Option<PathBuf>,
     /// Produce the plain reference through the same engine.
     #[arg(long = "no-drafts")]
     pub no_drafts: bool,
@@ -177,10 +183,25 @@ fn apply_cache_salt(flags: &ServeFlags, config: &mut Config) {
     config.cache_salt_per_key = flags.cache_salt_per_key;
 }
 
-/// The `--cache-salt-per-key` checks after the engine opens: the capability
-/// refusal (upstream `serve.zig:301`, exit 2) and the no-API-keys notice
-/// (`serve.zig:306`). A pure host check over the built server state.
-pub(crate) fn cache_salt_startup(state: &AppState) -> Result<(), i32> {
+/// The `--loop-guard`/`--loop-guard-stop` capability refusal after the
+/// engine opens (upstream `serve.zig:297`, exit 2). A pure host check.
+pub(crate) fn loop_guard_startup(state: &AppState, loop_guard_stop: bool) -> Result<(), i32> {
+    let info = state.engine_info.as_ref();
+    let supported = info.is_some_and(|i| i.capability(tensorfold_engine::Capability::LoopGuard));
+    if let Some(line) = tensorfold_server::serve_setup::loop_guard_refusal(
+        state.config.loop_guard,
+        supported,
+        loop_guard_stop,
+    ) {
+        eprintln!("{line}");
+        return Err(2);
+    }
+    Ok(())
+}
+
+/// The `--cache-salt-per-key` capability refusal (upstream `serve.zig:301`,
+/// exit 2). A pure host check over the built server state.
+pub(crate) fn cache_salt_capability_startup(state: &AppState) -> Result<(), i32> {
     let info = state.engine_info.as_ref();
     let supported = info.is_some_and(|i| i.capability(tensorfold_engine::Capability::CacheSalt));
     let backend = tensorfold_server::serve_setup::backend_name(
@@ -195,13 +216,51 @@ pub(crate) fn cache_salt_startup(state: &AppState) -> Result<(), i32> {
         eprintln!("{line}");
         return Err(2);
     }
+    Ok(())
+}
+
+/// The no-API-keys notice (upstream `serve.zig:306`). A pure host check over
+/// the built server state.
+pub(crate) fn cache_salt_keyless_startup(state: &AppState) {
     if let Some(line) = tensorfold_server::serve_setup::cache_salt_keyless_notice(
         state.config.cache_salt_per_key,
         state.auth.enabled(),
     ) {
         println!("[tensorfold] {line}");
     }
+}
+
+/// The `--cache-salt-per-key` checks after the engine opens: the capability
+/// refusal (upstream `serve.zig:301`, exit 2) and the no-API-keys notice
+/// (`serve.zig:306`). A pure host check over the built server state, kept for
+/// the focused startup tests; production paths use [`serve_startup_gate`].
+#[cfg(test)]
+pub(crate) fn cache_salt_startup(state: &AppState) -> Result<(), i32> {
+    cache_salt_capability_startup(state)?;
+    cache_salt_keyless_startup(state);
     Ok(())
+}
+
+/// The serve startup gate after the engine and text are attached: the
+/// loop-guard refusal (`serve.zig:297`), the cache-salt capability refusal
+/// (`serve.zig:301`), the `--check-request` dry run with no listener
+/// (`serve.zig:305`), then the keyless notice (`serve.zig:306`). Some(code):
+/// exit at once with that status; None: open the listener.
+pub(crate) fn serve_startup_gate(state: &AppState, flags: &ServeFlags) -> Option<i32> {
+    if let Err(code) = loop_guard_startup(state, flags.loop_guard_stop) {
+        return Some(code);
+    }
+    if let Err(code) = cache_salt_capability_startup(state) {
+        return Some(code);
+    }
+    if let Some(path) = &flags.check_request {
+        return Some(i32::from(tensorfold_server::request_check::run(
+            state,
+            &path.to_string_lossy(),
+        )));
+    }
+    cache_salt_keyless_startup(state);
+    None
 }
 
 /// The admission limits from the serve flags, validated with the ported
@@ -438,7 +497,8 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
     server_config.enable_thinking = flags.enable_thinking();
     server_config.reasoning_effort = flags.reasoning_effort.clone();
     server_config.thinking_budget = flags.thinking_budget;
-    server_config.loop_guard = flags.loop_guard;
+    server_config.loop_guard = flags.loop_guard || flags.loop_guard_stop;
+    server_config.loop_stop = flags.loop_guard_stop;
     apply_cache_salt(flags, &mut server_config);
     server_config.keep_warm_s = flags.keep_warm.unwrap_or(900);
     let idle_max = i64::MAX / 1_000_000_000;
@@ -776,7 +836,7 @@ pub fn run(model: &str, flags: &ServeFlags) -> i32 {
             return 1;
         }
         state = state.with_auth(auth);
-        if let Err(code) = cache_salt_startup(&state) {
+        if let Some(code) = serve_startup_gate(&state, flags) {
             return code;
         }
         // The idle keepalive on the engine's queue, armed by --keep-warm
@@ -976,19 +1036,11 @@ fn serve_metal_glm(
         warm.tick();
     });
 
-    let mut host = tensorfold_lanes::LaneHost::new(core, tensorfold_engine::Info {
-        lanes: n,
-        context_window: window,
-        prefill_step: engine.chunk_rows,
-        greedy_only: true,
-        ..tensorfold_engine::Info::default()
-    })
-    .with_keepalive(warm);
-
     // The prompt cache over the backend's own snapshots
     // (glm_host.zig:100-112 — the budget inside what the load limit read
     // at load leaves; rank 0's states only, a pair's rank 1 holds
-    // copies by id).
+    // copies by id). `cache_salt` is advertised exactly when that store is
+    // attached, mirroring upstream `lane_host.zig:204-205`.
     let budget = {
         let want: u64 = (flags.prompt_cache_gib.unwrap_or(16.0) * (1u64 << 30) as f64) as u64;
         let used = (engine.w().bytes + engine.arena().bytes()) as u64;
@@ -999,6 +1051,15 @@ fn serve_metal_glm(
             0
         }
     };
+    let mut host = tensorfold_lanes::LaneHost::new(core, tensorfold_engine::Info {
+        lanes: n,
+        context_window: window,
+        prefill_step: engine.chunk_rows,
+        greedy_only: true,
+        cache_salt: budget > 0,
+        ..tensorfold_engine::Info::default()
+    })
+    .with_keepalive(warm);
     if budget > 0 {
         let snaps = GlmSnaps { b: backend_ptr };
         let store = tensorfold_lanes::prompt_cache::Store::new(
@@ -1053,7 +1114,7 @@ fn serve_metal_glm(
         return 1;
     }
     state = state.with_auth(auth);
-    if let Err(code) = cache_salt_startup(&state) {
+    if let Some(code) = serve_startup_gate(&state, flags) {
         return code;
     }
     if let Some(graph) = &flags.slide_graph {
@@ -1258,7 +1319,7 @@ fn serve_metal_qwen27(
         return 1;
     }
     state = state.with_auth(auth);
-    if let Err(code) = cache_salt_startup(&state) {
+    if let Some(code) = serve_startup_gate(&state, flags) {
         return code;
     }
     if keep_warm_s > 0 {
@@ -1561,10 +1622,12 @@ fn serve_metal_nemotron(
     } else {
         None
     };
+    let cache_armed = budget > 0 || imprint.is_some();
     let mut host = tensorfold_lanes::LaneHost::new(core, tensorfold_engine::Info {
         lanes,
         context_window,
         prefill_step: step as u32,
+        cache_salt: cache_armed,
         ..tensorfold_engine::Info::default()
     })
     .with_lone(lone)
@@ -1652,7 +1715,7 @@ fn serve_metal_nemotron(
         return 1;
     }
     state = state.with_auth(auth);
-    if let Err(code) = cache_salt_startup(&state) {
+    if let Some(code) = serve_startup_gate(&state, flags) {
         return code;
     }
     // The Folded Memory engine-thread operations (engine.memoryOp).
@@ -2029,7 +2092,7 @@ fn serve_linux_cuda(
         return 1;
     }
     state = state.with_auth(auth);
-    if let Err(code) = cache_salt_startup(&state) {
+    if let Some(code) = serve_startup_gate(&state, flags) {
         return code;
     }
     // The idle keepalive, armed by --keep-warm when the engine has a
@@ -2305,6 +2368,75 @@ mod tests {
                 ..tensorfold_engine::Info::default()
             });
         assert_eq!(cache_salt_startup(&off), Ok(()));
+    }
+
+    /// Port-added: `--loop-guard-stop` and `--check-request FILE` parse onto
+    /// `ServeFlags`, `--loop-guard-stop` implies `Config::loop_guard` and sets
+    /// `Config::loop_stop` (upstream `serve.zig:224-225`), and the startup
+    /// gate refuses loop guard before cache salt and before `--check-request`.
+    #[test]
+    fn serve_loop_guard_stop_and_check_request_flags_and_startup_gate_order() {
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[arg(hide = true)]
+            model: Option<String>,
+            #[command(flatten)]
+            flags: ServeFlags,
+        }
+        let plain = Wrap::parse_from(["serve", "m"]).flags;
+        assert!(!plain.loop_guard_stop);
+        assert!(plain.check_request.is_none());
+        let stop = Wrap::parse_from(["serve", "--loop-guard-stop", "m"]).flags;
+        assert!(stop.loop_guard_stop && !stop.loop_guard);
+        let checked =
+            Wrap::parse_from(["serve", "--check-request", "body.json", "m"]).flags;
+        assert_eq!(checked.check_request.as_deref(), Some(std::path::Path::new("body.json")));
+        let mut config = Config::new("m".into());
+        config.loop_guard = stop.loop_guard || stop.loop_guard_stop;
+        config.loop_stop = stop.loop_guard_stop;
+        assert!(config.loop_guard && config.loop_stop);
+        let plain_config = Config::new("m".into());
+        assert!(!plain_config.loop_guard && !plain_config.loop_stop);
+
+        // Loop-guard refusal first (serve.zig:297), then cache-salt (301),
+        // then the check-request host dry run (305) and never a listener.
+        let mut config = Config::new("m".into());
+        config.loop_guard = true;
+        config.cache_salt_per_key = true;
+        let unsupported = AppState::new(config.clone()).with_engine_info(
+            tensorfold_engine::Info {
+                name: "qwen27".into(),
+                ..tensorfold_engine::Info::default()
+            },
+        );
+        let mut flags = Wrap::parse_from(["serve", "--loop-guard-stop", "m"]).flags;
+        flags.check_request = Some(PathBuf::from("/nonexistent/check-json-body"));
+        assert_eq!(loop_guard_startup(&unsupported, flags.loop_guard_stop), Err(2));
+        assert_eq!(serve_startup_gate(&unsupported, &flags), Some(2));
+
+        // Loop guard supported, cache salt unsupported: the cache-salt refusal
+        // still precedes check-request (which would otherwise exit 1).
+        let lane_guard = AppState::new(config.clone()).with_engine_info(
+            tensorfold_engine::Info {
+                name: "lanes".into(),
+                loop_guard: true,
+                ..tensorfold_engine::Info::default()
+            },
+        );
+        assert_eq!(loop_guard_startup(&lane_guard, true), Ok(()));
+        assert_eq!(serve_startup_gate(&lane_guard, &flags), Some(2));
+
+        // Both capabilities supported: the check-request host path runs the
+        // missing file and returns its 1 without opening a listener.
+        let capable = AppState::new(config).with_engine_info(tensorfold_engine::Info {
+            name: "lanes".into(),
+            loop_guard: true,
+            cache_salt: true,
+            ..tensorfold_engine::Info::default()
+        });
+        assert_eq!(serve_startup_gate(&capable, &flags), Some(1));
+        flags.check_request = None;
+        assert_eq!(serve_startup_gate(&capable, &flags), None);
     }
 }
 

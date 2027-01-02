@@ -219,6 +219,9 @@ impl FxHost {
                 context_window: window as u32,
                 prefill_step: 0,
                 greedy_only: true,
+                // Upstream `flashnext_host.zig:474-487` leaves `cache_salt`
+                // false: its custom host does not advertise salted keys.
+                cache_salt: false,
                 ..Info::default()
             },
             state: Mutex::new(QueueState::default()),
@@ -810,7 +813,7 @@ pub fn serve_metal_flashnext(
         std::sync::Arc::new(tensorfold_server::Text::read(tokenizer, template, eos)),
     );
     state = state.with_auth(auth);
-    if let Err(code) = crate::serve::cache_salt_startup(&state) {
+    if let Some(code) = crate::serve::serve_startup_gate(&state, flags) {
         return code;
     }
     if let Some(graph) = &flags.slide_graph {

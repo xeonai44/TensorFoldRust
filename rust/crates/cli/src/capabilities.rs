@@ -29,7 +29,9 @@ fn serve_flags() -> Value {
         "--no-thinking",
         "--thinking-budget",
         "--loop-guard",
+        "--loop-guard-stop",
         "--cache-salt-per-key",
+        "--check-request",
         "--no-drafts",
         "--parallel",
         "--dashboard",
@@ -96,9 +98,12 @@ mod tests {
             doc["serve"]["flags"]["--reasoning-effort"]["values"],
             json!(["low", "medium", "high", "xhigh"])
         );
-        // Port-added: the served `--cache-salt-per-key` switch is advertised
-        // (upstream `cli.zig:71`).
+        // Port-added: the served `--cache-salt-per-key` switch, the
+        // `--loop-guard-stop` companion and the `--check-request` path flag
+        // are advertised (upstream `cli.zig:36/71/82`).
         assert_eq!(doc["serve"]["flags"]["--cache-salt-per-key"], json!({}));
+        assert_eq!(doc["serve"]["flags"]["--loop-guard-stop"], json!({}));
+        assert_eq!(doc["serve"]["flags"]["--check-request"], json!({}));
         // The usage line is the document's sibling: nothing prints without --json.
         assert!(run(false) == 2);
     }

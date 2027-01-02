@@ -1755,6 +1755,15 @@ pub(crate) fn prepare(state: &AppState, raw: &Value) -> Result<Prepared, crate::
     prepare_with_digest(state, raw, None)
 }
 
+/// `prepare` for `serve --check-request`: the request log stays untouched
+/// (upstream `request_check.zig:31`'s `skip_request_log = true`).
+pub(crate) fn prepare_for_check(
+    state: &AppState,
+    raw: &Value,
+) -> Result<Prepared, crate::errors::Refused> {
+    prepare_inner_with(state, raw, None, None, true)
+}
+
 /// `prepare` with the matched API key digest for `--cache-salt-per-key`:
 /// the body's `cache_salt` field mixed with the key (upstream
 /// `openai.plan`'s `cache_salt.field` + `openai.runNamed`'s `ofRequest`).
@@ -1783,6 +1792,16 @@ fn prepare_inner(
     key_digest: Option<[u8; 32]>,
     explicit_salt: Option<u64>,
 ) -> Result<Prepared, crate::errors::Refused> {
+    prepare_inner_with(state, raw, key_digest, explicit_salt, false)
+}
+
+fn prepare_inner_with(
+    state: &AppState,
+    raw: &Value,
+    key_digest: Option<[u8; 32]>,
+    explicit_salt: Option<u64>,
+    skip_request_log: bool,
+) -> Result<Prepared, crate::errors::Refused> {
     // ``parseNumbers`` first (openai.zig:120): a body that is not an
     // object fails there as Python's AttributeError does (the Other
     // kind, the bare message), before the messages read
@@ -1809,7 +1828,7 @@ fn prepare_inner(
     )
     .map_err(crate::errors::Refused::request)?;
     let normalized = crate::messages::tool_arguments(normalized);
-    prepare_messages_with(state, raw, &normalized, key_digest, explicit_salt)
+    prepare_messages_with(state, raw, &normalized, key_digest, explicit_salt, skip_request_log)
 }
 
 /// The prepared request over an already-normalized message list. Upstream:
@@ -1820,7 +1839,7 @@ pub(crate) fn prepare_messages_with_salt(
     normalized: &[Value],
     salt: u64,
 ) -> Result<Prepared, crate::errors::Refused> {
-    prepare_messages_with(state, raw, normalized, None, Some(salt))
+    prepare_messages_with(state, raw, normalized, None, Some(salt), false)
 }
 
 fn prepare_messages_with(
@@ -1829,6 +1848,7 @@ fn prepare_messages_with(
     normalized: &[Value],
     key_digest: Option<[u8; 32]>,
     explicit_salt: Option<u64>,
+    skip_request_log: bool,
 ) -> Result<Prepared, crate::errors::Refused> {
     let received = std::time::Instant::now();
     let Some(text) = state.text.as_ref() else {
@@ -1845,8 +1865,8 @@ fn prepare_messages_with(
     };
     let body = &body;
     // The request body appended when a log is named (openai.zig:123) —
-    // images redacted, background work skipped
-    if !state.config.request_log_replies {
+    // images redacted, background work skipped; --check-request skips it.
+    if !skip_request_log && !state.config.request_log_replies {
         if let Some(path) = &state.config.request_log {
             crate::request_log::append(path, body, crate::request_log::FILE_LIMIT);
         }
@@ -2234,6 +2254,24 @@ pub(crate) fn prepare_completion_with_digest(
     raw: &Value,
     key_digest: Option<[u8; 32]>,
 ) -> Result<Prepared, crate::errors::Refused> {
+    prepare_completion_inner(state, raw, key_digest, false)
+}
+
+/// The completion route's plan for `serve --check-request`, leaving the
+/// request log untouched (upstream `request_check.zig:31`).
+pub(crate) fn prepare_completion_for_check(
+    state: &AppState,
+    raw: &Value,
+) -> Result<Prepared, crate::errors::Refused> {
+    prepare_completion_inner(state, raw, None, true)
+}
+
+fn prepare_completion_inner(
+    state: &AppState,
+    raw: &Value,
+    key_digest: Option<[u8; 32]>,
+    skip_request_log: bool,
+) -> Result<Prepared, crate::errors::Refused> {
     let received = std::time::Instant::now();
     let text = state
         .text
@@ -2248,7 +2286,7 @@ pub(crate) fn prepare_completion_with_digest(
         Ok(b) => b,
         Err(m) => return Err(crate::errors::Refused::request(m)),
     };
-    if !state.config.request_log_replies {
+    if !skip_request_log && !state.config.request_log_replies {
         if let Some(path) = &state.config.request_log {
             crate::request_log::append(path, &body, crate::request_log::FILE_LIMIT);
         }

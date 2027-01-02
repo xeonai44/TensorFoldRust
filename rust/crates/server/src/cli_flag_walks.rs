@@ -179,3 +179,29 @@ fn cache_salt_per_key_cli_flag_defaults_off_parses_and_is_advertised() {
     .unwrap();
     assert!(output.contains("\"--cache-salt-per-key\": {}"), "{output}");
 }
+
+/// Port-added: `--loop-guard-stop` parses as a native serve switch
+/// (`loop_stop_test.zig:300`, `cli.zig:82`), `--check-request FILE` takes its
+/// path (`cli.zig:36`), and both are advertised by `capabilities --json`.
+#[test]
+fn loop_guard_stop_and_check_request_cli_flags_parse_and_are_advertised() {
+    assert!(!parse_ok(&["m"]).loop_guard_stop);
+    let stop = parse_ok(&["m", "--loop-guard-stop"]);
+    assert!(stop.loop_guard_stop && !stop.loop_guard);
+    let guarded = parse_ok(&["m", "--loop-guard"]);
+    assert!(guarded.loop_guard && !guarded.loop_guard_stop);
+    assert_eq!(parse_ok(&["m"]).check_request, None);
+    let checked = parse_ok(&["m", "--check-request", "body.json"]);
+    assert_eq!(checked.check_request.as_deref(), Some("body.json"));
+    let mut output = String::new();
+    capabilities(
+        &mut output,
+        &Engines {
+            version: "test",
+            ..Engines::default()
+        },
+    )
+    .unwrap();
+    assert!(output.contains("\"--loop-guard-stop\""), "{output}");
+    assert!(output.contains("\"--check-request\""), "{output}");
+}
