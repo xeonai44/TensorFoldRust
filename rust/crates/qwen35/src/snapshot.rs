@@ -7,13 +7,16 @@
 //! (`backend.zig:277  Snaps`). The device buffers are shared memory: the
 //! copies run on the host between chunks, after the pass committed.
 //!
-//! Labelled adaptation: the port's `state.Cache` has no paged attention lane
-//! (`backend.attachPages` is unported), so `transfer` walks the contiguous
-//! `[kv_heads, capacity, head_dim]` placement; the paged page-table placement
-//! (`snapshot.zig:48-55`, walked at `qwen35_cache_test.zig:98`) remains a
-//! device gap. `snapshot.zig:82  transfer`'s `@memcpy` slices become safe
-//! slice copies over `Buffer::host_bytes` / `Buffer::as_mut_ptr_bytes`; the
-//! allocator becomes `Vec`.
+//! Labelled adaptation: the port's device `state.Cache` has no paged attention
+//! lane (live Metal `backend.attachPages` stays a device gap), so `save`/
+//! `restore` over the device cache walk the contiguous `[kv_heads, capacity,
+//! head_dim]` placement; the host paged placement (`paged::HostCache` /
+//! `paged::HostServe`, `snapshot.zig:48-55`, walked at
+//! `qwen35_cache_test.zig:98`) goes through [`save_host`]/[`restore_host`],
+//! which dispatch the same byte image over the paged page table.
+//! `snapshot.zig:82  transfer`'s `@memcpy` slices become safe slice copies
+//! over `Buffer::host_bytes` / `Buffer::as_mut_ptr_bytes`; the allocator
+//! becomes `Vec`.
 
 use crate::Error;
 use crate::config;
@@ -23,6 +26,7 @@ use tensorfold_metal::Gpu;
 
 /// One kept state: `at` prompt tokens in a flat host byte image
 /// (`snapshot.zig:7  pub const Snap = struct { at: u32, bytes: []u8 }`).
+#[derive(Debug)]
 pub struct Snap {
     pub at: u32,
     pub bytes: Vec<u8>,
@@ -157,6 +161,30 @@ pub fn restore(cache: &mut Cache, snap: &Snap) -> Result<(), Error> {
     transfer_in(cache, &snap.bytes);
     cache.clear_last();
     Ok(())
+}
+
+/// Save a host cache placement (contiguous or paged, `snapshot.zig:13 save`
+/// over `:35 transfer`) into a [`Snap`], including the paged page-table
+/// branch (`snapshot.zig:48-55`).
+///
+/// # Errors
+/// [`Error::QwenSnapshotPosition`] when the cache does not stand at `at`, the
+/// position exceeds capacity, or the page table cannot map the rows.
+pub fn save_host(cache: &mut crate::paged::HostCache, at: u32) -> Result<Snap, Error> {
+    let bytes = crate::paged::save_host(cache, at)?;
+    Ok(Snap { at, bytes })
+}
+
+/// Make a fresh host cache placement `snap`'s, covering paged lanes first
+/// (`snapshot.zig:21 restore` over `:35 transfer`).
+///
+/// # Errors
+/// [`Error::QwenSnapshotPosition`] when the live cache already holds rows,
+/// `snap.at` exceeds capacity, the image length differs, or the page table
+/// cannot cover the rows.
+pub fn restore_host(cache: &mut crate::paged::HostCache, snap: &Snap) -> Result<(), Error> {
+    let mut image = snap.bytes.clone();
+    crate::paged::restore_host(cache, snap.at, &mut image)
 }
 
 /// The prompt cache's family face (`backend.zig:277  pub const Snaps`) over

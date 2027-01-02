@@ -672,4 +672,80 @@ mod tests {
             }
         }
     }
+
+    /// Mirrors `qwen27_speed_test.zig:121`: only solo prompt chains may
+    /// exceed the unfused tree row bound; a tree at 129 rows, a non-solo
+    /// chain at 129 rows, and a two-stream 129-row round refuse.
+    #[test]
+    fn only_solo_prompt_chains_may_exceed_the_unfused_tree_row_bound() {
+        let mut parents: Vec<i32> = (0..2048i32).map(|i| i - 1).collect();
+        let g = planning::Geometry {
+            shared_prefix: false,
+            solo_prompt: true,
+            ..planning::Geometry::default()
+        };
+        for n in [512u32, 2048] {
+            assert_eq!(n, g.prompt_rows(n));
+            let plan = planning::Plan::init(
+                &[planning::Window {
+                    parents: &parents[..n as usize],
+                    start: 8192,
+                    capacity: 32768,
+                }],
+                g,
+            )
+            .unwrap();
+            assert_eq!(n, plan.rows);
+            assert!(!plan.fused);
+            assert_eq!(8192 + n as i32 - 1, plan.positions[n as usize - 1]);
+        }
+        parents[128] = 0;
+        assert_eq!(
+            planning::Plan::init(
+                &[planning::Window {
+                    parents: &parents[..129],
+                    start: 0,
+                    capacity: 4096,
+                }],
+                g,
+            )
+            .err(),
+            Some(planning::Error::AttentionCapacity)
+        );
+        parents[128] = 127;
+        assert_eq!(
+            planning::Plan::init(
+                &[planning::Window {
+                    parents: &parents[..129],
+                    start: 0,
+                    capacity: 4096,
+                }],
+                planning::Geometry {
+                    shared_prefix: false,
+                    ..planning::Geometry::default()
+                },
+            )
+            .err(),
+            Some(planning::Error::AttentionCapacity)
+        );
+        assert_eq!(
+            planning::Plan::init(
+                &[
+                    planning::Window {
+                        parents: &parents[..64],
+                        start: 0,
+                        capacity: 4096,
+                    },
+                    planning::Window {
+                        parents: &parents[..65],
+                        start: 0,
+                        capacity: 4096,
+                    },
+                ],
+                g,
+            )
+            .err(),
+            Some(planning::Error::AttentionRows)
+        );
+    }
 }

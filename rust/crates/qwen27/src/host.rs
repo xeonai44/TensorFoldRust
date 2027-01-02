@@ -346,24 +346,43 @@ impl Qwen27Host {
             .map_err(|_| Error::ContextFull)?;
         let runner = Box::into_raw(Box::new(runner));
         let driver = Qwen27Driver::attach(runner, context)?;
-        // Port adaptation: the direct host has no open vision/tower/draft
-        // accounting at this seam, so the later-slot footprint is zero; the
-        // room comes from the device working set (the OS footprint reading in
-        // cache_fit still counts the loaded weights).
+        // Host room/later accounting (qwen27_served.zig:248-251, :499-510,
+        // :519): the later footprint counts every unready slot's K/V rows and
+        // ring plus the GDN pool's unleased rollback bank; the direct host has
+        // no vision tower, ANE share, MTP head or draft slots at this seam, so
+        // those inputs are zero. The room comes from the device working set
+        // (the OS footprint reading in cache_fit still counts loaded weights).
         let r = unsafe { &*runner };
         let device = r.device();
-        let room = crate::prompt_memory::room(
+        let device_room = crate::prompt_memory::room(
             usize::try_from(device.max_working_set()).unwrap_or(usize::MAX),
             0,
             None,
         )
         .unwrap_or(0) as u64;
+        let room_inputs = crate::qwen27_served::HostRoomInputs {
+            ram: crate::cache_fit::ram(),
+            footprint: crate::cache_fit::footprint(),
+            device_room,
+            slots: r.slots(),
+            ready: r.slots(),
+            slot_bytes: r.slot_bytes(),
+            ring_bytes: 0,
+            missing_before_bytes: r.missing_before_bytes(),
+            tower_first_use: 0,
+            share_cache_bytes: 0,
+            guards: crate::share_fit::Guards::read().unwrap_or_default(),
+        };
+        let accounting = crate::qwen27_served::host_room(&room_inputs);
+        let (room, later) = accounting
+            .map(|a| (a.room, a.later))
+            .unwrap_or((0, u64::MAX));
         let starts = crate::qwen27_resume::message_starts(model.config.looped).unwrap_or(0);
         let arm = crate::qwen27_served::enable_cache_plan(
             cache.gib,
             cache.over_cap,
             room,
-            0,
+            later,
             128,
             starts,
         )
@@ -378,7 +397,12 @@ impl Qwen27Host {
         let store = arm.map(|a| {
             tensorfold_lanes::prompt_cache::Store::new(snaps, a.rules, a.plan.budget_bytes)
         });
-        let host = serial_host::Host::init(driver_box, store)
+        let hooks: Option<Box<dyn serial_host::CacheHooks<Snaps> + Send>> = if store.is_some() {
+            Some(Box::new(crate::qwen27_served::Qwen27CacheHooks))
+        } else {
+            None
+        };
+        let host = serial_host::Host::init_with_hooks(driver_box, store, hooks)
             .inspect_err(|_| {
                 unsafe { drop(Box::from_raw(runner)) };
             })

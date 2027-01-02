@@ -8,7 +8,8 @@ use crate::qwen27_resume::{checkpoint_fits, pin_reply_history};
 use tensorfold_engine::{Info, PromptCachePlan};
 use tensorfold_lanes::cache_modes;
 use tensorfold_lanes::prompt_cache::{Rules, Snapshots, Store};
-use tensorfold_lanes::stream::{Reason, Stream};
+use tensorfold_lanes::serial_host::{CacheHooks, CacheView};
+use tensorfold_lanes::stream::{MarkHook, Reason, Spec, Stream};
 
 /// The prompt bank may capture marks without splitting; only request starts are guaranteed cold cuts.
 ///
@@ -102,6 +103,132 @@ pub fn advertise_cache(info: &mut Info, armed: bool, plan: Option<PromptCachePla
         info.warm_turns = true;
         info.prompt_cache = true;
         info.prompt_cache_plan = plan;
+    }
+}
+
+/// The memory readings and host-visible pieces `enableCache`'s room/later
+/// accounting combines (upstream `qwen27_served.zig:216`, `:248-251`,
+/// `:499-510`): device room, later slots/ring/missing-before bytes, and the
+/// optional vision tower and loaded share bytes. Rust's direct host has no
+/// vision tower, ANE share, MTP head, or draft slots, so those inputs are
+/// passed as zero by `Qwen27Host::open_with_cache`.
+#[derive(Clone, Copy, Debug)]
+pub struct HostRoomInputs {
+    pub ram: Option<u64>,
+    pub footprint: Option<u64>,
+    pub device_room: u64,
+    pub slots: u32,
+    pub ready: u32,
+    pub slot_bytes: u64,
+    pub ring_bytes: u64,
+    pub missing_before_bytes: u64,
+    pub tower_first_use: u64,
+    pub share_cache_bytes: u64,
+    pub guards: crate::share_fit::Guards,
+}
+
+/// The bounded host room result: cache room beside `later`, the later slot
+/// footprint, the optional share's room and the slot-0 rewind room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostRoom {
+    pub room: u64,
+    pub later: u64,
+    pub share_room: u64,
+    pub rewind_room: u64,
+}
+
+/// Combine [`later_bytes`], [`later_footprint`], [`share_room_with`] and
+/// [`later_room_with`] for host open (`qwen27_served.zig:216`, `:248-251`,
+/// `:499-510`, `:519`); overflow of the checked footprint refuses (`None`).
+#[must_use]
+pub fn host_room(inputs: &HostRoomInputs) -> Option<HostRoom> {
+    let pending = later_bytes(
+        inputs.slots,
+        inputs.ready,
+        inputs.slot_bytes,
+        inputs.ring_bytes,
+        inputs.missing_before_bytes,
+    );
+    let later = later_footprint(pending, inputs.tower_first_use, inputs.share_cache_bytes)?;
+    let share_room = share_room_with(inputs.ram, inputs.footprint, later, inputs.guards);
+    let rewind_room = later_room_with(inputs.ram, inputs.footprint, Some(later), inputs.guards);
+    Some(HostRoom {
+        room: inputs.device_room.saturating_sub(later),
+        later,
+        share_room,
+        rewind_room,
+    })
+}
+
+/// A transient lane `Stream` view over the serial host's bounded cache view
+/// so Qwen27's host hooks (`qwen27_served.zig:109-120`) run unchanged.
+fn stream_for<'a>(view: &'a CacheView<'_>, hook: Option<MarkHook<'a>>) -> Stream<'a> {
+    let mut spec = Spec::new("qwen27-serial", view.prompt, view.max_new);
+    spec.chunks = view.chunks;
+    spec.decode_spans = view.decode_spans;
+    spec.history_len = view.history_len;
+    spec.key = view.key;
+    spec.reuse.marks = view.marks;
+    spec.reuse.hook = hook;
+    spec.reuse.generation = view.generation;
+    let mut s = Stream::init(spec);
+    if view.context.len() > view.prompt.len() {
+        s.context
+            .extend_from_slice(&view.context[view.prompt.len()..]);
+    }
+    s.finished = view.finished;
+    s.reason = view.reason;
+    s
+}
+
+/// Qwen27's `enableCache` host hooks over the serial host's store: the
+/// unplanned checkpoint admission (`qwen27_served.zig:115 Host.checkpoint`,
+/// `qwen27_resume.zig:188 cachePoint`), the keep-reply end
+/// (`qwen27_served.zig:109 Host.keepReply`) and the slot release guard
+/// (`qwen27_slots.zig:443`). The bounded `CacheView` stands in for the lane
+/// `Stream` upstream receives through its backend hooks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Qwen27CacheHooks;
+
+impl<F: Snapshots + Send + Sync + 'static> CacheHooks<F> for Qwen27CacheHooks {
+    fn checkpoint_point(
+        &mut self,
+        _store: &Store<F>,
+        view: &CacheView<'_>,
+        at: usize,
+        chunk: usize,
+    ) -> u32 {
+        let enabled = !view.salted && view.max_new > 0;
+        crate::qwen27_resume::cache_point(
+            enabled,
+            at,
+            chunk,
+            view.prompt.len(),
+            view.history_len,
+            view.marks,
+            view.chunks,
+            view.decode_spans,
+        )
+    }
+
+    fn checkpoint(&mut self, store: &mut Store<F>, view: &CacheView<'_>, at: u32) -> bool {
+        let fired = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = std::rc::Rc::clone(&fired);
+        let hook = MarkHook::new(move |_s, _at| seen.set(true));
+        let mut s = stream_for(view, Some(hook));
+        checkpoint_hook(store, &mut s, at) && fired.get()
+    }
+
+    fn keep_reply(&mut self, store: &mut Store<F>, view: &CacheView<'_>, stands: u32) -> bool {
+        let s = stream_for(view, None);
+        keep_reply_hook(Some(store), &s, stands);
+        true
+    }
+
+    fn release(&mut self, store: &mut Store<F>, view: &CacheView<'_>, stands: u32) -> bool {
+        let s = stream_for(view, None);
+        release_hook(Some(store), view.failed, &s, 0, &[stands]);
+        true
     }
 }
 
@@ -812,5 +939,154 @@ mod tests {
             later_room_with(Some(total), Some(ready), Some(later), guards),
             512 * mib
         );
+    }
+
+    /// Port-added: the host room helper combines later slots, tower/share
+    /// bytes, guards and the rewind room exactly as `qwen27_served.zig:216`,
+    /// `:248-251`, `:499-510` do; an overflowing footprint refuses.
+    #[test]
+    fn host_room_combines_later_tower_share_and_rewind_accounting() {
+        use crate::share_fit::Guards;
+        let mib = 1u64 << 20;
+        let gib = 1u64 << 30;
+        let total = 64 * gib;
+        let used = 20 * gib;
+        let inputs = HostRoomInputs {
+            ram: Some(total),
+            footprint: Some(used),
+            device_room: 40 * gib,
+            slots: 4,
+            ready: 1,
+            slot_bytes: 2 * gib,
+            ring_bytes: 512 * mib,
+            missing_before_bytes: 64 * mib,
+            tower_first_use: 256 * mib,
+            share_cache_bytes: 512 * mib,
+            guards: Guards::default(),
+        };
+        let room = host_room(&inputs).expect("roomy");
+        let pending = later_bytes(4, 1, 2 * gib, 512 * mib, 64 * mib);
+        let later = later_footprint(pending, 256 * mib, 512 * mib).unwrap();
+        assert_eq!(room.later, later);
+        assert_eq!(room.room, 40 * gib - later);
+        assert_eq!(
+            room.share_room,
+            share_room_with(Some(total), Some(used), later, Guards::default())
+        );
+        assert_eq!(
+            room.rewind_room,
+            later_room_with(Some(total), Some(used), Some(later), Guards::default())
+        );
+        // Unknown readings leave the share and rewind rooms unusable while
+        // the cache room still follows the device reading.
+        let unknown = HostRoomInputs {
+            ram: None,
+            footprint: None,
+            ..inputs
+        };
+        let r = host_room(&unknown).unwrap();
+        assert_eq!(r.room, 40 * gib - later);
+        assert_eq!(r.share_room, 0);
+        assert_eq!(r.rewind_room, 0);
+        // Checked overflow refuses the whole footprint.
+        let overflow = HostRoomInputs {
+            tower_first_use: u64::MAX,
+            ..inputs
+        };
+        assert_eq!(host_room(&overflow), None);
+    }
+
+    /// Port-added: `Qwen27CacheHooks` drives the keep/checkpoint/release
+    /// hooks over the serial host's bounded `CacheView` (upstream
+    /// `qwen27_served.zig:109-120`, `qwen27_slots.zig:443`).
+    #[test]
+    fn cache_hooks_checkpoint_keep_and_release_over_the_serial_view() {
+        use tensorfold_lanes::serial_host::{CacheHooks, CacheView};
+        let prompt = vec![1u32; 48];
+        let reply = [2u32, 3, 4, 5];
+        let mut context = prompt.clone();
+        context.extend_from_slice(&reply);
+        let spans: [[u32; 2]; 0] = [];
+        let marks = [32u32];
+        let mut hooks = Qwen27CacheHooks;
+
+        let live = Arc::new(AtomicUsize::new(0));
+        let mut store = store_of(
+            live.clone(),
+            Rules {
+                min_prompt: 0,
+                ..Default::default()
+            },
+            1 << 30,
+        );
+        let base = CacheView {
+            prompt: &prompt,
+            context: &prompt,
+            chunks: &[],
+            decode_spans: &spans,
+            key: &[],
+            history_len: 32,
+            max_new: 4,
+            marks: &[],
+            finished: false,
+            failed: false,
+            reason: Reason::None,
+            salted: false,
+            generation: 0,
+        };
+        assert_eq!(hooks.checkpoint_point(&store, &base, 0, 16), 16);
+        let salted = CacheView {
+            salted: true,
+            ..base
+        };
+        assert_eq!(hooks.checkpoint_point(&store, &salted, 0, 16), 0);
+        let marked = CacheView {
+            marks: &marks,
+            ..base
+        };
+        assert_eq!(hooks.checkpoint_point(&store, &marked, 0, 16), 0);
+        // The hook fires at a warranted history cut (history_len 32, no mark
+        // at 32); the host performs the keep after admission.
+        assert!(hooks.checkpoint(&mut store, &base, 16));
+        assert_eq!(store.entries().len(), 0);
+
+        let reply_view = CacheView {
+            context: &context,
+            ..base
+        };
+        assert!(hooks.keep_reply(&mut store, &reply_view, 52));
+        assert_eq!(store.entries().len(), 1);
+        assert_eq!(store.entries()[0].at, 52);
+        // release keeps a cleanly finished stream and refuses cancelled/failed ones.
+        let mut released = store_of(
+            live.clone(),
+            Rules {
+                min_prompt: 0,
+                ..Default::default()
+            },
+            1 << 30,
+        );
+        let clean = CacheView {
+            finished: true,
+            reason: Reason::Stop,
+            ..reply_view
+        };
+        assert!(hooks.release(&mut released, &clean, 52));
+        assert_eq!(released.entries().len(), 1);
+        let mut cancelled_store = store_of(
+            live,
+            Rules {
+                min_prompt: 0,
+                ..Default::default()
+            },
+            1 << 30,
+        );
+        let cancelled = CacheView {
+            finished: true,
+            reason: Reason::Cancelled,
+            ..reply_view
+        };
+        assert!(hooks.release(&mut cancelled_store, &cancelled, 52));
+        assert!(cancelled_store.entries().is_empty());
     }
 }

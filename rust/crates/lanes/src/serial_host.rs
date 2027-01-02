@@ -14,10 +14,11 @@ use std::time::Instant;
 
 use crate::cache_modes;
 use crate::prompt_cache::{Plan, Store};
+use crate::stream::Reason as StreamReason;
 
-pub use tensorfold_engine::event::{Event, Reason, Stats};
-pub use tensorfold_engine::engine::Status;
 pub use tensorfold_engine::Id;
+pub use tensorfold_engine::engine::Status;
+pub use tensorfold_engine::event::{Event, Reason, Stats};
 pub use tensorfold_engine::request::Request;
 
 /// A drafted round's tokens at most: a widest window's rows (its drafts and
@@ -30,7 +31,10 @@ pub trait Driver: Send {
     fn info(&self) -> tensorfold_engine::engine::Info;
     fn reset(&mut self) -> Result<(), String>;
     fn prompt_chunk(&mut self, ids: &[u32], last: bool) -> Result<(), String>;
-    fn draw(&mut self, sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String>;
+    fn draw(
+        &mut self,
+        sampling: Option<tensorfold_engine::sampling::Sampling>,
+    ) -> Result<u32, String>;
     fn advance(&mut self, token: u32) -> Result<(), String>;
     /// Receives true remaining request tokens and returns one complete
     /// round of at most `max_round` tokens (None: plain rounds only).
@@ -81,12 +85,77 @@ struct Job {
     sink: Box<dyn tensorfold_engine::engine::EventSink + Send>,
 }
 
+/// A stream-like view of a serial request for host cache hooks. Upstream's
+/// Qwen27 `enableCache` hooks take `*lanes.Stream`
+/// (`qwen27_served.zig:109-120`, `qwen27_slots.zig:443`); the serial host
+/// keeps its jobs as `Request`s, so the bounded host view carries the fields
+/// those hooks read without fabricating a lane `Stream`.
+pub struct CacheView<'a> {
+    pub prompt: &'a [u32],
+    /// `prompt` followed by the reply tokens (prompt-only: just `prompt`).
+    pub context: &'a [u32],
+    pub chunks: &'a [u32],
+    pub decode_spans: &'a [[u32; 2]],
+    pub key: &'a [u32],
+    pub history_len: u32,
+    pub max_new: u32,
+    pub marks: &'a [u32],
+    pub finished: bool,
+    pub failed: bool,
+    pub reason: StreamReason,
+    /// `Request.salted`: a salted stream never uses standing slot state
+    /// (`qwen27_resume.zig:5 plain`).
+    pub salted: bool,
+    pub generation: u64,
+}
+
+/// The optional prompt-cache hooks a family wires into the serial host
+/// (`serial_host.zig`'s cache hooks; upstream Qwen27 arms them from
+/// `qwen27_served.zig:524-525` and the slot release guard at
+/// `qwen27_slots.zig:443`). Every method's default does nothing and returns
+/// `false`, leaving the host's plain cache path in charge.
+pub trait CacheHooks<F: Snapshots + Send + Sync + 'static>: Send {
+    /// The unplanned checkpoint row for a prompt pass opening at `at`
+    /// (`qwen27_slots.zig:63`, `qwen27_resume.zig:188 cachePoint`); 0: none.
+    fn checkpoint_point(
+        &mut self,
+        _store: &Store<F>,
+        _view: &CacheView<'_>,
+        _at: usize,
+        _chunk: usize,
+    ) -> u32 {
+        0
+    }
+
+    /// Admit a landed checkpoint (`qwen27_served.zig:115 Host.checkpoint`):
+    /// true when the pass should keep the state at `at`.
+    fn checkpoint(&mut self, _store: &mut Store<F>, _view: &CacheView<'_>, _at: u32) -> bool {
+        false
+    }
+
+    /// Keep a cleanly finished reply (`qwen27_served.zig:109 Host.keepReply`):
+    /// true when the hook handled keeping (the host then skips its plain
+    /// reply keep).
+    fn keep_reply(&mut self, _store: &mut Store<F>, _view: &CacheView<'_>, _stands: u32) -> bool {
+        false
+    }
+
+    /// The slot release hook (`qwen27_slots.zig:443`): true when the hook
+    /// handled the release decision.
+    fn release(&mut self, _store: &mut Store<F>, _view: &CacheView<'_>, _stands: u32) -> bool {
+        false
+    }
+}
+
 /// The serialized host (upstream serial_host.zig:32  Host).
 pub struct Host<F: Snapshots + Send + Sync + 'static> {
     driver: Mutex<Box<dyn Driver + Send>>,
     /// The prompt cache, when the family arms one (upstream's `?*pc.Store`;
     /// the worker thread's walks share it through the lock).
     cache: Option<Mutex<Store<F>>>,
+    /// The family's optional cache hooks (Qwen27 wires `enableCache`'s
+    /// keep/checkpoint/release hooks here).
+    hooks: Option<Mutex<Box<dyn CacheHooks<F> + Send>>>,
     queue: Mutex<Queue>,
     wake: Condvar,
     closing: Arc<AtomicBool>,
@@ -114,6 +183,17 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
         driver: Box<dyn Driver + Send>,
         cache: Option<Store<F>>,
     ) -> Result<Arc<Host<F>>, String> {
+        Self::init_with_hooks(driver, cache, None)
+    }
+
+    /// `init` with the family's cache hooks attached (upstream Qwen27's
+    /// `enableCache` installs keep/checkpoint/release hooks only when the
+    /// store is armed, `qwen27_served.zig:517-525`).
+    pub fn init_with_hooks(
+        driver: Box<dyn Driver + Send>,
+        cache: Option<Store<F>>,
+        hooks: Option<Box<dyn CacheHooks<F> + Send>>,
+    ) -> Result<Arc<Host<F>>, String> {
         let info = driver.info();
         if info.context_window == 0 || info.prefill_step == 0 {
             return Err("BadDriver".into());
@@ -121,6 +201,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
         let host = Arc::new(Host {
             driver: Mutex::new(driver),
             cache: cache.map(Mutex::new),
+            hooks: hooks.map(Mutex::new),
             queue: Mutex::new(Queue {
                 queued: VecDeque::new(),
                 running: None,
@@ -187,9 +268,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
     /// upstream qwen27_host.zig:187's running/queued/closing check).
     pub fn idle(&self) -> bool {
         let q = self.queue.lock().unwrap();
-        !self.closing.load(Ordering::SeqCst)
-            && q.running.is_none()
-            && q.queued.is_empty()
+        !self.closing.load(Ordering::SeqCst) && q.running.is_none() && q.queued.is_empty()
     }
 
     /// The family's typed walk over its driver, under the driver's lock
@@ -242,7 +321,11 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
         Status {
             running: live as u32,
             waiting: queue.queued.len() as u32,
-            streams: if live && !stream_tokens.is_empty() { 1 } else { 0 },
+            streams: if live && !stream_tokens.is_empty() {
+                1
+            } else {
+                0
+            },
             generation_tokens: queue.generated_count as u64,
             prefill_tokens_per_second: queue.prefill_rate,
             decode_tokens_per_second: queue.decode_rate,
@@ -257,12 +340,15 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
     }
 
     fn finish(job: &mut Job, reason: Reason, stats: Stats, message: &str) {
-        Self::emit(job, Event::Finished(tensorfold_engine::event::Finished {
-            reason,
-            stats,
-            message: message.to_string(),
-            failure_code: None,
-        }));
+        Self::emit(
+            job,
+            Event::Finished(tensorfold_engine::event::Finished {
+                reason,
+                stats,
+                message: message.to_string(),
+                failure_code: None,
+            }),
+        );
     }
 
     fn stop_requested(queue: &Queue, closing: &Arc<AtomicBool>) -> bool {
@@ -296,6 +382,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                 job
             };
             if let Err(err) = self.serve(&mut job) {
+                self.release_request(&job, &[], true, false, StreamReason::Error);
                 Self::finish(&mut job, Reason::Failed, Stats::default(), &err);
             }
             // the finished job's counters clear with its run (upstream
@@ -317,7 +404,8 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
         let request_len = job.request.prompt.len();
         let max_tokens = job.request.max_tokens;
         if request_len == 0
-            || (request_len + max_tokens as usize) as u64 > u64::from(self.driver.lock().unwrap().info().context_window)
+            || (request_len + max_tokens as usize) as u64
+                > u64::from(self.driver.lock().unwrap().info().context_window)
         {
             return Err("ContextFull".into());
         }
@@ -344,6 +432,16 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             // independent state (upstream serial_host.zig:194)
             self.driver.lock().unwrap().reset()?;
         }
+        let step = self.driver.lock().unwrap().info().prefill_step.max(1);
+        // An unplanned checkpoint candidate is fixed when the pass opens
+        // (qwen27_slots.zig:63 cachePoint) and cuts the chunk like a mark.
+        let checkpoint = self.checkpoint_candidate(
+            job,
+            &decode_spans,
+            &plan.marks,
+            first as usize,
+            step as usize,
+        );
         let mut kept = 0u64;
         let warm = max_tokens == 0; // a prompt-only pass: its state is kept where it ends
         while (first as usize) < request_len {
@@ -351,6 +449,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                 let queue = self.queue.lock().unwrap();
                 if Self::stop_requested(&queue, &self.closing) {
                     drop(queue);
+                    self.release_request(job, &[], false, false, StreamReason::Cancelled);
                     Self::finish(job, Reason::Cancelled, Stats::default(), "");
                     return Ok(());
                 }
@@ -370,6 +469,9 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                     end = mark;
                 }
             }
+            if checkpoint > first && checkpoint < end {
+                end = checkpoint;
+            }
             let mut decoded = false;
             for span in &decode_spans {
                 for &cut in span {
@@ -381,16 +483,71 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             }
             let last = end as usize == request_len;
             if decoded {
-                self.driver.lock().unwrap().decode_chunk(&job.request.prompt[first as usize..end as usize], last)?;
+                self.driver
+                    .lock()
+                    .unwrap()
+                    .decode_chunk(&job.request.prompt[first as usize..end as usize], last)?;
             } else {
-                self.driver.lock().unwrap().prompt_chunk(&job.request.prompt[first as usize..end as usize], last)?;
+                self.driver
+                    .lock()
+                    .unwrap()
+                    .prompt_chunk(&job.request.prompt[first as usize..end as usize], last)?;
             }
             first = end;
             if let Some(store) = &self.cache {
                 let mut store = store.lock().unwrap();
+                let mut kept_now = false;
                 if plan.marks.contains(&first)
-                    && store.keep(job.request.prompt, first, std::ptr::null_mut(), job.request.chunks, &decode_spans)
+                    && store.keep(
+                        job.request.prompt,
+                        first,
+                        std::ptr::null_mut(),
+                        job.request.chunks,
+                        &decode_spans,
+                    )
                 {
+                    kept_now = true;
+                }
+                if checkpoint != 0 && first == checkpoint {
+                    let fired = match &self.hooks {
+                        Some(hooks) => {
+                            let generation = store.request_gen();
+                            let view = CacheView {
+                                prompt: job.request.prompt,
+                                context: job.request.prompt,
+                                chunks: job.request.chunks,
+                                decode_spans: &decode_spans,
+                                key: if job.request.cache_key.is_empty() {
+                                    &[]
+                                } else {
+                                    job.request.cache_key
+                                },
+                                history_len: job.request.history_len,
+                                max_new: job.request.max_tokens,
+                                marks: &plan.marks,
+                                finished: false,
+                                failed: false,
+                                reason: StreamReason::None,
+                                salted: job.request.salted,
+                                generation,
+                            };
+                            hooks.lock().unwrap().checkpoint(&mut store, &view, first)
+                        }
+                        None => false,
+                    };
+                    if fired
+                        && store.keep(
+                            job.request.prompt,
+                            first,
+                            std::ptr::null_mut(),
+                            job.request.chunks,
+                            &decode_spans,
+                        )
+                    {
+                        kept_now = true;
+                    }
+                }
+                if kept_now {
                     kept += 1;
                 }
             }
@@ -403,6 +560,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             let queue = self.queue.lock().unwrap();
             if Self::stop_requested(&queue, &self.closing) {
                 drop(queue);
+                self.release_request(job, &[], false, false, StreamReason::Cancelled);
                 Self::finish(job, Reason::Cancelled, Stats::default(), "");
                 return Ok(());
             }
@@ -416,7 +574,13 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             if let Some(store) = &self.cache {
                 let mut store = store.lock().unwrap();
                 if first > plan.from
-                    && store.keep(job.request.prompt, first, std::ptr::null_mut(), job.request.chunks, &decode_spans)
+                    && store.keep(
+                        job.request.prompt,
+                        first,
+                        std::ptr::null_mut(),
+                        job.request.chunks,
+                        &decode_spans,
+                    )
                 {
                     kept += 1;
                 }
@@ -427,7 +591,11 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
         let _ = (plan.from, kept);
         Self::emit(job, Event::Prefilled(plan.from));
         if warm {
-            let reason = if first as usize == request_len { Reason::Length } else { Reason::Cancelled };
+            let reason = if first as usize == request_len {
+                Reason::Length
+            } else {
+                Reason::Cancelled
+            };
             Self::finish(
                 job,
                 reason,
@@ -450,6 +618,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                 let queue = self.queue.lock().unwrap();
                 if Self::stop_requested(&queue, &self.closing) {
                     drop(queue);
+                    self.release_request(job, &emitted, false, false, StreamReason::Cancelled);
                     Self::finish(
                         job,
                         Reason::Cancelled,
@@ -483,7 +652,12 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                     let mut queue = self.queue.lock().unwrap();
                     queue.decode_rate = (i + 1) as f64 * 1e9 / ns.max(1) as f64;
                 }
-                self.keep_reply(job, &emitted);
+                let stream_reason = if stop {
+                    StreamReason::Stop
+                } else {
+                    StreamReason::Length
+                };
+                self.finish_reply(job, &emitted, stream_reason);
                 Self::finish(
                     job,
                     if stop { Reason::Stop } else { Reason::Length },
@@ -521,18 +695,145 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             && self.driver.lock().unwrap().has_drafts()
     }
 
+    /// The unplanned checkpoint row for a pass opening at `at`
+    /// (`qwen27_slots.zig:63`, `qwen27_resume.zig:188 cachePoint`).
+    fn checkpoint_candidate(
+        &self,
+        job: &Job,
+        decode_spans: &[[u32; 2]],
+        marks: &[u32],
+        at: usize,
+        chunk: usize,
+    ) -> u32 {
+        let (Some(store), Some(hooks)) = (&self.cache, &self.hooks) else {
+            return 0;
+        };
+        let store = store.lock().unwrap();
+        let generation = store.request_gen();
+        let view = CacheView {
+            prompt: job.request.prompt,
+            context: job.request.prompt,
+            chunks: job.request.chunks,
+            decode_spans,
+            key: if job.request.cache_key.is_empty() {
+                &[]
+            } else {
+                job.request.cache_key
+            },
+            history_len: job.request.history_len,
+            max_new: job.request.max_tokens,
+            marks,
+            finished: false,
+            failed: false,
+            reason: StreamReason::None,
+            salted: job.request.salted,
+            generation,
+        };
+        hooks
+            .lock()
+            .unwrap()
+            .checkpoint_point(&store, &view, at, chunk)
+    }
+
+    /// The slot release hook for a request that did not finish cleanly
+    /// (`qwen27_slots.zig:443`): the hooks' guard decides whether anything
+    /// is kept.
+    fn release_request(
+        &self,
+        job: &Job,
+        reply: &[u32],
+        failed: bool,
+        finished: bool,
+        reason: StreamReason,
+    ) {
+        let (Some(store), Some(hooks)) = (&self.cache, &self.hooks) else {
+            return;
+        };
+        let mut store = store.lock().unwrap();
+        let stands = self.driver.lock().unwrap().fed().unwrap_or(0) as u32;
+        let generation = store.request_gen();
+        let mut context = job.request.prompt.to_vec();
+        context.extend_from_slice(reply);
+        let decode_spans: Vec<[u32; 2]> = job
+            .request
+            .decode_spans
+            .iter()
+            .map(|s| [s.start, s.end])
+            .collect();
+        let view = CacheView {
+            prompt: job.request.prompt,
+            context: &context,
+            chunks: job.request.chunks,
+            decode_spans: &decode_spans,
+            key: if job.request.cache_key.is_empty() {
+                &[]
+            } else {
+                job.request.cache_key
+            },
+            history_len: job.request.history_len,
+            max_new: job.request.max_tokens,
+            marks: &[],
+            finished,
+            failed,
+            reason,
+            salted: job.request.salted,
+            generation,
+        };
+        let _ = hooks.lock().unwrap().release(&mut store, &view, stands);
+    }
+
     /// A finished reply's state stands where a prompt pass of prompt and
     /// reply would: keep it for the next turn (upstream serial_host.zig:246
-    /// keepReply).
-    fn keep_reply(self: &Arc<Self>, job: &Job, reply: &[u32]) {
+    /// keepReply). A wired family hook (`qwen27_served.zig:109 keepReply`)
+    /// handles the keep first; otherwise the host's plain keep runs.
+    fn finish_reply(self: &Arc<Self>, job: &Job, reply: &[u32], reason: StreamReason) {
         let prompt_len = job.request.prompt.len();
         if reply.is_empty() {
             return;
         }
         let Some(store) = &self.cache else { return };
         let mut store = store.lock().unwrap();
-        let Some(fed) = self.driver.lock().unwrap().fed() else { return };
+        let Some(fed) = self.driver.lock().unwrap().fed() else {
+            return;
+        };
         let stands = fed;
+        let mut tokens = job.request.prompt.to_vec();
+        tokens.extend_from_slice(reply);
+        let decode_spans: Vec<[u32; 2]> = job
+            .request
+            .decode_spans
+            .iter()
+            .map(|s| [s.start, s.end])
+            .collect();
+        if let Some(hooks) = &self.hooks {
+            let generation = store.request_gen();
+            let view = CacheView {
+                prompt: job.request.prompt,
+                context: &tokens,
+                chunks: job.request.chunks,
+                decode_spans: &decode_spans,
+                key: if job.request.cache_key.is_empty() {
+                    &[]
+                } else {
+                    job.request.cache_key
+                },
+                history_len: job.request.history_len,
+                max_new: job.request.max_tokens,
+                marks: &[],
+                finished: true,
+                failed: false,
+                reason,
+                salted: job.request.salted,
+                generation,
+            };
+            if hooks
+                .lock()
+                .unwrap()
+                .keep_reply(&mut store, &view, stands as u32)
+            {
+                return;
+            }
+        }
         if stands + 1 < (prompt_len + reply.len()) as u64
             || stands > (prompt_len + reply.len()) as u64
         {
@@ -542,18 +843,14 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
             );
             return;
         }
-        let mut tokens = job.request.prompt.to_vec();
-        tokens.extend_from_slice(reply);
-        let spans = cache_modes::reply(
-            &job.request
-                .decode_spans
-                .iter()
-                .map(|s| [s.start, s.end])
-                .collect::<Vec<_>>(),
-            prompt_len as u32,
+        let spans = cache_modes::reply(&decode_spans, prompt_len as u32, stands as u32);
+        store.keep(
+            &tokens,
             stands as u32,
+            std::ptr::null_mut(),
+            job.request.chunks,
+            &spans,
         );
-        store.keep(&tokens, stands as u32, std::ptr::null_mut(), job.request.chunks, &spans);
     }
 
     /// A drafted request's rounds (upstream serial_host.zig:265
@@ -575,6 +872,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                 let queue = self.queue.lock().unwrap();
                 if Self::stop_requested(&queue, &self.closing) {
                     drop(queue);
+                    self.release_request(job, &reply, false, false, StreamReason::Cancelled);
                     Self::finish(job, Reason::Cancelled, stats, "");
                     return Ok(());
                 }
@@ -587,9 +885,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                 .unwrap()
                 .draft_batch(remaining, &eos)?
                 .ok_or("BadDriver")?;
-            if batch.tokens.is_empty()
-                || batch.tokens.len() > MAX_ROUND.min(remaining as usize)
-            {
+            if batch.tokens.is_empty() || batch.tokens.len() > MAX_ROUND.min(remaining as usize) {
                 return Err("BadDraftBatch".into());
             }
             for (index, &token) in batch.tokens.iter().enumerate() {
@@ -614,6 +910,7 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                 let queue = self.queue.lock().unwrap();
                 if Self::stop_requested(&queue, &self.closing) {
                     drop(queue);
+                    self.release_request(job, &reply, false, false, StreamReason::Cancelled);
                     Self::finish(job, Reason::Cancelled, stats, "");
                     return Ok(());
                 }
@@ -635,7 +932,12 @@ impl<F: crate::prompt_cache::Snapshots + Send + Sync + 'static> Host<F> {
                     let mut queue = self.queue.lock().unwrap();
                     queue.decode_rate = emitted as f64 * 1e9 / ns.max(1) as f64;
                 }
-                self.keep_reply(job, &reply);
+                let stream_reason = if stop {
+                    StreamReason::Stop
+                } else {
+                    StreamReason::Length
+                };
+                self.finish_reply(job, &reply, stream_reason);
                 Self::finish(
                     job,
                     if stop { Reason::Stop } else { Reason::Length },
@@ -706,7 +1008,10 @@ mod tests {
         fn prompt_chunk(&mut self, _ids: &[u32], _last: bool) -> Result<(), String> {
             Ok(())
         }
-        fn draw(&mut self, _sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String> {
+        fn draw(
+            &mut self,
+            _sampling: Option<tensorfold_engine::sampling::Sampling>,
+        ) -> Result<u32, String> {
             let t = self.tokens[self.at % self.tokens.len()];
             self.at += 1;
             Ok(t)
@@ -729,10 +1034,9 @@ mod tests {
         impl tensorfold_engine::engine::EventSink for SharedSink {
             fn event(&mut self, _id: Id, event: Event<'_>) {
                 let text = match event {
-                    Event::Finished(Finished { reason, stats, .. }) => format!(
-                        "finished {reason:?} rounds {}",
-                        stats.rounds
-                    ),
+                    Event::Finished(Finished { reason, stats, .. }) => {
+                        format!("finished {reason:?} rounds {}", stats.rounds)
+                    }
                     Event::Tokens(t) => format!("tokens {}", t.len()),
                     Event::Prefilled(n) => format!("prefilled {n}"),
                     _ => "other".into(),
@@ -747,16 +1051,25 @@ mod tests {
             ..Request::default()
         };
         let sink = Box::new(SharedSink(Arc::clone(&sink_ptr)));
-        host.submit(1, Request::<'static> {
-            prompt: request.prompt.to_vec().leak(),
-            eos: request.eos.to_vec().leak(),
-            max_tokens: 4,
-            ..Request::default()
-        }, sink)
+        host.submit(
+            1,
+            Request::<'static> {
+                prompt: request.prompt.to_vec().leak(),
+                eos: request.eos.to_vec().leak(),
+                max_tokens: 4,
+                ..Request::default()
+            },
+            sink,
+        )
         .unwrap();
         // wait for the finish
         for _ in 0..200 {
-            if sink_ptr.lock().unwrap().iter().any(|e| e.starts_with("finished")) {
+            if sink_ptr
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e.starts_with("finished"))
+            {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -887,7 +1200,10 @@ mod tests {
             }
             Err("TargetBlocked".into())
         }
-        fn draw(&mut self, _sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String> {
+        fn draw(
+            &mut self,
+            _sampling: Option<tensorfold_engine::sampling::Sampling>,
+        ) -> Result<u32, String> {
             Ok(self.inner.lock().unwrap().position)
         }
         fn advance(&mut self, _token: u32) -> Result<(), String> {
@@ -1061,7 +1377,10 @@ mod tests {
             self.record(1, ids.len());
             Ok(())
         }
-        fn draw(&mut self, _sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String> {
+        fn draw(
+            &mut self,
+            _sampling: Option<tensorfold_engine::sampling::Sampling>,
+        ) -> Result<u32, String> {
             Ok(0)
         }
         fn advance(&mut self, _token: u32) -> Result<(), String> {
@@ -1162,7 +1481,10 @@ mod tests {
         fn prompt_chunk(&mut self, _ids: &[u32], _last: bool) -> Result<(), String> {
             Ok(())
         }
-        fn draw(&mut self, _sampling: Option<tensorfold_engine::sampling::Sampling>) -> Result<u32, String> {
+        fn draw(
+            &mut self,
+            _sampling: Option<tensorfold_engine::sampling::Sampling>,
+        ) -> Result<u32, String> {
             let mut g = self.inner.lock().unwrap();
             g.draws += 1;
             Ok(g.next)
@@ -1351,7 +1673,11 @@ mod tests {
                 assert_eq!(b.inner.lock().unwrap().stats.min_rows, 2);
             }
             drop(fg);
-            let want = if count == 4 { Reason::Stop } else { Reason::Length };
+            let want = if count == 4 {
+                Reason::Stop
+            } else {
+                Reason::Length
+            };
             assert_eq!(b.inner.lock().unwrap().reason, Some(want));
             host.stop();
         }
@@ -1478,9 +1804,179 @@ mod tests {
             assert_eq!(g.tokens.len(), 0);
             assert_eq!(
                 g.reason,
-                Some(if cancel { Reason::Cancelled } else { Reason::Failed })
+                Some(if cancel {
+                    Reason::Cancelled
+                } else {
+                    Reason::Failed
+                })
             );
             host.stop();
         }
+    }
+
+    /// A driver with a fed position for the cache-hook wiring walk.
+    struct HookedDriver {
+        position: u64,
+        fail_prompt: bool,
+    }
+
+    impl Driver for HookedDriver {
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+        fn info(&self) -> Info {
+            Info {
+                name: "hooked".into(),
+                context_window: 64,
+                prefill_step: 8,
+                ..Info::default()
+            }
+        }
+        fn reset(&mut self) -> Result<(), String> {
+            self.position = 0;
+            Ok(())
+        }
+        fn prompt_chunk(&mut self, ids: &[u32], _last: bool) -> Result<(), String> {
+            if self.fail_prompt {
+                return Err("FakeFailure".into());
+            }
+            self.position += ids.len() as u64;
+            Ok(())
+        }
+        fn draw(
+            &mut self,
+            _sampling: Option<tensorfold_engine::sampling::Sampling>,
+        ) -> Result<u32, String> {
+            Ok(self.position as u32)
+        }
+        fn advance(&mut self, _token: u32) -> Result<(), String> {
+            self.position += 1;
+            Ok(())
+        }
+        fn fed(&mut self) -> Option<u64> {
+            Some(self.position)
+        }
+    }
+
+    /// Records the host's hook calls through the worker thread.
+    struct RecordingHooks {
+        calls: Arc<std::sync::Mutex<Vec<(String, u32)>>>,
+    }
+
+    impl CacheHooks<NoSnap> for RecordingHooks {
+        fn checkpoint_point(
+            &mut self,
+            _store: &Store<NoSnap>,
+            _view: &CacheView<'_>,
+            _at: usize,
+            _chunk: usize,
+        ) -> u32 {
+            self.calls.lock().unwrap().push(("point".into(), 4));
+            4
+        }
+
+        fn checkpoint(
+            &mut self,
+            _store: &mut Store<NoSnap>,
+            _view: &CacheView<'_>,
+            at: u32,
+        ) -> bool {
+            self.calls.lock().unwrap().push(("checkpoint".into(), at));
+            true
+        }
+
+        fn keep_reply(
+            &mut self,
+            _store: &mut Store<NoSnap>,
+            _view: &CacheView<'_>,
+            stands: u32,
+        ) -> bool {
+            self.calls.lock().unwrap().push(("keep".into(), stands));
+            true
+        }
+
+        fn release(
+            &mut self,
+            _store: &mut Store<NoSnap>,
+            _view: &CacheView<'_>,
+            stands: u32,
+        ) -> bool {
+            self.calls.lock().unwrap().push(("release".into(), stands));
+            true
+        }
+    }
+
+    /// Port-added: the serial host wires a family's cache hooks into its
+    /// serve walk — checkpoint candidate cutting/admission at a prompt chunk,
+    /// keep-reply at a clean finish and release on a failed request
+    /// (`qwen27_served.zig:109-120`, `qwen27_slots.zig:443`).
+    #[test]
+    fn cache_hooks_fire_for_checkpoint_keep_reply_and_release() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let store = Store::new(
+            NoSnap,
+            crate::prompt_cache::Rules {
+                min_prompt: 1,
+                ..Default::default()
+            },
+            1 << 20,
+        );
+        let hooks: Box<dyn CacheHooks<NoSnap> + Send> = Box::new(RecordingHooks {
+            calls: Arc::clone(&calls),
+        });
+        let host = Host::<NoSnap>::init_with_hooks(
+            Box::new(HookedDriver {
+                position: 0,
+                fail_prompt: false,
+            }),
+            Some(store),
+            Some(hooks),
+        )
+        .unwrap();
+        let b = ReplySink::new();
+        let request = Request {
+            prompt: Box::leak(vec![1u32, 2, 3, 4, 5, 6, 7, 8].into_boxed_slice()),
+            max_tokens: 2,
+            ..Request::default()
+        };
+        host.submit(1, request, Box::new(b.clone())).unwrap();
+        assert_eq!(b.wait(), Reason::Length);
+        let seen = calls.lock().unwrap().clone();
+        assert!(seen.contains(&("point".into(), 4)), "{seen:?}");
+        assert!(seen.contains(&("checkpoint".into(), 4)), "{seen:?}");
+        assert!(seen.contains(&("keep".into(), 9)), "{seen:?}");
+        host.stop();
+
+        // A failed request calls the release hook with the failure flag.
+        let release_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let store = Store::new(NoSnap, crate::prompt_cache::Rules::default(), 1 << 20);
+        let hooks: Box<dyn CacheHooks<NoSnap> + Send> = Box::new(RecordingHooks {
+            calls: Arc::clone(&release_calls),
+        });
+        let failing = Host::<NoSnap>::init_with_hooks(
+            Box::new(HookedDriver {
+                position: 0,
+                fail_prompt: true,
+            }),
+            Some(store),
+            Some(hooks),
+        )
+        .unwrap();
+        let failed = ReplySink::new();
+        failing
+            .submit(
+                2,
+                Request {
+                    prompt: Box::leak(vec![1u32, 2].into_boxed_slice()),
+                    max_tokens: 1,
+                    ..Request::default()
+                },
+                Box::new(failed.clone()),
+            )
+            .unwrap();
+        assert_eq!(failed.wait(), Reason::Failed);
+        let seen = release_calls.lock().unwrap().clone();
+        assert!(seen.iter().any(|(name, _)| name == "release"), "{seen:?}");
+        failing.stop();
     }
 }
