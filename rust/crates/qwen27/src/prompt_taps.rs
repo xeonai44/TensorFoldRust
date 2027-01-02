@@ -79,4 +79,63 @@ mod tests {
         assert_eq!(absorb(&mut failing, 300), Err("gather"));
         assert_eq!(failing.calls, [(0, 128)]);
     }
+
+    struct TapGather {
+        end: usize,
+        seen: usize,
+        scratch: [u32; 130],
+        ring: [u32; 257],
+    }
+
+    impl TapGather {
+        fn new(end: usize) -> TapGather {
+            TapGather {
+                end,
+                seen: 0,
+                scratch: [0xfeed; 130],
+                ring: [0; 257],
+            }
+        }
+    }
+
+    impl super::Gather for TapGather {
+        type Error = ();
+
+        fn gather(&mut self, first: usize, rows: usize) -> Result<(), ()> {
+            if rows > 128 {
+                return Err(());
+            }
+            for i in 0..rows {
+                self.scratch[i + 1] = (first + i) as u32;
+            }
+            for i in 0..rows {
+                let row = self.scratch[i + 1];
+                assert_eq!(self.seen as u32, row);
+                let slot = self.end % self.ring.len();
+                self.ring[slot] = row;
+                self.end += 1;
+                self.seen += 1;
+            }
+            assert_eq!(self.scratch[0], 0xfeed);
+            assert_eq!(self.scratch[129], 0xfeed);
+            Ok(())
+        }
+    }
+
+    /// Mirrors `qwen27_speed_test.zig:21`: secondary tap chunks preserve
+    /// source indices, guards, tails and restored rings.
+    #[test]
+    fn secondary_tap_chunks_preserve_source_indices_guards_tails_and_restored_rings() {
+        for rows in [1usize, 127, 128, 129, 256, 511, 512, 513, 2048] {
+            for restored in [0usize, 19, 256, 2041] {
+                let mut g = TapGather::new(restored);
+                absorb(&mut g, rows).unwrap();
+                assert_eq!(g.seen, rows);
+                assert_eq!(g.end, restored + rows);
+                for i in rows - rows.min(g.ring.len())..rows {
+                    assert_eq!(i as u32, g.ring[(restored + i) % g.ring.len()]);
+                }
+            }
+        }
+    }
 }

@@ -101,6 +101,7 @@ pub mod hip_prompt_rows;
 pub mod hip_prompt_tail;
 pub mod round_shape;
 pub mod model;
+pub mod paged;
 pub mod qualify;
 pub mod snapshot;
 pub mod shard;

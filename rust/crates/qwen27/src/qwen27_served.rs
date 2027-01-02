@@ -8,7 +8,7 @@ use crate::qwen27_resume::{checkpoint_fits, pin_reply_history};
 use tensorfold_engine::{Info, PromptCachePlan};
 use tensorfold_lanes::cache_modes;
 use tensorfold_lanes::prompt_cache::{Rules, Snapshots, Store};
-use tensorfold_lanes::stream::Stream;
+use tensorfold_lanes::stream::{Reason, Stream};
 
 /// The prompt bank may capture marks without splitting; only request starts are guaranteed cold cuts.
 ///
@@ -208,6 +208,114 @@ pub fn keep_end<F: Snapshots>(store: &mut Store<F>, s: &Stream<'_>, stands: u32)
 pub fn checkpoint_room<F: Snapshots>(store: &mut Store<F>, s: &Stream<'_>, at: u32) -> bool {
     let key = if !s.key.is_empty() { s.key } else { s.prompt() };
     checkpoint_fits(store, key, at, s.reuse.marks, s.decode_spans)
+}
+
+/// `Host.keepReply`'s hook body (`qwen27_served.zig:110-112`): when the
+/// store is armed, keep the reply end at the slot's standing row.
+pub fn keep_reply_hook<F: Snapshots>(store: Option<&mut Store<F>>, s: &Stream<'_>, stands: u32) {
+    if let Some(store) = store {
+        keep_end(store, s, stands);
+    }
+}
+
+/// `Host.checkpoint` (`qwen27_served.zig:115-120`): admit the unplanned
+/// checkpoint through `checkpointFits`, then fire the stream's reuse hook at
+/// `at` only when it fits.
+pub fn checkpoint_hook<F: Snapshots>(store: &mut Store<F>, s: &mut Stream<'_>, at: u32) -> bool {
+    let fits = {
+        let key = if !s.key.is_empty() { s.key } else { s.prompt() };
+        checkpoint_fits(store, key, at, s.reuse.marks, s.decode_spans)
+    };
+    if fits {
+        let mut hook = s.reuse.hook.take();
+        if let Some(h) = hook.as_mut() {
+            h.at(s as *mut Stream<'_>, at);
+        }
+        s.reuse.hook = hook;
+    }
+    fits
+}
+
+/// The release hook's guard (`qwen27_slots.zig:443`): a finished reply that
+/// neither failed nor was cancelled/error keeps its state before its slot is
+/// released.
+#[must_use]
+pub fn release_keeps_stream(failed: bool, finished: bool, reason: Reason) -> bool {
+    !failed && finished && !matches!(reason, Reason::Cancelled | Reason::Error)
+}
+
+/// `Host.keepReply` as the release hook (`qwen27_served.zig:108-112`): over
+/// the runner's slot offsets, call [`keep_reply_hook`] with the slot's
+/// standing row on a cleanly finished stream.
+pub fn release_hook<F: Snapshots>(
+    store: Option<&mut Store<F>>,
+    failed: bool,
+    s: &Stream<'_>,
+    slot: u32,
+    offsets: &[u32],
+) {
+    if !release_keeps_stream(failed, s.finished, s.reason) {
+        return;
+    }
+    let Some(&stands) = offsets.get(slot as usize) else {
+        return;
+    };
+    keep_reply_hook(store, s, stands);
+}
+
+/// Memory the slots past the ready ones take on first use: their K/V rows and
+/// taps rings, plus the GDN's missing before-bank (`qwen27_served.zig:248
+/// laterBytes`).
+#[must_use]
+pub fn later_bytes(
+    slots: u32,
+    ready: u32,
+    slot_bytes: u64,
+    ring_bytes: u64,
+    missing_before_bytes: u64,
+) -> u64 {
+    let pending = u64::from(slots.saturating_sub(ready));
+    pending
+        .saturating_mul(slot_bytes.saturating_add(ring_bytes))
+        .saturating_add(missing_before_bytes)
+}
+
+/// Reserve later buffers and the loaded share's priced bytes beside the later
+/// slots (`qwen27_served.zig:505 laterFootprint`): checked `later + tower +
+/// share` (upstream's `std.math.add` overflow refusal becomes `None`).
+#[must_use]
+pub fn later_footprint(later: u64, tower_first_use: u64, share_cache_bytes: u64) -> Option<u64> {
+    later
+        .checked_add(tower_first_use)?
+        .checked_add(share_cache_bytes)
+}
+
+/// The optional share's room after residency with injected guards
+/// (`qwen27_served.zig:216 shareRoom`): unknown readings refuse it, and guards
+/// only reduce the room.
+#[must_use]
+pub fn share_room_with(
+    ram: Option<u64>,
+    footprint: Option<u64>,
+    later: u64,
+    guards: crate::share_fit::Guards,
+) -> u64 {
+    crate::share_fit::room(ram, footprint, later, guards)
+}
+
+/// The room under the load limit beside later buffers (`qwen27_served.zig:499
+/// laterRoom`): unreadable guards or an overflowing footprint yield 0.
+#[must_use]
+pub fn later_room_with(
+    ram: Option<u64>,
+    footprint: Option<u64>,
+    later: Option<u64>,
+    guards: crate::share_fit::Guards,
+) -> u64 {
+    let Some(later) = later else {
+        return 0;
+    };
+    crate::share_fit::room(ram, footprint, later, guards)
 }
 
 #[cfg(test)]
@@ -536,5 +644,173 @@ mod tests {
         assert!(info.capability(tensorfold_engine::Capability::CacheSalt));
         assert!(info.capability(tensorfold_engine::Capability::PromptCache));
         assert!(info.capability(tensorfold_engine::Capability::WarmTurns));
+    }
+
+    /// Mirrors `qwen27_served.zig:108-120` / `qwen27_slots.zig:443`:
+    /// `enableCache`'s keep-reply, checkpoint and release hooks.
+    #[test]
+    fn keep_checkpoint_and_release_hooks_follow_the_cache_rules() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use tensorfold_lanes::stream::{MarkHook, Reason};
+
+        // keepReply: the finished reply's end is kept at the slot's standing row.
+        let live = Arc::new(AtomicUsize::new(0));
+        let mut store = store_of(
+            live.clone(),
+            Rules {
+                min_prompt: 0,
+                ..Default::default()
+            },
+            1 << 30,
+        );
+        let prompt = vec![1u32; 48];
+        let mut reply = Stream::init(Spec::new("reply", &prompt, 4));
+        reply.context.extend_from_slice(&[2, 3, 4, 5]);
+        keep_reply_hook(Some(&mut store), &reply, 52);
+        assert_eq!(store.entries().len(), 1);
+        assert_eq!(store.entries()[0].at, 52);
+        assert_eq!(live.load(Ordering::SeqCst), 1);
+        // No store armed: the hook does nothing.
+        keep_reply_hook::<FakeStates>(None, &reply, 52);
+
+        // checkpoint: fires the reuse hook only when checkpointFits admits the state.
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_hook = Rc::clone(&seen);
+        let mut stream = Stream::init(Spec {
+            reuse: Reuse {
+                hook: Some(MarkHook::new(move |_s, at| seen_hook.borrow_mut().push(at))),
+                ..Reuse::default()
+            },
+            ..Spec::new("chk", &prompt, 4)
+        });
+        let live = Arc::new(AtomicUsize::new(0));
+        let mut roomy = store_of(live, Rules::default(), 1 << 30);
+        assert!(checkpoint_hook(&mut roomy, &mut stream, 32));
+        assert_eq!(*seen.borrow(), vec![32]);
+        // Already served at the same position: refused, no hook.
+        assert!(roomy.keep(&prompt, 32, std::ptr::null_mut(), &[], &[]));
+        assert!(!checkpoint_hook(&mut roomy, &mut stream, 32));
+        assert_eq!(*seen.borrow(), vec![32]);
+
+        // A tight budget reserves the future mark's bytes and refuses the checkpoint.
+        let live = Arc::new(AtomicUsize::new(0));
+        let mut tight = store_of(live, Rules::default(), 32 * 65536);
+        let marks = [48u32];
+        let mut tight_stream = Stream::init(Spec {
+            reuse: Reuse {
+                marks: &marks,
+                hook: Some(MarkHook::new({
+                    let seen_tight = Rc::clone(&seen);
+                    move |_s, at| seen_tight.borrow_mut().push(at + 100)
+                })),
+                ..Reuse::default()
+            },
+            ..Spec::new("tight", &prompt, 4)
+        });
+        assert!(!checkpoint_hook(&mut tight, &mut tight_stream, 32));
+        assert_eq!(*seen.borrow(), vec![32]);
+        // A zero position is never a checkpoint.
+        assert!(!checkpoint_hook(&mut tight, &mut tight_stream, 0));
+
+        // release hook: only a cleanly finished stream keeps its slot's state.
+        let live = Arc::new(AtomicUsize::new(0));
+        let offsets = [0u32, 52u32];
+        for (failed, finished, reason, kept) in [
+            (false, false, Reason::Stop, false),
+            (true, true, Reason::Stop, false),
+            (false, true, Reason::Cancelled, false),
+            (false, true, Reason::Error, false),
+            (false, true, Reason::Stop, true),
+            (false, true, Reason::Length, true),
+        ] {
+            let mut store = store_of(
+                live.clone(),
+                Rules {
+                    min_prompt: 0,
+                    ..Default::default()
+                },
+                1 << 30,
+            );
+            let mut s = Stream::init(Spec::new("rel", &prompt, 4));
+            s.context.extend_from_slice(&[2, 3, 4, 5]);
+            s.finished = finished;
+            s.reason = reason;
+            release_hook(Some(&mut store), failed, &s, 1, &offsets);
+            assert_eq!(
+                !store.entries().is_empty(),
+                kept,
+                "{failed} {finished} {reason:?}"
+            );
+            if kept {
+                assert_eq!(store.entries()[0].at, 52);
+            }
+            // A slot past the offsets list does nothing.
+            if kept {
+                release_hook(Some(&mut store), failed, &s, 9, &offsets);
+                assert_eq!(store.entries().len(), 1);
+            }
+        }
+    }
+
+    /// Port-added: the room/later accounting of `qwen27_served.zig:216`,
+    /// `:248-251`, `:499-510` with injected readings and guards.
+    #[test]
+    fn room_and_later_cache_accounting_matches_upstream_formulas() {
+        use crate::share_fit::Guards;
+        let mib = 1u64 << 20;
+        let gib = 1u64 << 30;
+        // laterBytes: slots past ready take slotBytes + ring bytes each, plus
+        // the GDN missing-before bytes.
+        assert_eq!(
+            later_bytes(8, 2, 3 * gib, 512 * mib, 7 * mib),
+            6 * (3 * gib + 512 * mib) + 7 * mib
+        );
+        assert_eq!(later_bytes(1, 1, 3 * gib, 512 * mib, 0), 0);
+        // draft ring vs sensenova slot ring: one ring per later slot.
+        assert_eq!(later_bytes(4, 1, 2 * gib, gib, 0), 9 * gib);
+
+        // laterFootprint: checked later + tower + loaded share.
+        assert_eq!(
+            later_footprint(2 * gib, gib, 512 * mib),
+            Some(3 * gib + 512 * mib)
+        );
+        assert_eq!(later_footprint(u64::MAX, 1, 0), None);
+        assert_eq!(later_footprint(1, u64::MAX, 1), None);
+        assert_eq!(later_footprint(1, 1, u64::MAX), None);
+
+        // shareRoom: guards only reduce the room and unknown readings refuse it.
+        let total = 32 * gib;
+        let used = 14 * gib;
+        let guards = Guards::default();
+        assert_eq!(
+            share_room_with(Some(total), Some(used), 2 * gib, guards),
+            total / 100 * 70 - used - 2 * gib - 2 * gib
+        );
+        assert_eq!(share_room_with(None, Some(used), 0, guards), 0);
+        assert_eq!(share_room_with(Some(total), None, 0, guards), 0);
+        let limited = Guards {
+            ram_cap: Some(32 * gib),
+            footprint_floor: Some(20 * gib),
+        };
+        assert!(
+            share_room_with(Some(256 * gib), Some(used), 0, limited)
+                < share_room_with(Some(256 * gib), Some(used), 0, guards)
+        );
+
+        // laterRoom: an unreadable/overflowing later footprint yields 0.
+        assert_eq!(
+            later_room_with(Some(total), Some(used), Some(2 * gib), guards),
+            share_room_with(Some(total), Some(used), 2 * gib, guards)
+        );
+        assert_eq!(later_room_with(Some(total), Some(used), None, guards), 0);
+        // A rewind room at the exact later edge remains usable.
+        let later = 2 * gib;
+        let edge = total / 100 * 70 - 2 * gib;
+        let ready = edge - later - 512 * mib;
+        assert_eq!(
+            later_room_with(Some(total), Some(ready), Some(later), guards),
+            512 * mib
+        );
     }
 }

@@ -17,6 +17,27 @@ pub const BATCH_ROWS: usize = 32;
 /// each (`state.zig:14  attention_layers`).
 pub const ATTENTION_LAYERS: usize = config::LAYERS / 4;
 
+/// Attention layer `a`'s keys in a page (its values the part after):
+/// `[layer][keys, values][kv head][256][head_dim]` (`state.zig:23 pagePart`).
+#[must_use]
+pub fn page_part(layer: usize, values: bool) -> usize {
+    (layer * 2 + usize::from(values)) * config::KV_HEADS * 256 * config::HEAD_DIM * 2
+}
+
+/// A paged stream's layout (`state.zig:27 pagedLayout`): the fixed part
+/// (logits, recurrences, conv windows) and one token's keys and values across
+/// the attention layers, 256 rows a page.
+#[must_use]
+pub fn paged_layout() -> tensorfold_core::kv_pool::Layout {
+    tensorfold_core::kv_pool::Layout {
+        fixed_bytes: paged_fixed_bytes(),
+        token_bytes: paged_token_bytes(),
+        page_tokens: tensorfold_core::metal_kv_pages::PAGE_TOKENS as u32,
+        snap_bytes: 0,
+        ..tensorfold_core::kv_pool::Layout::default()
+    }
+}
+
 /// The fixed bytes of a stream's cache: logits plus every linear layer's
 /// recurrence and conv (`state.zig:27  pagedLayout`'s `fixed_bytes`).
 #[must_use]
@@ -387,6 +408,23 @@ mod tests {
         assert_eq!(paged_fixed_bytes(), 18_874_368 + 663_552 + 496_640);
         assert_eq!(paged_token_bytes(), 12_288);
         assert_eq!(ATTENTION_LAYERS, 6);
+        assert_eq!(page_part(0, false), 0);
+        assert_eq!(
+            page_part(0, true),
+            config::KV_HEADS * 256 * config::HEAD_DIM * 2
+        );
+        assert_eq!(
+            page_part(3, false),
+            6 * config::KV_HEADS * 256 * config::HEAD_DIM * 2
+        );
+        let layout = paged_layout();
+        assert_eq!(layout.fixed_bytes, paged_fixed_bytes());
+        assert_eq!(layout.token_bytes, paged_token_bytes());
+        assert_eq!(layout.page_tokens, 256);
+        assert_eq!(layout.snap_bytes, 0);
+        assert_eq!(layout.page_bytes(), 3_145_728);
+        assert_eq!(layout.pages(0), 0);
+        assert_eq!(layout.pages(257), 2);
         assert_eq!(
             cache_bytes(4096),
             paged_fixed_bytes() + 4096 * paged_token_bytes()
